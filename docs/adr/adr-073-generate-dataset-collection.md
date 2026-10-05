@@ -236,4 +236,6 @@ long collector runs, before first write).
 
 See `docs/spec-generate-collection.md` for endpoints, schemas, the
 tool catalogue, collector interface, worker loop, migration DDL, and
-the phased build plan.
+the phased build plan. The third-party services the collectors call
+(Brave / Exa / Tavily, Wikipedia, arXiv, Hacker News) and what their
+terms ask of an operator are in `docs/third-party-terms.md`.

@@ -672,6 +672,8 @@ docker-compose -f docker-compose.cloud.yaml exec processing-server python remove
 ## Additional Documentation
 
 - [Architecture Diagram](docs/architecture-diagram.html) - Interactive system overview (rendered figures at the [top of this README](#architecture); print PDF at [`docs/architecture-figure.pdf`](docs/architecture-figure.pdf))
+- [Data sources & third-party terms](docs/third-party-terms.md) - What the Algorithmic Mirror enrichment and the Generate collectors call, and what those providers' terms ask of an operator
+- [Third-party notices (desktop app)](electron-app/THIRD-PARTY-NOTICES.md) and [`NOTICE`](NOTICE) - Bundled and vendored software, with licenses and source locations
 
 ## Credits
 
@@ -719,7 +721,7 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [Electron](https://github.com/electron/electron) | Desktop shell orchestrating the native macOS service stack | MIT |
 | [uv](https://github.com/astral-sh/uv) | Python dependency installer at image build; provisions managed Python in Electron | MIT OR Apache-2.0 |
 | [pnpm](https://github.com/pnpm/pnpm) | Package manager for the web client | MIT |
-| [docling](https://github.com/docling-project/docling) | PDF/DOCX/PPTX layout parsing, table structure and chunking — **vendored** as a fork at `ocr_parser_service/custom_docling/` (v2.63.0, 163 files) | MIT |
+| [docling](https://github.com/docling-project/docling) | PDF/DOCX/PPTX layout parsing, table structure and chunking — **vendored** as a modified copy at `ocr_parser_service/custom_docling/` (upstream between v2.63.0 and v2.64.0, 163 files; see [`NOTICE`](NOTICE)) | MIT |
 | [Chromium](https://github.com/chromium/chromium) | Headless browser (via Playwright) for the TikTok algorithmic-mirror pipeline | BSD-3-Clause |
 | [Poppler](https://gitlab.freedesktop.org/poppler/poppler) | PDF rasterization for dataset thumbnails; invoked out-of-process by `pdf2image` | **GPL-2.0-or-later** |
 | [Git](https://github.com/git/git) | `clone` / `blame` / `rev-parse` driving live-URL git datasets and author-level chunking | **GPL-2.0** |
@@ -742,7 +744,7 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [bcrypt](https://github.com/pyca/bcrypt) | Hashes and verifies Latent Lab account passwords | Apache-2.0 |
 | [beautifulsoup4](https://code.launchpad.net/beautifulsoup) | Parses uploaded HTML into text for ingestion and docling's HTML/XML backends | MIT |
 | [bs4](https://pypi.org/project/bs4/) | BeautifulSoup HTML scraping of YouTube Takeout watch-history uploads | MIT |
-| [chardet](https://github.com/chardet/chardet) | Detects encoding of non-UTF-8 CSV/text blobs pulled from storage | LGPL-2.1-or-later |
+| [chardet](https://github.com/chardet/chardet) | Detects encoding of non-UTF-8 CSV/text blobs pulled from storage | 0BSD |
 | [cloud-sql-python-connector](https://github.com/GoogleCloudPlatform/cloud-sql-python-connector) | IAM-authenticated Cloud SQL socket for pg8000 in GCP deployments | Apache-2.0 |
 | [cryptography](https://github.com/pyca/cryptography) | Fernet encryption-at-rest for dataset secrets; RSA keys for tenant SSO | Apache-2.0 OR BSD-3-Clause |
 | [docling-core](https://github.com/docling-project/docling-core) | Docling document datamodel and HybridChunker tokenizer for parsed files | MIT |
@@ -781,9 +783,9 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [pydantic](https://github.com/pydantic/pydantic) | Request/response and settings models for FastAPI routes, auth schemas, and MCP tool args | MIT |
 | [pydantic-settings](https://github.com/pydantic/pydantic-settings) | Env-var-backed settings/accelerator config objects for the vendored Docling parser | MIT |
 | [pyjwt](https://github.com/jpadilla/pyjwt) | Mints/verifies NextAuth-compatible JWTs, WS tokens, and tenant RS256 SSO assertions | MIT |
-| [pymupdf](https://github.com/pymupdf/pymupdf) | PDF text extraction fallback and scanned-PDF preflight before OCR | AGPL-3.0-only OR Artifex Commercial |
+| [pymupdf](https://github.com/pymupdf/pymupdf) | OCR parser service only: text-extraction fallback for PDFs whose fonts PDFium cannot decode, and the scanned-PDF preflight before OCR | **AGPL-3.0-only** OR Artifex Commercial |
 | [pypandoc](https://github.com/JessicaTegner/pypandoc) | Converts RTF documents to plain text for thumbnail/preview snippets | MIT |
-| [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) | PDFium page rendering/text extraction backend for the vendored Docling PDF parser | Apache-2.0 OR BSD-3-Clause |
+| [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) | PDFium page rendering/text extraction backend for the vendored Docling PDF parser, and the processing server's own PDF text fallback | Apache-2.0 OR BSD-3-Clause |
 | [pytest](https://github.com/pytest-dev/pytest) | Runs the `tests/` suite in CI and locally; installed ad hoc, not declared in any manifest | MIT |
 | [python-dateutil](https://github.com/dateutil/dateutil) | Fuzzy parsing of CSV/frontmatter date columns for the timeline axis | Apache-2.0 |
 | [python-docx](https://github.com/python-openxml/python-docx) | Reads uploaded .docx/.doc files through docling's MS Word backend | MIT |
@@ -928,7 +930,6 @@ no CLI or Dockerfile invokes them, and no live dependency requires them.
 | [pinecone-client](https://github.com/pinecone-io/pinecone-python-client) | Would be the client for a hosted Pinecone vector index | Other/Proprietary | processing_server |
 | [psycopg2-binary](https://github.com/psycopg/psycopg2) | Would be the libpq C driver for Postgres; the code uses pg8000 instead | LGPL-3.0-or-later | app_server, processing_server |
 | [pydot](https://github.com/pydot/pydot) | Would render Graphviz DOT graphs (workflow/graph visualisation) | MIT | processing_server |
-| [pymupdfb](https://github.com/pymupdf/pymupdf) | Would supply the MuPDF shared-library base that PyMuPDF 1.23/1.24 loaded from a separate wheel | AGPL-3.0-only OR Artifex Commercial | processing_server |
 | [python-jose](https://github.com/mpdavis/python-jose) | Would sign/verify the shared NextAuth JWTs; the backend uses PyJWT for that instead | MIT | app_server |
 | [rdflib](https://github.com/RDFLib/rdflib) | Would provide RDF graph parsing/serialization; nothing in the tree builds or reads RDF | BSD-3-Clause | processing_server |
 | [selenium](https://github.com/SeleniumHQ/selenium) | Would drive a browser for scraping; nothing in the tree imports it | Apache-2.0 | processing_server |
@@ -957,20 +958,33 @@ the exceptions worth tracking:
 - **MinIO server and client are AGPL-3.0** — shipped as container images in the
   dev, local-prod, prod and slim modes, and as binaries inside the macOS `.dmg`.
 - **[PyMuPDF](https://github.com/pymupdf/PyMuPDF) is AGPL-3.0 or an Artifex
-  commercial license** — used for PDF text extraction and scanned-PDF preflight.
-  `pypdfium2` (BSD-3-Clause/Apache-2.0) is already a dependency and covers much of
-  the same ground.
-- **[`chardet`](https://github.com/chardet/chardet) is LGPL-2.1-or-later at the
-  pinned `5.2.0`** — upstream relicensed to 0BSD only in a later release, so
-  bumping the pin also clears the copyleft obligation.
+  commercial license** — it is a dependency of the optional OCR parser service
+  only, where it covers two cases PDFium does not (see "Licensing: PyMuPDF" in
+  [`ocr_parser_service/README.md`](ocr_parser_service/README.md)). The app
+  server, processing server and generate worker do not depend on it: the
+  processing server's own PDF text fallback uses `pypdfium2`
+  (BSD-3-Clause/Apache-2.0).
+- **[`chardet`](https://github.com/chardet/chardet) is pinned at `7.6.0`, which
+  is 0BSD.** Releases up to 6.x were LGPL-2.1-or-later; do not pin below 7.
 - **Poppler and Git are GPL**, but are invoked as separate processes rather than
   linked, which is the usual boundary for that distinction.
 - **`psycopg2-binary` is LGPL-3.0** and is in the unused table — the code uses
   `pg8000` (BSD-3-Clause) for every database connection.
 - The macOS `.dmg` bundles Homebrew-sourced PostgreSQL support libraries,
-  including **`libreadline` (GPL-3.0)** and **`libintl` (LGPL-2.1)**.
+  including **`libreadline` (GPL-3.0)** and **`libintl` (LGPL-2.1)**. Every
+  component a desktop build bundles, with the source locations those licenses
+  require, is listed in
+  [`electron-app/THIRD-PARTY-NOTICES.md`](electron-app/THIRD-PARTY-NOTICES.md),
+  which also ships inside the app.
 - Model weights pulled at runtime are **not** covered by the licenses above:
   Llama 3/3.1 and Gemma ship under Meta's and Google's own non-OSI terms with
   acceptable-use and redistribution conditions, and `nomic-embed-vision-v1.5`
   has historically been non-commercial. These download on first use only when
   `AI_PROVIDER=ollama` or a local vision provider is selected.
+
+[`NOTICE`](NOTICE) records the vendored code and the copyleft software a
+deployment installs or bundles. The third-party APIs and data sources that the
+Algorithmic Mirror enrichment and the Generate collectors call — TMDB, the
+YouTube Data API, TikTok, Brave / Exa / Tavily, Wikipedia, arXiv, Hacker News —
+and what their terms ask of an operator are in
+[`docs/third-party-terms.md`](docs/third-party-terms.md).

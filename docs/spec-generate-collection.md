@@ -348,6 +348,17 @@ says why.
 
 ---
 
+### 6.2 Third-party terms
+
+The collectors reach third-party services under the operator's own keys and
+read third-party content: `web_search` calls Tavily, Exa or Brave Search
+(commercial APIs, each under its own terms); `open_data` reads Wikipedia
+(CC BY-SA — the attribution and share-alike obligations travel with a
+dataset built from it and with anything republished from that dataset),
+arXiv and Hacker News via Algolia; `web_fetch` reads pages whose content
+stays under its publisher's copyright. `docs/third-party-terms.md` lists
+each source and what its terms ask of an operator.
+
 ## 7. Builder: job kinds and the worker container
 
 ### 7.1 Job kinds

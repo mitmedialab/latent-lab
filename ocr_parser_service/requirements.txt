@@ -29,4 +29,4 @@ pandas>=2.0.0
 pillow-heif>=0.13.0
 
 # Text encoding detection
-chardet>=5.0.0
+chardet>=7.0.0

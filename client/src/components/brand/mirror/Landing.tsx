@@ -6,7 +6,7 @@ import Atmosphere from './Atmosphere';
 import Mark from './Mark';
 import PlatformGlyph from './PlatformGlyph';
 import SampleCloud from './SampleCloud';
-import { PLATFORMS, PLATFORM_KEYS } from '@/lib/brand/mirror/cloud';
+import { PLATFORMS, PLATFORM_DISCLAIMER, PLATFORM_KEYS } from '@/lib/brand/mirror/cloud';
 import styles from './Landing.module.css';
 
 /**
@@ -135,6 +135,8 @@ export default function MirrorLanding({ sampleDatasetSlug }: { sampleDatasetSlug
                     any time from your home screen. This map shows what you watched, not who you are.
                 </p>
             </section>
+
+            <footer className={styles.disclaimer}>{PLATFORM_DISCLAIMER}</footer>
         </div>
     );
 }

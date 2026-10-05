@@ -38,6 +38,13 @@ function EngineName({ href, className }: { href: string | undefined; className: 
     );
 }
 
+/**
+ * What the DMG bundles, and under which licenses. Linked beside the download
+ * button: the app carries MinIO, PostgreSQL and other third-party software.
+ */
+const NOTICES_URL =
+    'https://github.com/mitmedialab/latent-lab/blob/main/electron-app/THIRD-PARTY-NOTICES.md';
+
 interface LandingProps {
     /** Published DMG URL from the deployment (`FILESCAPE_DMG_URL`), or null. */
     downloadUrl: string | null;
@@ -222,7 +229,12 @@ export default function FilescapeLanding({ downloadUrl }: LandingProps) {
                         Download for macOS
                     </DownloadButton>
                 </div>
-                <div className={styles.fine}>Apple silicon · macOS 11 or later · offline with local models</div>
+                <div className={styles.fine}>
+                    Apple silicon · macOS 11 or later · offline with local models ·{' '}
+                    <a href={NOTICES_URL} target="_blank" rel="noopener noreferrer">
+                        Third-party notices
+                    </a>
+                </div>
             </header>
 
             {/* Markers are one neutral ink, not cluster tones: coloured dots here

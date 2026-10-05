@@ -385,7 +385,9 @@ jobs:
             "$res/bin/pgsql/share/postgresql@16/extension/vector.control" \
             "$res/bin/minio" "$res/bin/uv" "$res/bin/ollama-dist/ollama" \
             "$res/latentlab/client-standalone/server.js" \
-            "$res/latentlab/env.electron.template"; do
+            "$res/latentlab/env.electron.template" \
+            "$res/THIRD-PARTY-NOTICES.md" \
+            "$res/latentlab/LICENSE" "$res/latentlab/NOTICE"; do
             test -e "$f" || { echo "::error::$f missing from the bundle"; exit 1; }
           done
           # Whatever signed it, the seal must be valid: a broken one is the

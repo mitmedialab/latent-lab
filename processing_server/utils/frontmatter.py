@@ -2,7 +2,7 @@
 
 Deliberately dependency-light (stdlib only) so unit tests can import it
 without the heavyweight optional dependencies that
-``processing_server.utils.data`` pulls in (PyMuPDF, google-cloud-storage,
+``processing_server.utils.data`` pulls in (pypdfium2, google-cloud-storage,
 minio, docling, …). Mirrors the design note at the top of
 ``processing_server/utils/file_io.py``.
 

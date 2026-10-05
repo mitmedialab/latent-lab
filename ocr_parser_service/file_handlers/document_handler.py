@@ -210,8 +210,15 @@ def _extract_text_with_pymupdf(path: str) -> list["TextChunkRecord"]:
     Fallback text extraction using PyMuPDF when pypdfium2 produces garbled
     output (e.g. raw font metadata for LaTeX PDFs with subset-embedded fonts).
     Returns a list of TextChunkRecord, one per page.
+
+    PyMuPDF is AGPL-3.0 and optional (see README, "Licensing: PyMuPDF"):
+    without it this returns no chunks and the caller keeps the first pass.
     """
-    import fitz  # PyMuPDF
+    try:
+        import fitz  # PyMuPDF
+    except Exception as e:
+        log.warning(f"PyMuPDF not available for fallback extraction: {e}")
+        return []
 
     chunks: list[TextChunkRecord] = []
     try:

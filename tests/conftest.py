@@ -1,7 +1,7 @@
 """Shared fixtures and import-time stubs for the test suite.
 
 Many modules in this repo (notably ``processing_server.utils.data``) pull in
-heavy optional dependencies — GCP SDKs, PyMuPDF, Docling, etc. — at import
+heavy optional dependencies — GCP SDKs, pypdfium2, Docling, etc. — at import
 time. The routing/dispatch tests only exercise small pure-Python helpers, so
 we stub those out before the real modules load to keep the test environment
 lightweight (pytest + aiohttp + requests + python-dateutil are enough).
