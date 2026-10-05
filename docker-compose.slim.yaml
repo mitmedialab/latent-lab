@@ -1,0 +1,81 @@
+# docker-compose.slim.yaml
+# Slim deployment overlay for docker-compose.base.yaml — for footprint-
+# sensitive environments (Kubernetes/EKS, registries with image-size limits).
+#
+# What it does:
+#   - Skips the Ollama container entirely (6.5GB+ of local-model runtime).
+#     Chat + embeddings are expected to go through an API provider
+#     (OpenAI / Azure OpenAI / Anthropic) instead.
+#   - Builds the production Dockerfiles, which now default to CPU-only
+#     PyTorch, a single (or no) playwright browser, and multi-stage builds
+#     that drop compilers from the runtime images. Expect roughly 1.5-2GB
+#     for app-server / processing-server instead of ~7GB.
+#   - Exposes ports for direct access (like docker-compose.prod-local.yaml).
+#
+# Usage:
+#   docker compose -f docker-compose.base.yaml -f docker-compose.slim.yaml up --build -d
+#   # or: make run slim
+#
+# Required in .env:
+#   AUTH_SECRET       (openssl rand -hex 32)
+#   OPENAI_API_KEY    (or AZURE_OPENAI_* / ANTHROPIC_API_KEY)
+#   AI_PROVIDER=openai            (defaulted below; set azure-openai etc. to override)
+#   CHAT_MODEL=gpt-4o-mini        EMBEDDING_MODEL=text-embedding-ada-002
+#
+# Notes:
+#   - GPU wheels can be restored per-image with
+#     `--build-arg TORCH_VARIANT=cuda` (see app_server/Dockerfile and
+#     processing_server/Dockerfile).
+#   - If you DO want local models, opt the Ollama service back in with
+#     `--profile local-models` (and set AI_PROVIDER=ollama).
+#   - Vision/image embedding (VISION_PROVIDER=ollama by default in base)
+#     requires the Ollama container; image-heavy datasets need either the
+#     local-models profile or an API vision provider.
+#   - To deploy on Kubernetes, build + push these images to your registry
+#     (docker compose ... build; docker tag; docker push) and carry the
+#     environment blocks from docker-compose.base.yaml into your manifests.
+
+services:
+  # Park Ollama behind an opt-in profile so a plain `up` never builds or
+  # starts it. Activate with: docker compose ... --profile local-models up
+  ollama:
+    profiles: ["local-models"]
+
+  app-server:
+    # Multiple workers to prevent single-worker deadlocks from blocking MinIO calls
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "3"]
+    ports:
+      - "8000:8000"
+    environment:
+      # Default to an API provider; the base file leaves this to
+      # key-autodetect. Override in .env if using azure-openai/anthropic.
+      - AI_PROVIDER=${AI_PROVIDER:-openai}
+
+  processing-server:
+    ports:
+      - "8765:8765"
+      - "8766:8766"
+    environment:
+      - AI_PROVIDER=${AI_PROVIDER:-openai}
+
+  client:
+    build:
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_WEBSOCKET_URL: ${NEXT_PUBLIC_WEBSOCKET_URL:-ws://localhost:8765}
+        NEXT_PUBLIC_MAX_UPLOAD_ROWS: ${NEXT_PUBLIC_MAX_UPLOAD_ROWS:-5000}
+        NEXT_PUBLIC_MIN_UPLOAD_ROWS: ${NEXT_PUBLIC_MIN_UPLOAD_ROWS:-75}
+    ports:
+      - "3000:3000"
+    environment:
+      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+      - NEXT_PUBLIC_WEBSOCKET_URL=${NEXT_PUBLIC_WEBSOCKET_URL:-ws://localhost:8765}
+
+  postgres:
+    ports:
+      - "5432:5432"
+
+  minio:
+    ports:
+      - "9000:9000"
+      - "9001:9001"

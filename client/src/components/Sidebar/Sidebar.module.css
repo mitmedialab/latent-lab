@@ -1,0 +1,534 @@
+/* =====================================================
+   SIDEBAR (SYNTHESIS WORKBENCH) - Component-Specific Styles
+   Shared styles are in ../ToolbarPanel/ToolbarPanel.module.css
+   ===================================================== */
+
+/* COMMENTED OUT - Now using shared ToolbarPanel styles
+.workbench {
+  width: 308px;
+  height: 100%;
+  position: absolute;
+  padding-top: 64px;
+  top: 0px;
+  z-index: calc(var(--z-index-overlay) - var(--z-index-mod-sm));
+  outline: none;
+  transition: left 0.5s ease-in-out;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0.45));
+  backdrop-filter: blur(10px);
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow-y: auto;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.workbench::-webkit-scrollbar {
+  display: none;
+}
+
+.headingContainer {
+  height: 41px;
+  width: 292px;
+  background-color: #F2F2F2;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  margin: 0px auto 0px auto;
+  position: relative;
+  font-weight: 700;
+}
+
+.headingIcon {
+  width: 24px;
+  height: 24px;
+  font-size: 24px;
+  margin: 4px 4px 4px 4px;
+}
+
+.infoIcon {
+  width: 15px;
+  height: 15px;
+  font-size: 15px;
+  margin: 4px 4px 4px 4px;
+  position: absolute;
+  right: 4px;
+}
+
+.divisor {
+  height: 1px;
+  width: 100%;
+  background-color: #BBBBBB;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+
+.workbenchOpen {
+  overflow: scroll;
+  left: 64px;
+}
+.workbenchClosed {
+  left: -309px;
+}
+
+.addSelectionButton {
+  width: calc(100% - 16px);
+  margin: 0 8px 8px 8px;
+  padding: 10px 12px;
+  background-color: #7499F0;
+  color: white;
+  border: none;
+  border-radius: 5px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.addSelectionButton:hover {
+  background-color: #5382f0;
+}
+
+.addSelectionButton:disabled {
+  background-color: #D9D9D9;
+  color: #999;
+  cursor: default;
+}
+
+.allSidebarSections {
+  overflow-y: auto;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  padding-bottom: 44px;
+  height: 100%;
+}
+
+.allSidebarSections::-webkit-scrollbar {
+  display: none;
+}
+
+.topNavOpen {
+  padding-top: 12px;
+}
+
+.topNavClosed {
+  padding-top: 12px;
+}
+*/
+
+/* =====================================================
+   Component-Specific Styles
+   ===================================================== */
+
+/* COMMENTED OUT - Was causing inconsistent header styling
+.workbenchPanel {
+  font-size: 14px;
+}
+*/
+
+.addButton {
+  color: rgb(191, 191, 191);
+  padding: 4px 8px;
+  border: 1.2px solid #5c5c5c;
+  position: absolute;
+  bottom: 8px;
+  left: 4px;
+}
+.addButton:hover {
+  color: white;
+  border: 1px solid white;
+  background-color: transparent;
+}
+.addButton:disabled {
+  background-color: transparent;
+  color: #5c5c5c;
+  cursor: default;
+}
+.addButton:disabled:hover {
+  border: 1px solid #5c5c5c;
+  color: #5c5c5c;
+  cursor: default;
+}
+
+/* COMMENTED OUT - generateButton styles not currently differentiated
+.generateButton {
+  position: absolute;
+  bottom: 0px;
+}
+.generateButton:disabled {
+  border: 1px solid transparent;
+}
+.generateButton:disabled:hover {
+  border: 1px solid transparent;
+}
+*/
+
+.generationInstructions {
+  text-align: center;
+  width: 100%;
+  font-size: 14px;
+  font-style: italic;
+  color: var(--color-text-muted);
+  padding: 16px 0;
+}
+
+.link {
+  color: white;
+  text-decoration: none;
+  font-weight: normal;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.workbenchHeader {
+  position: relative;
+  height: 180px;
+  border-radius: 0px 5px 0px 0px;
+  background-image: linear-gradient(black, rgb(70, 70, 69), black);
+}
+
+.generationHeader {
+  position: relative;
+  height: 180px;
+  border-radius: 0px 5px 0px 0px;
+  background-image: linear-gradient(black, rgb(70, 70, 69), black);
+}
+
+.workbenchImage {
+  position: absolute;
+  top: 0px;
+  height: 180px;
+  width: calc(100%);
+  object-fit: cover;
+  padding: 0px 0px;
+  border-radius: 0px 5px 0px 0px;
+  box-shadow: 10px 10px 10px black inset;
+}
+
+.workbenchImageCover {
+  position: absolute;
+  top: 0px;
+  height: 180px;
+  width: calc(100%);
+  background-image: linear-gradient(rgba(255, 255, 255, 0.161), 30%, black);
+  border-radius: 0px 5px 0px 0px;
+}
+
+.workbenchTitle {
+  position: absolute;
+  bottom: 8px;
+  z-index: 99;
+  padding: 0px 8px;
+  width: calc(100%-8px);
+  margin-right: 8px;
+  line-height: 1.2em;
+  font-size: larger;
+  overflow-wrap: normal;
+}
+.workbenchTitle::-webkit-scrollbar {
+  display: none;
+}
+
+.workbenchInformation {
+  padding: 8px;
+  color: #999;
+  padding-top: 0px;
+  font-weight: lighter;
+  overflow-y: scroll;
+  min-height: 100px;
+  max-height: 30vh;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.workbenchInformation::-webkit-scrollbar {
+  display: none;
+}
+
+.recipeList {
+  padding: 8px 0px;
+}
+
+.generationOutputTitle {
+  padding: 10px;
+  font-weight: bold;
+  color: white;
+}
+
+.generationOutputInformation {
+  padding: 10px;
+  font-weight: lighter;
+  overflow-y: scroll;
+  height: 20%;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.generationOutputInformation::-webkit-scrollbar {
+  display: none;
+}
+
+.generationPrompt {
+  width: 88%;
+  padding: 2%;
+  margin: 4%;
+}
+
+.sidebarSection {
+  background-color: black;
+  width: calc(100% - 16px);
+  border-radius: 0 0 5px 5px;
+  min-height: 20vh;
+  position: relative;
+  padding-bottom: calc(1em + 28px);
+  margin-bottom: 12px;
+}
+
+.lastSection {
+  /* No additional styles needed */
+}
+
+.generationSectionTitles {
+  height: 41px;
+  width: calc(100% - 16px);
+  background-color: var(--color-surface-secondary);
+  border-radius: 5px 5px 0 0;
+  display: flex;
+  align-items: center;
+  margin-top: 12px;
+  padding: 0px 12px;
+  font-weight: 700;
+  color: var(--color-text);
+  box-sizing: border-box;
+}
+
+.promptSection {
+  background-color: black;
+  width: calc(100% - 16px);
+  border-radius: 0 0 5px 5px;
+  padding: 8px;
+  margin-bottom: 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.promptTextarea {
+  font-family: monospace;
+  font-size: 12px;
+  width: 100%;
+  padding: 8px;
+  background-color: #1a1a1a;
+  color: #ccc;
+  border: 1px solid #444;
+  border-radius: 4px;
+  resize: vertical;
+  box-sizing: border-box;
+  line-height: 1.4;
+}
+.promptTextarea:focus {
+  outline: none;
+  border-color: #7499F0;
+}
+
+.promptInspection {
+  font-family: monospace;
+  margin: 8px;
+  color: #999;
+  padding-bottom: 12px;
+  max-height: 400px;
+  overflow: scroll;
+  transition: max-height 0.35s ease-in;
+  transition: max-height 0.35s ease-out;
+}
+.promptInspection::-webkit-scrollbar {
+  display: none;
+}
+
+.promptClosed {
+  max-height: 0px;
+}
+
+.groupBubble {
+  color: white;
+  border-radius: 5px;
+  padding: 1px 10px;
+  line-height: 1.5em;
+  height: 1.5em;
+  margin: 0px 10px;
+  margin-right: 0px;
+  white-space: nowrap;
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  font-weight: normal;
+}
+
+.linkButton {
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-text);
+  transition: background-color 0.3s, color 0.3s;
+}
+
+.linkButton:hover {
+  background-color: var(--color-text);
+  color: var(--color-surface);
+}
+
+.linkButton:active {
+  background-color: var(--color-text-secondary);
+  color: var(--color-surface);
+}
+
+.liveFolderFile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.downloadButton {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.downloadButton:hover {
+  background-color: rgba(255, 255, 255, 0.2);
+  border-color: rgba(255, 255, 255, 0.5);
+  transform: translateY(-1px);
+}
+
+.downloadButton:active {
+  transform: translateY(0px);
+  background-color: rgba(255, 255, 255, 0.3);
+}
+
+/* =====================================================
+   Algorithmic Mirror (ADR-074): the workbench's black cards become the
+   deep surface with fog hairlines; headers are mono eyebrows; buttons are
+   fog-rimmed pills; the prompt textarea is a mono field on the deep ground.
+   ===================================================== */
+:global(html[data-brand='mirror']) .generationSectionTitles {
+  background-color: transparent;
+  border: 1px solid var(--am-fog-1);
+  border-bottom: none;
+  border-radius: 9px 9px 0 0;
+  font-family: var(--am-mono);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .sidebarSection,
+:global(html[data-brand='mirror']) .promptSection {
+  background-color: rgba(14, 11, 32, 0.6);
+  border: 1px solid var(--am-fog-1);
+  border-top: none;
+  border-radius: 0 0 9px 9px;
+}
+
+:global(html[data-brand='mirror']) .workbenchHeader,
+:global(html[data-brand='mirror']) .generationHeader {
+  background-image: none;
+  background-color: var(--am-bg-deep);
+}
+
+:global(html[data-brand='mirror']) .workbenchImage {
+  box-shadow: none;
+}
+
+:global(html[data-brand='mirror']) .workbenchImageCover {
+  background-image: linear-gradient(rgba(14, 11, 32, 0) 30%, rgba(14, 11, 32, 0.92));
+}
+
+:global(html[data-brand='mirror']) .workbenchTitle {
+  font-family: var(--am-sans);
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .workbenchInformation,
+:global(html[data-brand='mirror']) .generationOutputInformation {
+  font-family: var(--am-sans);
+  font-size: 12.5px;
+  line-height: 1.55;
+  font-weight: 400;
+  color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .generationOutputTitle {
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .generationInstructions {
+  font-size: 12.5px;
+  font-style: normal;
+  color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .addButton,
+:global(html[data-brand='mirror']) .downloadButton,
+:global(html[data-brand='mirror']) .linkButton {
+  background-color: transparent;
+  border: 1px solid var(--am-fog-2);
+  border-radius: 999px;
+  color: var(--am-ink);
+  font-family: var(--am-sans);
+  font-size: 12px;
+}
+
+:global(html[data-brand='mirror']) .addButton:hover,
+:global(html[data-brand='mirror']) .downloadButton:hover,
+:global(html[data-brand='mirror']) .linkButton:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--am-fog-3);
+  color: var(--am-ink);
+  transform: none;
+}
+
+:global(html[data-brand='mirror']) .addButton:disabled,
+:global(html[data-brand='mirror']) .addButton:disabled:hover {
+  border: 1px solid var(--am-fog-1);
+  color: var(--am-ink-ghost);
+}
+
+:global(html[data-brand='mirror']) .promptTextarea {
+  background-color: var(--am-bg-deep);
+  border: 1px solid var(--am-fog-1);
+  border-radius: 8px;
+  font-family: var(--am-mono);
+  color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .promptTextarea:focus {
+  border-color: var(--am-fog-2);
+}
+
+:global(html[data-brand='mirror']) .promptInspection {
+  font-family: var(--am-mono);
+  color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .groupBubble {
+  border-radius: 999px;
+  font-family: var(--am-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.4px;
+}
+
+:global(html[data-brand='mirror']) .link {
+  color: var(--am-ink);
+}

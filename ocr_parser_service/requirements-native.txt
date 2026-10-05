@@ -1,0 +1,66 @@
+# ============================================
+# Native macOS Requirements for OCR Parser
+# ============================================
+# Use this file when running the parser natively on macOS
+# with MPS/MLX acceleration.
+#
+# Setup is automatic! Just run:
+#   make run-parser
+#
+# The script will create .venv, install dependencies, and
+# install custom_docling automatically on first run.
+# ============================================
+
+# FastAPI and server
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+python-multipart>=0.0.6
+
+# HTTP client for Ollama API
+httpx>=0.26.0
+
+# PyTorch with MPS support (macOS Metal acceleration)
+# Install via: pip install torch torchvision
+torch>=2.0.0
+torchvision>=0.15.0
+
+# Transformers for tokenizers and models
+# IMPORTANT: mlx-vlm >=0.3.10 requires transformers>=5.1.0, but docling-core
+# pins transformers<5.0.0. Cap mlx-vlm to 0.3.9 to maintain compatibility.
+transformers>=4.36.0,<5.0.0
+
+# MLX for Apple Silicon acceleration
+mlx>=0.5.0
+mlx-vlm>=0.0.10,<0.3.10
+
+# Image processing
+Pillow>=10.0.0
+
+# Required by nomic-embed-vision model
+einops>=0.7.0
+
+# PDF text extraction (fast heuristic check)
+PyMuPDF>=1.23.0
+
+# Word/PowerPoint document support
+python-docx>=1.1.0
+python-pptx>=0.6.23
+
+# Spreadsheet support
+openpyxl>=3.1.0
+pandas>=2.0.0
+
+# HEIC image support (macOS)
+pillow-heif>=0.13.0
+
+# Text encoding detection
+chardet>=5.0.0
+
+# Docling dependencies (docling itself installed from custom path)
+# Cap to avoid pulling versions with incompatible transitive deps
+docling-core>=2.3.0,<2.60.0
+
+# ============================================
+# Custom Docling (installed automatically by run_native.sh)
+# ============================================
+

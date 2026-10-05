@@ -1,0 +1,134 @@
+.semantic_axes_container {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border-radius: 5px;
+  color: var(--color-text-secondary, #606060);
+}
+
+.checkbox_label {
+  font-size: 14px;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+}
+
+.label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  margin-bottom: 8px;
+  gap: 4px;
+}
+
+.input_box {
+  margin-left: 14px;
+  padding: 5px;
+  text-align: center;
+  border-radius: 5px;
+  border: 1px solid var(--color-border);
+  width: 100%;
+}
+
+.buttons {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.submit_button, .reset_button {
+  background: #7499F0;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.submit_button:hover, .reset_button:hover {
+  background: #5382f0;
+  color: white
+}
+
+.submit_button {
+  margin-right: 5px;
+}
+
+.reset_button {
+  margin-left: 5px;
+}
+
+.reset_button:disabled, .reset_button:disabled:hover,
+.submit_button:disabled, .submit_button:disabled:hover {
+  background: #7499F0;
+  color: white;
+}
+
+.spinner {
+  position: absolute;
+  right: 0px;
+  width: 16px;
+  height: 16px;
+  border: 3px solid rgba(0, 0, 0, 0.2);
+  border-top: 3px solid #000;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+/* Algorithmic Mirror (ADR-074): the axis controls follow the panel —
+   fog-rimmed field and pill buttons, ink on glass, no accent fills. */
+:global(html[data-brand='mirror']) .semantic_axes_container {
+  color: var(--am-ink-dim);
+  font-family: var(--am-sans);
+}
+
+:global(html[data-brand='mirror']) .input_box {
+  background: transparent;
+  border: 1px solid var(--am-fog-1);
+  border-radius: 8px;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .submit_button,
+:global(html[data-brand='mirror']) .reset_button {
+  padding: 5px 12px;
+  background: var(--am-ink);
+  border-radius: 999px;
+  color: var(--am-bg-deep);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+:global(html[data-brand='mirror']) .submit_button:hover,
+:global(html[data-brand='mirror']) .reset_button:hover {
+  background: oklch(0.99 0.005 285);
+  border-radius: 999px;
+  color: var(--am-bg-deep);
+}
+
+:global(html[data-brand='mirror']) .reset_button:disabled,
+:global(html[data-brand='mirror']) .reset_button:disabled:hover,
+:global(html[data-brand='mirror']) .submit_button:disabled,
+:global(html[data-brand='mirror']) .submit_button:disabled:hover {
+  background: transparent;
+  border: 1px solid var(--am-fog-1);
+  color: var(--am-ink-ghost);
+}
+
+:global(html[data-brand='mirror']) .spinner {
+  border-color: var(--am-fog-1);
+  border-top-color: var(--am-ink);
+}

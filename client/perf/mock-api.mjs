@@ -1,0 +1,157 @@
+// Tiny HTTP mock of the app server for the perf harness. vite preview
+// proxies /mock-api/* to it (see vite.config.mjs), so the page talks to a
+// same-origin API over plain HTTP — much faster than fulfilling multi-MB
+// responses through CDP request interception.
+import http from 'node:http';
+
+export function startMockApi(ds, port, { log = () => {} } = {}) {
+    const slug = ds.dataset.slug;
+    const id = ds.dataset.id;
+    const CHUNK = 500; // default page size when the client sends no limit
+    const byId = new Map(ds.rows.map((r) => [r.object_id, r]));
+    const cache = new Map();
+    const cached = (key, make) => {
+        if (!cache.has(key)) cache.set(key, JSON.stringify(make()));
+        return cache.get(key);
+    };
+    const unknown = new Set();
+    // Per-page latency (ms) to mimic a real deployment's round trip; the
+    // default 0 measures pure client cost. PERF_PAGE_LATENCY_MS=400 makes a
+    // 120k load take tens of seconds like the real thing.
+    const pageLatency = Number(process.env.PERF_PAGE_LATENCY_MS || 0);
+    const stats = { lapjv: 0, lapjvPoints: 0, gridAssignment: 0 };
+
+    // The organized-grid topic assignment the real server computes from the
+    // topic tree: {leafTopic: [object ids]} over EVERY object, plus the
+    // hierarchy {parent: {leaf: {}}}. Leaves = the synthetic cluster topics.
+    const gridAssignment = () => {
+        const byTopic = new Map();
+        for (const r of ds.rows) {
+            const t = r.cluster_topic;
+            if (!byTopic.has(t)) byTopic.set(t, []);
+            byTopic.get(t).push(r.object_id);
+        }
+        const leaves = Array.from(byTopic.keys());
+        const hierarchy = {};
+        leaves.forEach((leaf, i) => {
+            const parent = `parent topic ${i % 8}`;
+            (hierarchy[parent] ||= {})[leaf] = {};
+        });
+        return [Object.fromEntries(byTopic), hierarchy];
+    };
+
+    const server = http.createServer((req, res) => {
+        const url = new URL(req.url, 'http://localhost');
+        const p = url.pathname.replace(/^\/mock-api/, '');
+        let bodyText = '';
+        req.on('data', (c) => (bodyText += c));
+        req.on('end', () => handle(req, res, url, p, bodyText));
+    });
+    function handle(req, res, url, p, bodyText) {
+        const send = (body, status = 200) => {
+            const s = typeof body === 'string' ? body : JSON.stringify(body);
+            res.writeHead(status, {
+                'content-type': 'application/json',
+                'content-length': Buffer.byteLength(s),
+                'cache-control': 'no-store',
+            });
+            res.end(s);
+        };
+        log(req.method, p, url.search);
+        if (p === `/dataset/slug/${slug}`) return send(ds.dataset);
+        if (p === `/dataset/slug/${slug}/data/bounds`) return send(ds.bounds);
+        if (p === `/dataset/slug/${slug}/data`) {
+            // Like the server: keyset ranges `after`/`until` over stream_order
+            // (= row index + 1 here, so range (lo, hi] is rows[lo..hi)) when
+            // the client sends them, else limit/offset paging. `fields=map`
+            // is accepted (the synthetic rows already carry only map fields).
+            const limit = Math.max(1, Number(url.searchParams.get('limit') || CHUNK));
+            const sendPage = (body) =>
+                pageLatency > 0 ? setTimeout(() => send(body), pageLatency) : send(body);
+            if (url.searchParams.has('after')) {
+                const after = Number(url.searchParams.get('after') || 0);
+                const until = url.searchParams.has('until')
+                    ? Number(url.searchParams.get('until'))
+                    : ds.rows.length;
+                const end = Math.min(until, after + limit, ds.rows.length);
+                return sendPage(cached(`range:${after}:${end}`, () => ds.rows.slice(after, end)));
+            }
+            const offset = Number(url.searchParams.get('offset') || 0);
+            return sendPage(cached(`data:${offset}:${limit}`, () => ds.rows.slice(offset, offset + limit)));
+        }
+        if (p === `/dataset/slug/${slug}/topics`) return send(cached('topics', () => ds.topics));
+        if (p === `/dataset/slug/${slug}/metadata`) {
+            // The three views the server serves: ?field=<name> (one field with
+            // values), ?fields=summary (every field, no values, stats + a
+            // 200-value sample), or the full document.
+            const field = url.searchParams.get('field');
+            if (field) {
+                return send(cached(`metadata:field:${field}`, () => ds.metadata.filter((f) => f.name === field)));
+            }
+            if (url.searchParams.get('fields') === 'summary') {
+                return send(cached('metadata:summary', () =>
+                    ds.metadata.map((f) => {
+                        const vals = f.values.map((v) => v.value);
+                        const out = { ...f, values: [], count: vals.length, sample: vals.slice(0, 200) };
+                        if (f.is_numeric) {
+                            out.min = Math.min(...vals.slice(0, 50000));
+                            out.max = Math.max(...vals.slice(0, 50000));
+                            out.all_integers = vals.every((v) => Number.isInteger(v));
+                        }
+                        return out;
+                    })
+                ));
+            }
+            return send(cached('metadata', () => ds.metadata));
+        }
+        if (p === `/dataset/${slug}/atlas` || p === `/dataset/slug/${slug}/atlas`) {
+            return send({ atlases: [], metadata: {} });
+        }
+        if (p === `/dataset/${id}/cluster-labels`) return send(cached('labels', () => ds.clusterLabels));
+        if (p === `/dataset/${id}/grid-topic-assignment`) {
+            stats.gridAssignment += 1;
+            return send(cached('grid-assignment', gridAssignment));
+        }
+        if (p === `/dataset/${id}/lapjv`) {
+            // Identity assignment; the real server solves an n x n LAPJV here.
+            let n = 0;
+            try {
+                n = JSON.parse(bodyText).curr_positions.length;
+            } catch {}
+            stats.lapjv += 1;
+            stats.lapjvPoints += n;
+            if (stats.lapjv % 25 === 0) {
+                console.log(`[mock-api] lapjv POSTs so far: ${stats.lapjv} (${stats.lapjvPoints} positions)`);
+            }
+            return send(Array.from({ length: n }, (_, i) => i));
+        }
+        if (p === '/__stats') return send(stats);
+        if (p === `/dataset/${id}/settings`) return send(ds.dataset.settings ?? {});
+        if (p === `/dataset/${id}/concepts`) return send([]);
+        if (p === `/dataset/${id}/data`) return send([]);
+        if (p === '/dataset') return send([ds.dataset]);
+        if (p === '/reducer') return send(null);
+        if (p === '/v1/auth/me' || p === '/v1/auth/ws-token') return send({ detail: 'anonymous' }, 401);
+        if (p.startsWith('/object/')) {
+            const oid = Number(p.split('/')[2]);
+            const row = byId.get(oid);
+            return send({
+                id: oid,
+                title: row?.title ?? '',
+                text: 'Synthetic abstract text for the perf harness.',
+                link: '',
+                image: '',
+                group: row?.group ?? '',
+                datasetId: id,
+                date: row?.date ?? '',
+            });
+        }
+        if (p.startsWith('/topic/')) return send([]);
+        if (!unknown.has(p)) {
+            unknown.add(p);
+            console.log(`[mock-api] no route for ${req.method} ${p}`);
+        }
+        return send({ detail: `mock-api: no route for ${req.method} ${p}` }, 404);
+    }
+    return new Promise((resolve) => server.listen(port, 'localhost', () => resolve(server)));
+}

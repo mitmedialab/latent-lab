@@ -1,0 +1,287 @@
+/*
+ * Filescape — glass material, from the filescape design handoff (ADR-074).
+ *
+ * Values are the design-handoff tokens, mapped onto the app's existing
+ * --color-* variables. The brand is theme-locked to light, so there is no
+ * dark block. `html[data-brand]` (0,1,1) outranks the base `:root` /
+ * `[data-theme]` blocks (0,1,0) regardless of import order.
+ *
+ * Glass is for the navigation layer only (toolbars, floating controls,
+ * buttons); content surfaces are opaque or lightly tinted; never stack
+ * glass on glass; sidebars/inspectors are grounded, edge-to-edge material.
+ */
+
+html[data-brand='filescape'] {
+    /* Handoff tokens (kept by their own names for the brand components) */
+    --fs-bg-page: #fbfcfe;
+    --fs-bg-window: #f6f8fb;
+    --fs-bg-canvas: linear-gradient(180deg, #fff, #fcfdfe 40%, #f7fafc);
+    --fs-hairline: rgba(16, 24, 40, 0.09);
+    --fs-rim-light: rgba(255, 255, 255, 0.9);
+    --fs-fill-quiet: rgba(16, 24, 40, 0.055);
+    --fs-text-primary: #1d1d1f;
+    --fs-text-secondary: #454c58;
+    --fs-text-tertiary: #5f6672;
+    --fs-text-quaternary: #79808c;
+    --fs-text-disabled: #a6adb8;
+    --fs-accent: #0a78e6;
+    --fs-accent-hi: #3d93f5;
+    --fs-accent-lo: #0067ce;
+    --fs-selection: #0071e3;
+    --fs-contour-ink: #0f2740;
+    --fs-label-ink: #12202e;
+
+    /* Cluster tones — the only saturated content colour */
+    --fs-tone-moss: #679a6c;
+    --fs-tone-moss-light: #86b07a;
+    --fs-tone-teal: #4fa0a8;
+    --fs-tone-teal-light: #6fb3b8;
+    --fs-tone-ocean: #4a7dbf;
+    --fs-tone-ocean-deep: #3e6c9e;
+    --fs-tone-amber: #da9e52;
+    --fs-tone-sand: #c9a05f;
+    --fs-tone-clay: #c9704f;
+    --fs-tone-mauve: #b08a9e;
+    --fs-tone-violet: #8e7f9e;
+    --fs-tone-gray: #98989d;
+
+    /* Concentric radii (inner = outer − padding) */
+    --fs-radius-window: 16px;
+    --fs-radius-product: 18px;
+    --fs-radius-dropwell: 20px;
+    --fs-radius-list: 14px;
+    --fs-radius-card: 12px;
+    --fs-radius-control: 9px;
+
+    /* ---- App tokens (globals.css names) ---- */
+    --color-body-bg: var(--fs-bg-page);
+
+    --color-surface: #ffffff;
+    --color-surface-transparent: rgba(255, 255, 255, 0.68);
+    --color-surface-transparent-light: rgba(255, 255, 255, 0.52);
+    --color-panel-gradient-start: rgba(255, 255, 255, 0.8);
+    --color-panel-gradient-end: rgba(255, 255, 255, 0.58);
+    --color-surface-secondary: #f1f3f7;
+    --color-surface-tertiary: #f7f8fa;
+    --color-surface-hover: #eef1f5;
+    --color-surface-active: rgba(16, 24, 40, 0.09);
+
+    --color-text: var(--fs-text-primary);
+    --color-text-secondary: var(--fs-text-secondary);
+    --color-text-muted: var(--fs-text-quaternary);
+    --color-text-on-dark: #ffffff;
+    --color-text-placeholder: var(--fs-text-disabled);
+    --color-canvas-text: var(--fs-label-ink);
+
+    --color-border: var(--fs-hairline);
+    --color-border-medium: rgba(16, 24, 40, 0.18);
+    --color-border-light: rgba(16, 24, 40, 0.06);
+    --color-divider: var(--fs-hairline);
+
+    --color-primary: var(--fs-accent);
+    --color-primary-hover: var(--fs-accent-lo);
+
+    --color-button-bg: var(--fs-accent);
+    --color-button-text: #ffffff;
+    --color-button-hover-bg: var(--fs-accent-lo);
+    --color-button-hover-text: #ffffff;
+    --color-disabled: var(--fs-text-disabled);
+
+    --color-select-bg: #ffffff;
+    --color-select-text: var(--fs-text-primary);
+
+    --color-input-bg: var(--fs-fill-quiet);
+    --color-input-bg-transparent: transparent;
+    --color-input-border: rgba(16, 24, 40, 0.12);
+
+    --color-close-button-bg: rgba(16, 24, 40, 0.06);
+    --color-close-button-hover-bg: rgba(16, 24, 40, 0.12);
+    --color-close-button-text: var(--fs-text-secondary);
+    --color-scrollbar-track: transparent;
+    --color-scrollbar-thumb: rgba(16, 24, 40, 0.18);
+    --color-scrollbar-thumb-hover: rgba(16, 24, 40, 0.3);
+    --color-filter-field-bg: #ffffff;
+    --color-histogram-bg: #f1f3f7;
+    --color-category-list-bg: #f7f8fa;
+    --color-category-item-hover: #eef1f5;
+    --color-category-action-bg: #f1f3f7;
+    --color-category-action-hover-bg: #e6eaf0;
+    --color-clear-button-bg: #f1f3f7;
+    --color-clear-button-hover-bg: #e6eaf0;
+    --color-clear-button-border: var(--fs-hairline);
+    --color-predefined-button-bg: #f1f3f7;
+    --color-predefined-button-hover-bg: #e6eaf0;
+    --color-predefined-button-text: var(--fs-text-secondary);
+    --color-source-item-bg: #f7f8fa;
+    --color-search-type-bg: rgba(16, 24, 40, 0.055);
+    --color-search-type-hover-bg: rgba(16, 24, 40, 0.09);
+    --color-search-submit-hover-bg: rgba(16, 24, 40, 0.14);
+    --color-logo-hover-bg: rgba(16, 24, 40, 0.06);
+
+    --color-slider-rail: rgba(16, 24, 40, 0.12);
+    --color-slider-inner-rail: rgba(16, 24, 40, 0.28);
+    --color-slider-thumb: var(--fs-accent);
+    --color-slider-tooltip-bg: var(--fs-text-primary);
+    --color-slider-tooltip-text: #ffffff;
+}
+
+/* System stack only — the handoff bundles no fonts. */
+html[data-brand='filescape'] body {
+    font-family:
+        -apple-system,
+        BlinkMacSystemFont,
+        'SF Pro Display',
+        'SF Pro Text',
+        system-ui,
+        sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* ---- Glass material primitives (glass.jsx → CSS) ---- */
+
+/* Regular glass: highlight (top edge) + shadow (separation) + illumination (fill). */
+html[data-brand='filescape'] .fs-glass {
+    position: relative;
+    border-radius: var(--fs-radius-control);
+    background: linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.8) 0%,
+        rgba(255, 255, 255, 0.58) 46%,
+        rgba(255, 255, 255, 0.68) 100%
+    );
+    -webkit-backdrop-filter: blur(32px) saturate(200%);
+    backdrop-filter: blur(32px) saturate(200%);
+    box-shadow:
+        0 1px 2px rgba(16, 24, 40, 0.07),
+        0 8px 24px rgba(16, 24, 40, 0.09),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.9),
+        inset 0 -0.5px 0 rgba(255, 255, 255, 0.5),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.42);
+}
+html[data-brand='filescape'] .fs-glass--flush {
+    box-shadow:
+        0 0.5px 1px rgba(16, 24, 40, 0.06),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.9),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.42);
+}
+html[data-brand='filescape'] .fs-glass--floating {
+    box-shadow:
+        0 2px 6px rgba(16, 24, 40, 0.08),
+        0 18px 48px rgba(16, 24, 40, 0.14),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.9),
+        inset 0 -0.5px 0 rgba(255, 255, 255, 0.5),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.42);
+}
+/* Lensing: light gathers at the top edge and pools faintly at the bottom. */
+html[data-brand='filescape'] .fs-glass::before,
+html[data-brand='filescape'] .fs-glass::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+}
+html[data-brand='filescape'] .fs-glass::before {
+    background: linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.82) 0%,
+        rgba(255, 255, 255, 0.14) 34%,
+        rgba(255, 255, 255, 0) 62%
+    );
+}
+html[data-brand='filescape'] .fs-glass::after {
+    background: linear-gradient(0deg, rgba(255, 255, 255, 0.35) 0%, rgba(255, 255, 255, 0) 22%);
+}
+/* Controls INSIDE glass use a plain translucent fill with an inset hairline —
+   never a second blur. */
+html[data-brand='filescape'] .fs-glass-control {
+    background: var(--fs-fill-quiet);
+    box-shadow: inset 0 0 0 0.5px var(--fs-hairline);
+    border-radius: var(--fs-radius-control);
+}
+
+/* Tinted (accent) glass button + its clear variant. */
+html[data-brand='filescape'] .fs-btn-accent {
+    position: relative;
+    color: #fff;
+    border-radius: var(--fs-radius-control);
+    background: linear-gradient(180deg, var(--fs-accent-hi) 0%, var(--fs-accent) 52%, var(--fs-accent-lo) 100%);
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    box-shadow:
+        0 1px 2px rgba(16, 24, 40, 0.1),
+        0 6px 18px rgba(0, 73, 153, 0.32),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.55),
+        inset 0 -1px 1px rgba(0, 0, 0, 0.06);
+}
+html[data-brand='filescape'] .fs-btn-accent::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.04) 44%, transparent 70%);
+}
+html[data-brand='filescape'] .fs-btn-clear {
+    color: var(--fs-text-primary);
+    border-radius: var(--fs-radius-control);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.74), rgba(255, 255, 255, 0.52));
+    box-shadow: inset 0 0 0 0.5px rgba(16, 24, 40, 0.12);
+}
+
+/* Grounded material: sidebars and inspectors, edge-to-edge (not floating glass). */
+html[data-brand='filescape'] .fs-material {
+    background: linear-gradient(180deg, rgba(247, 248, 250, 0.88) 0%, rgba(241, 243, 247, 0.92) 100%);
+    -webkit-backdrop-filter: blur(34px) saturate(180%);
+    backdrop-filter: blur(34px) saturate(180%);
+    box-shadow:
+        inset -0.5px 0 0 rgba(16, 24, 40, 0.09),
+        inset 0.5px 0 0 rgba(255, 255, 255, 0.6);
+}
+html[data-brand='filescape'] .fs-material--right {
+    box-shadow:
+        inset 0.5px 0 0 rgba(16, 24, 40, 0.09),
+        inset -0.5px 0 0 rgba(255, 255, 255, 0.6);
+}
+
+/* Gradient wash: blurred blooms in the cluster tones behind everything. */
+html[data-brand='filescape'] .fs-wash {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: var(--fs-bg-canvas);
+}
+html[data-brand='filescape'] .fs-wash::before,
+html[data-brand='filescape'] .fs-wash::after {
+    content: '';
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(28px);
+}
+html[data-brand='filescape'] .fs-wash::before {
+    width: 46%;
+    height: 60%;
+    left: 8%;
+    top: 6%;
+    background: radial-gradient(closest-side, rgba(103, 154, 108, 0.2), rgba(79, 160, 168, 0.12) 60%, transparent);
+}
+html[data-brand='filescape'] .fs-wash::after {
+    width: 50%;
+    height: 64%;
+    right: 4%;
+    bottom: 2%;
+    background: radial-gradient(closest-side, rgba(74, 125, 191, 0.18), rgba(218, 158, 82, 0.1) 62%, transparent);
+}
+
+/* Type scale helpers from the handoff */
+html[data-brand='filescape'] .fs-micro {
+    font-size: 11px;
+    font-weight: 640;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--fs-text-quaternary);
+}
+html[data-brand='filescape'] .fs-mono {
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+}

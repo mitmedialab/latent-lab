@@ -1,0 +1,489 @@
+# Packages filescape.app and publishes the DMG behind the download button
+# on the filescape landing page.
+#
+# WHAT IT DOES
+#   On every push to the default branch that changes something the DMG
+#   contains (the packaging layer, the client, the Python services it
+#   bundles — see `paths:` below, which mirrors the `files` filter in
+#   electron-app/package.json), an arm64 macOS runner runs
+#   `build:mac:filescape`, signs and notarizes the bundle when the Apple
+#   credentials are present (see SIGNING), verifies it, and uploads it to
+#   the public GCS location the landing page links to:
+#
+#     <bucket>/filescape.dmg                    stable URL — the download button
+#     <bucket>/filescape.dmg.sha256             checksum of the above
+#     <bucket>/latest.json                      version, commit, size, signing status
+#     <bucket>/releases/filescape-<v>-<t>-<sha>.dmg   immutable copy per build
+#
+#   Where "<bucket>" comes from is the point: the workflow reads
+#   FILESCAPE_DMG_URL out of env.filescape.template — the same value the
+#   landing page bakes in — and uploads to exactly that URL. One place to
+#   change. (If that public URL is not itself the bucket, e.g. it is fronted
+#   by nginx on the landing host, set the repository variable
+#   FILESCAPE_RELEASE_URL to the storage.googleapis.com URL to upload to.)
+#
+#   Only a NOTARIZED build is placed at the stable URL. An unsigned bundle
+#   reads as '"filescape.app" is damaged' to Gatekeeper (no Open Anyway), so
+#   until the SIGNING secrets exist every build is archived under
+#   releases/ and the stable object is not written. While no notarized build
+#   has ever been published the stable URL is a 404 — the landing checks the
+#   object exists before it links it (client/src/lib/brand/dmg.ts,
+#   `publishedDmgUrl`) and renders "Download coming soon" instead. Set the
+#   repository variable FILESCAPE_PUBLISH_UNNOTARIZED=true to put unnotarized
+#   builds behind the button anyway (testers then need Privacy & Security →
+#   Open Anyway, or `xattr -cr filescape.app`).
+#
+#   Legacy names: the stable object used to be `Filescape.dmg`. Every
+#   publishing run retires that spelling (and a latest.json that still points
+#   at it) so a retired build can never keep serving from the old URL.
+#
+#   A push that touches nothing in the DMG (docs, tests, compose files, the
+#   web-only nginx configs) builds nothing. A newer push cancels a build in
+#   flight — a superseded DMG is not worth finishing. Set the repository
+#   variable FILESCAPE_RELEASES=off to disable the workflow entirely.
+#
+# ONE-TIME SETUP (a GCP project owner, once)
+#   The bucket must exist, be public, and be writable by a service account
+#   the workflow can use. With the bucket name from env.filescape.template:
+#
+#     PROJECT=your-gcp-project
+#     BUCKET=your-filescape-releases-bucket
+#     SA=<the uploader service account's email>
+#     gcloud storage buckets create gs://$BUCKET --project=$PROJECT \
+#       --location=us-central1 --uniform-bucket-level-access
+#     gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
+#       --member=allUsers --role=roles/storage.objectViewer
+#     gcloud iam service-accounts create filescape-releaser --project=$PROJECT \
+#       --display-name="filescape release uploader (GitHub Actions)"
+#     gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
+#       --member=serviceAccount:$SA --role=roles/storage.objectAdmin
+#
+#   Then give the workflow that identity, ONE of:
+#     (a) a key — `gcloud iam service-accounts keys create key.json
+#         --iam-account=$SA`, paste the file into the repository secret
+#         FILESCAPE_RELEASE_GCP_SA_KEY, delete the file; or
+#     (b) Workload Identity Federation (no long-lived key; required if the
+#         GCP org forbids service-account keys) — set the repository
+#         variables FILESCAPE_RELEASE_WIF_PROVIDER (the provider resource
+#         name) and FILESCAPE_RELEASE_GCP_SA ($SA), and grant the provider
+#         `roles/iam.workloadIdentityUser` on the service account for
+#         `repo:<owner>/<repo>:ref:refs/heads/<default-branch>`.
+#
+#   If the org policy `storage.publicAccessPrevention` blocks the allUsers
+#   binding, the bucket cannot be public and the landing host needs to
+#   proxy it instead; ask before working around an org policy.
+#
+# SIGNING
+#   Without credentials electron-builder skips signing and the hook
+#   electron-app/scripts/ensure-signed.js re-seals the bundle ad-hoc (a
+#   broken seal is what macOS calls "damaged"; a valid ad-hoc one gets the
+#   "Open Anyway" path). Such a build is archived but not linked (see above)
+#   and recorded in the run summary; latest.json describes only the build
+#   behind the button (`signed`/`notarized` are true there unless the
+#   override is on). To ship a Gatekeeper-clean build, add the repository
+#   secrets electron-builder reads:
+#     CSC_LINK                      base64 of the Developer ID Application .p12
+#     CSC_KEY_PASSWORD              its password
+#     APPLE_ID                      the developer account
+#     APPLE_APP_SPECIFIC_PASSWORD   from appleid.apple.com
+#     APPLE_TEAM_ID                 from developer.apple.com → Membership
+#   The workflow then also asserts the result (`codesign --verify`,
+#   `stapler validate`, `spctl -a`) before it publishes anything.
+#
+# COST
+#   macOS minutes bill at 10x on private repositories and this build takes
+#   roughly 20–30 minutes, plus a few more for notarization. It is the ONLY
+#   filescape DMG build on a push to the default branch: build-surfaces.yml
+#   skips its filescape entry on push events for exactly that reason (and
+#   picks it back up when FILESCAPE_RELEASES=off).
+
+name: Release filescape
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      # Everything electron-builder packs (electron-app/package.json `files`)
+      # plus the client it builds into client-standalone/.
+      - 'electron-app/**'
+      - 'client/**'
+      - 'app_server/**'
+      - 'processing_server/**'
+      - 'ocr_parser_service/**'
+      - 'shared/**'
+      - 'sql/**'
+      - 'env.electron.template'
+      - 'env.filescape.template'
+      - '.github/workflows/release-filescape.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload to the release bucket (off = build, sign and verify only)
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-filescape
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  # Only exercised by the Workload Identity Federation path.
+  id-token: write
+
+env:
+  NEXT_TELEMETRY_DISABLED: '1'
+  # Immutable copies kept under releases/ (newest first; older are deleted).
+  KEEP_RELEASES: '5'
+
+jobs:
+  release:
+    name: build · sign · publish
+    if: vars.FILESCAPE_RELEASES != 'off'
+    # arm64 + Sequoia: download-binaries.sh pins arm64_sequoia Homebrew
+    # bottles and runs the bundled pg_config (same runner as build-surfaces).
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # -----------------------------------------------------------------
+      # Where this build is going, resolved BEFORE the 20-minute build so a
+      # misconfiguration fails in seconds.
+      # -----------------------------------------------------------------
+      - name: Resolve the release location
+        id: where
+        env:
+          OVERRIDE_URL: ${{ vars.FILESCAPE_RELEASE_URL }}
+        run: |
+          set -euo pipefail
+          public_url=$(sed -n 's/^FILESCAPE_DMG_URL=//p' env.filescape.template | tr -d '[:space:]' | tail -n1)
+          if [ -z "$public_url" ]; then
+            echo "::error file=env.filescape.template::FILESCAPE_DMG_URL is empty; the workflow uploads to the URL the landing page bakes in, so set it there first."
+            exit 1
+          fi
+          upload_url="${OVERRIDE_URL:-$public_url}"
+          case "$upload_url" in
+            https://storage.googleapis.com/*/*) ;;
+            *)
+              echo "::error::Upload target must be a https://storage.googleapis.com/<bucket>/<object> URL, got '$upload_url'. If the public URL is fronted by another host, set the repository variable FILESCAPE_RELEASE_URL to the bucket URL behind it."
+              exit 1 ;;
+          esac
+          path="${upload_url#https://storage.googleapis.com/}"
+          bucket="${path%%/*}"
+          object="${path#*/}"
+          echo "public_url=$public_url" >> "$GITHUB_OUTPUT"
+          echo "bucket=$bucket"         >> "$GITHUB_OUTPUT"
+          echo "object=$object"         >> "$GITHUB_OUTPUT"
+          echo "download button -> $public_url"
+          echo "upload target   -> gs://$bucket/$object"
+
+      - name: Decide signing and notarization
+        id: signing
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        # electron-builder reads these straight from the environment. They
+        # are exported only when present: an empty CSC_LINK is not the same
+        # as an absent one, and the unsigned path must stay exactly the one
+        # build-surfaces.yml exercises (CSC_IDENTITY_AUTO_DISCOVERY=false).
+        run: |
+          set -euo pipefail
+          signed=false; notarized=false
+          if [ -n "$CSC_LINK" ] && [ -n "$CSC_KEY_PASSWORD" ]; then
+            signed=true
+            { echo "CSC_LINK=$CSC_LINK"; echo "CSC_KEY_PASSWORD=$CSC_KEY_PASSWORD"; } >> "$GITHUB_ENV"
+            if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+              notarized=true
+              { echo "APPLE_ID=$APPLE_ID"
+                echo "APPLE_APP_SPECIFIC_PASSWORD=$APPLE_APP_SPECIFIC_PASSWORD"
+                echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"; } >> "$GITHUB_ENV"
+            else
+              echo "::warning::Signing certificate present but APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID are not all set: the build will be signed but NOT notarized, and Gatekeeper will still refuse it."
+            fi
+          else
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
+            echo "::warning::No CSC_LINK / CSC_KEY_PASSWORD secrets: electron-builder will skip signing and scripts/ensure-signed.js will ad-hoc seal the bundle. The build is archived under releases/ but not linked from the download button unless FILESCAPE_PUBLISH_UNNOTARIZED=true. See SIGNING in this workflow's header."
+          fi
+          echo "signed=$signed"       >> "$GITHUB_OUTPUT"
+          echo "notarized=$notarized" >> "$GITHUB_OUTPUT"
+          echo "signed=$signed notarized=$notarized"
+
+      - name: Decide whether to publish
+        # Decided here, not after the build: a missing bucket credential
+        # should fail in seconds, not after a 25-minute macOS build.
+        id: publish
+        env:
+          EVENT: ${{ github.event_name }}
+          WANT: ${{ inputs.publish }}
+          HAVE_KEY: ${{ secrets.FILESCAPE_RELEASE_GCP_SA_KEY != '' }}
+          WIF_PROVIDER: ${{ vars.FILESCAPE_RELEASE_WIF_PROVIDER }}
+          WIF_SA: ${{ vars.FILESCAPE_RELEASE_GCP_SA }}
+          NOTARIZED: ${{ steps.signing.outputs.notarized }}
+          ALLOW_UNNOTARIZED: ${{ vars.FILESCAPE_PUBLISH_UNNOTARIZED }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_dispatch ] && [ "$WANT" != true ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "publish=off: build and verify only"
+            exit 0
+          fi
+          # The download button only ever serves a notarized build.
+          if [ "$NOTARIZED" = true ] || [ "$ALLOW_UNNOTARIZED" = true ]; then
+            echo "stable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "stable=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::This build is not notarized: it will be archived under releases/ but NOT placed behind the download button. Add the signing secrets (see SIGNING in the workflow header), or set the repository variable FILESCAPE_PUBLISH_UNNOTARIZED=true to link it anyway."
+          fi
+          if [ "$HAVE_KEY" = true ]; then
+            mode=key
+          elif [ -n "$WIF_PROVIDER" ] && [ -n "$WIF_SA" ]; then
+            mode=wif
+          else
+            echo "::error::No way to reach Google Cloud: set the repository secret FILESCAPE_RELEASE_GCP_SA_KEY, or the variables FILESCAPE_RELEASE_WIF_PROVIDER + FILESCAPE_RELEASE_GCP_SA. See ONE-TIME SETUP in this workflow's header."
+            exit 1
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+          echo "mode=$mode"   >> "$GITHUB_OUTPUT"
+          echo "publishing via $mode"
+
+      # -----------------------------------------------------------------
+      # Build — the same steps as the `dmg` job in build-surfaces.yml.
+      # -----------------------------------------------------------------
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: client/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+
+      - name: Install client dependencies
+        working-directory: client
+        run: pnpm install --frozen-lockfile
+
+      - name: Install electron-app dependencies
+        working-directory: electron-app
+        run: npm ci
+
+      - name: Package filescape.app
+        # prebuild: download MinIO / Ollama / uv, assemble PostgreSQL 16 +
+        # pgvector, build the electron-surface client with the filescape
+        # brand, render the icon. Signs and notarizes when the environment
+        # from the "Decide" step carries the credentials.
+        working-directory: electron-app
+        run: npm run build:mac:filescape
+
+      - name: Verify the bundle
+        id: bundle
+        working-directory: electron-app
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          NOTARIZED: ${{ steps.signing.outputs.notarized }}
+        run: |
+          set -euo pipefail
+          dmg=$(ls dist/filescape-*.dmg | head -1)
+          [ -n "$dmg" ] || { echo "::error::no filescape-*.dmg produced"; exit 1; }
+          app="dist/mac-arm64/filescape.app"
+          res="$app/Contents/Resources/app"
+          test -d "$app" || { echo "::error::$app missing"; exit 1; }
+          grep -q '"brand": *"filescape"' "$res/package.json" \
+            || { echo "::error::packaged package.json does not pin brand=filescape"; exit 1; }
+          for f in \
+            "$res/bin/pgsql/bin/postgres" \
+            "$res/bin/pgsql/lib/postgresql/vector.dylib" \
+            "$res/bin/minio" "$res/bin/uv" "$res/bin/ollama-dist/ollama" \
+            "$res/latentlab/client-standalone/server.js" \
+            "$res/latentlab/env.electron.template"; do
+            test -e "$f" || { echo "::error::$f missing from the bundle"; exit 1; }
+          done
+          hdiutil verify "$dmg" >/dev/null
+          # The seal must be valid whatever signed it: a bundle whose seal
+          # packaging broke is the '"filescape.app" is damaged' dialog.
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv "$app" 2>&1 | grep -E '^(Authority|Signature|TeamIdentifier)=' || true
+          if [ "$SIGNED" = true ]; then
+            codesign --verify --deep --strict --verbose=2 "$app"
+            codesign -dv --verbose=2 "$app" 2>&1 | grep -q 'Authority=Developer ID Application' \
+              || { echo "::error::bundle is not signed with a Developer ID Application certificate"; exit 1; }
+          fi
+          if [ "$NOTARIZED" = true ]; then
+            xcrun stapler validate "$app"
+            # The check Gatekeeper makes on the user's Mac.
+            spctl -a -vv -t exec "$app" 2>&1 | tee /tmp/spctl.txt
+            grep -q 'source=Notarized Developer ID' /tmp/spctl.txt \
+              || { echo "::error::spctl did not accept the bundle as a notarized Developer ID app"; exit 1; }
+          fi
+          echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
+          echo "bundle ok: $dmg ($(du -h "$dmg" | cut -f1))"
+
+      # -----------------------------------------------------------------
+      # Publish.
+      # -----------------------------------------------------------------
+      - name: Authenticate to Google Cloud (service-account key)
+        if: steps.publish.outputs.enabled == 'true' && steps.publish.outputs.mode == 'key'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FILESCAPE_RELEASE_GCP_SA_KEY }}
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        if: steps.publish.outputs.enabled == 'true' && steps.publish.outputs.mode == 'wif'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.FILESCAPE_RELEASE_WIF_PROVIDER }}
+          service_account: ${{ vars.FILESCAPE_RELEASE_GCP_SA }}
+
+      - name: Install the gcloud CLI
+        if: steps.publish.outputs.enabled == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Upload
+        if: steps.publish.outputs.enabled == 'true'
+        id: upload
+        env:
+          DMG: electron-app/${{ steps.bundle.outputs.dmg }}
+          BUCKET: ${{ steps.where.outputs.bucket }}
+          OBJECT: ${{ steps.where.outputs.object }}
+          PUBLIC_URL: ${{ steps.where.outputs.public_url }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          NOTARIZED: ${{ steps.signing.outputs.notarized }}
+          STABLE: ${{ steps.publish.outputs.stable }}
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./electron-app/package.json').version")
+          stamp=$(date -u +%Y%m%d-%H%M%S)
+          sha7=${GITHUB_SHA:0:7}
+          name="filescape-${version}-${stamp}-${sha7}.dmg"
+          size=$(stat -f %z "$DMG")
+          sha256=$(shasum -a 256 "$DMG" | cut -d' ' -f1)
+          echo "$sha256  $(basename "$OBJECT")" > /tmp/filescape.dmg.sha256
+          cat > /tmp/latest.json << EOF
+          {
+            "version": "$version",
+            "build": "$stamp",
+            "commit": "$GITHUB_SHA",
+            "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "size_bytes": $size,
+            "sha256": "$sha256",
+            "signed": $SIGNED,
+            "notarized": $NOTARIZED,
+            "url": "$PUBLIC_URL",
+            "archive_url": "https://storage.googleapis.com/$BUCKET/releases/$name",
+            "run": "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          }
+          EOF
+          # The immutable copy first, then the stable name as a server-side
+          # copy of it, so the download button never points at a half-written
+          # object: GCS objects appear atomically, and the stable name only
+          # changes once the full upload has succeeded.
+          gcloud storage cp "$DMG" "gs://$BUCKET/releases/$name" \
+            --content-type=application/x-apple-diskimage \
+            --cache-control='public, max-age=31536000, immutable'
+          if [ "$STABLE" = true ]; then
+            gcloud storage cp "gs://$BUCKET/releases/$name" "gs://$BUCKET/$OBJECT" \
+              --content-type=application/x-apple-diskimage \
+              --cache-control='public, max-age=300'
+            gcloud storage cp /tmp/filescape.dmg.sha256 "gs://$BUCKET/$OBJECT.sha256" \
+              --content-type=text/plain --cache-control='public, max-age=300'
+            gcloud storage cp /tmp/latest.json "gs://$BUCKET/latest.json" \
+              --content-type=application/json --cache-control='public, max-age=300'
+          else
+            echo "archived only: gs://$BUCKET/releases/$name (not notarized — the download button was not touched)"
+          fi
+          echo "name=$name"     >> "$GITHUB_OUTPUT"
+          echo "size=$size"     >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+
+      - name: Retire the legacy object names
+        if: steps.publish.outputs.enabled == 'true'
+        env:
+          BUCKET: ${{ steps.where.outputs.bucket }}
+          OBJECT: ${{ steps.where.outputs.object }}
+        # The stable object was `Filescape.dmg` before the wordmark went
+        # lower-case. A build published under the old spelling would otherwise
+        # keep serving from the old URL forever — and the one that was there
+        # is exactly the broken-seal build this workflow now refuses to link.
+        run: |
+          set -euo pipefail
+          exists() { gcloud storage ls "$1" >/dev/null 2>&1; }
+          for legacy in Filescape.dmg Filescape.dmg.sha256; do
+            # Never touch the current stable object or its checksum.
+            if [ "$legacy" = "$OBJECT" ] || [ "$legacy" = "$OBJECT.sha256" ]; then continue; fi
+            if exists "gs://$BUCKET/$legacy"; then
+              gcloud storage rm "gs://$BUCKET/$legacy"
+              echo "retired gs://$BUCKET/$legacy"
+            fi
+          done
+          # A latest.json that still advertises a retired object goes with it.
+          if [ "$OBJECT" != Filescape.dmg ] && exists "gs://$BUCKET/latest.json"; then
+            url=$(gcloud storage cat "gs://$BUCKET/latest.json" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("url",""))' || true)
+            case "$url" in
+              */Filescape.dmg)
+                gcloud storage rm "gs://$BUCKET/latest.json"
+                echo "retired gs://$BUCKET/latest.json (pointed at $url)" ;;
+            esac
+          fi
+
+      - name: Prune old immutable copies
+        if: steps.publish.outputs.enabled == 'true'
+        env:
+          BUCKET: ${{ steps.where.outputs.bucket }}
+        run: |
+          set -euo pipefail
+          # Names embed a UTC timestamp, so lexical order is build order.
+          gcloud storage ls "gs://$BUCKET/releases/[Ff]ilescape-*.dmg" 2>/dev/null \
+            | sort -r | tail -n +"$((KEEP_RELEASES + 1))" \
+            | while IFS= read -r old; do
+                echo "removing $old"
+                gcloud storage rm "$old"
+              done
+
+      - name: Confirm the download button works
+        if: steps.publish.outputs.enabled == 'true' && steps.publish.outputs.stable == 'true'
+        env:
+          PUBLIC_URL: ${{ steps.where.outputs.public_url }}
+          SIZE: ${{ steps.upload.outputs.size }}
+        # Anonymous, from a runner that holds no credentials the browser
+        # would not: a private bucket or a wrong URL fails here, not in
+        # front of a visitor.
+        run: |
+          set -euo pipefail
+          headers=$(curl -fsSI -H 'Cache-Control: no-cache' "$PUBLIC_URL") \
+            || { echo "::error::$PUBLIC_URL is not publicly readable — is the bucket's allUsers objectViewer binding in place?"; exit 1; }
+          got=$(printf '%s' "$headers" | tr -d '\r' | awk 'tolower($1)=="content-length:"{print $2}' | tail -n1)
+          [ "$got" = "$SIZE" ] || { echo "::error::$PUBLIC_URL serves $got bytes, expected $SIZE"; exit 1; }
+          echo "OK: $PUBLIC_URL ($SIZE bytes)"
+
+      - name: Summary
+        if: always() && steps.bundle.outcome == 'success'
+        env:
+          PUBLISHED: ${{ steps.publish.outputs.enabled == 'true' && steps.upload.outcome == 'success' }}
+          STABLE: ${{ steps.publish.outputs.stable }}
+          PUBLIC_URL: ${{ steps.where.outputs.public_url }}
+          NAME: ${{ steps.upload.outputs.name }}
+          SIZE: ${{ steps.upload.outputs.size }}
+          SHA256: ${{ steps.upload.outputs.sha256 }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          NOTARIZED: ${{ steps.signing.outputs.notarized }}
+        run: |
+          {
+            echo "## filescape ${GITHUB_SHA:0:7}"
+            if [ "$PUBLISHED" = true ] && [ "$STABLE" = true ]; then
+              echo
+              echo "- **Download:** $PUBLIC_URL"
+              echo "- **Archived as:** \`releases/$NAME\`"
+            elif [ "$PUBLISHED" = true ]; then
+              echo
+              echo "- **Archived as:** \`releases/$NAME\` — _not notarized, so the download button was not updated_"
+            else
+              echo
+              echo "_Built and verified; not published._"
+            fi
+            [ "$PUBLISHED" = true ] && echo "- **Size:** $SIZE bytes · **SHA-256:** \`$SHA256\`"
+            echo "- **Signed:** $SIGNED · **Notarized:** $NOTARIZED"
+          } >> "$GITHUB_STEP_SUMMARY"

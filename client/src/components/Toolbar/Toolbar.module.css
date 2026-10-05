@@ -1,0 +1,169 @@
+.wrapper {
+	position: absolute;
+	z-index: var(--z-index-overlay);
+	display: flex;
+	flex-direction: column;
+	background-color: var(--color-surface);
+	backdrop-filter: blur(10px);
+	height: 100%;
+	width: 40px;
+	padding: 12px;
+	box-shadow: 0px 0px 4px 0.5px var(--color-border-medium);
+}
+
+.line {
+	height: 1px;
+	width: 40px;
+	background-color: var(--color-border-medium);
+	margin-bottom: 12px;
+}
+
+.iconButton {
+	background-color: var(--color-surface);
+	color: var(--color-text);
+	margin-bottom: 12px;
+	width: 40px;
+	height: 40px;
+	font-size: 32px;
+	border: 1px solid var(--color-border-medium);
+}
+
+.iconButton:hover {
+	background-color: var(--color-surface);
+}
+
+.selected {
+	background-color: var(--color-primary);
+	color: white;
+	margin-bottom: 12px;
+	width: 40px;
+	height: 40px;
+	font-size: 32px;
+}
+
+.selected:hover {
+	background-color: var(--color-primary);
+	color: white;
+}
+
+.iconButton:focus,
+.iconButton:active,
+.selected:focus,
+.selected:active {
+    outline: none;
+    box-shadow: none;
+}
+
+.iconButton:disabled,
+.selected:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
+.logoLink {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    margin-bottom: 12px;
+    border-radius: 5px;
+    transition: background-color 0.2s ease;
+}
+
+.logoLink:hover {
+    background-color: var(--color-logo-hover-bg);
+}
+
+.logo {
+    width: 40px;
+    height: 40px;
+    cursor: pointer;
+    transition: filter 0.2s ease;
+}
+
+.logoLink:hover .logo {
+    filter: invert(1);
+}
+
+:global([data-theme="dark"]) .logo {
+    filter: invert(1);
+}
+
+:global([data-theme="dark"]) .logoLink:hover .logo {
+    filter: invert(0);
+}
+
+/* Hide desktop toolbar on mobile touch devices */
+@media (max-width: 1024px) and (hover: none) {
+    .wrapper {
+        display: none;
+    }
+}
+
+/* =====================================================
+   Algorithmic Mirror (ADR-074): the rail is glass on the deep canvas, tools
+   are quiet ink glyphs, and the pressed tool sits on the elevated chip
+   surface (bg-warm) with a fog hairline — an accent never fills a surface.
+   The brand mark is drawn in brand colours, so the dark-theme invert that
+   the platform's raster needs is switched off here.
+   ===================================================== */
+:global(html[data-brand='mirror']) .wrapper {
+    background: var(--am-panel);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    box-shadow: none;
+    border-right: 1px solid var(--am-fog-1);
+}
+
+:global(html[data-brand='mirror']) .line {
+    width: 24px;
+    margin: 2px auto 14px;
+    background-color: var(--am-fog-1);
+}
+
+:global(html[data-brand='mirror']) .iconButton,
+:global(html[data-brand='mirror']) .selected {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: var(--am-ink-dim);
+    transition:
+        color 160ms ease,
+        background-color 160ms ease,
+        border-color 160ms ease;
+}
+
+:global(html[data-brand='mirror']) .iconButton svg,
+:global(html[data-brand='mirror']) .selected svg {
+    width: 22px;
+    height: 22px;
+}
+
+:global(html[data-brand='mirror']) .iconButton:hover {
+    background-color: rgba(255, 255, 255, 0.04);
+    border-radius: 8px;
+    color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .selected,
+:global(html[data-brand='mirror']) .selected:hover {
+    background-color: var(--am-bg-warm);
+    border-color: var(--am-fog-2);
+    border-radius: 8px;
+    color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .logoLink {
+    border-radius: 8px;
+}
+
+:global(html[data-brand='mirror']) .logoLink:hover {
+    background-color: rgba(255, 255, 255, 0.04);
+}
+
+:global(html[data-brand='mirror']) .logo,
+:global(html[data-brand='mirror']) .logoLink:hover .logo {
+    filter: none;
+}

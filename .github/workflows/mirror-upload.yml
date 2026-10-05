@@ -1,0 +1,54 @@
+# Algorithmic Mirror upload door — the one endpoint the Mirror deployment
+# lives on. Runs tests/test_mirror_upload.py on its own so it shows up as a
+# distinct check, with LATENTLAB_REQUIRE_MIRROR_TESTS=1 so a missing
+# dependency FAILS this job instead of silently skipping the suite (which
+# is what the generic Tests job does for anything that needs fastapi).
+#
+# The suite boots the real app_server/main.py against in-memory SQLite with
+# object storage stubbed, and pushes synthetic YouTube / TikTok / Netflix
+# exports (tests/fixtures/mirror_exports/) through
+# POST /merge_social_media_files_to_sparse_csv — the parsers, the HTTP
+# error contract, the dataset row and the CSV the pipeline will read.
+#
+# Manually triggerable via the Actions tab → "Mirror upload" → "Run workflow".
+
+name: Mirror upload
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  social-media-exports:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          # Production containers run Python 3.10 (see app_server/Dockerfile).
+          python-version: '3.10'
+          cache: pip
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # The same set the Tests workflow's pytest-db job installs to make
+          # app_server.main importable, plus httpx for the TestClient.
+          pip install pytest aiohttp requests python-dateutil
+          pip install openai cohere tiktoken anthropic google-genai huggingface_hub
+          pip install numpy scipy scikit-learn hdbscan pandas \
+            sqlalchemy pgvector pg8000 python-dotenv pyjwt cryptography
+          pip install fastapi python-multipart email-validator bcrypt \
+            gspread beautifulsoup4 minio google-api-core google-cloud-storage \
+            'cloud-sql-python-connector[pg8000]' alembic httpx
+
+      - name: Run the Mirror upload suite
+        env:
+          LATENTLAB_REQUIRE_MIRROR_TESTS: '1'
+          DB_LOCAL: 'true'
+          AUTH_SECRET: ci-test-secret
+        run: pytest tests/test_mirror_upload.py -m "not live" --tb=short -ra -v

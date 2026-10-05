@@ -1,0 +1,18 @@
+/* Lasso.module.css */
+.lassoOverlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: calc(var(--z-index-overlay) - var(--z-index-mod-sm)); /* Put under all other overlays */
+  cursor: crosshair;
+  background: transparent;
+  /* pointer-events: none; */
+}
+
+.lassoSvg {
+  width: 100%;
+  height: 100%;
+  /* pointer-events: none; */
+}

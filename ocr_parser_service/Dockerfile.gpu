@@ -1,0 +1,93 @@
+# OCR Parser - GPU variant for Cloud Run.
+#
+# Mirrors ocr_parser_service/Dockerfile but on a CUDA runtime base so docling's
+# layout model + EasyOCR can use a GPU. Same application code; only the build
+# environment differs.
+#
+# Python is pinned to 3.12 (not 3.14-rc like the CPU image) because:
+#   - custom_docling's pyproject excludes 3.14 for vllm / onnxruntime / mlx-vlm
+#     (those wheels don't exist for 3.14 yet) — on 3.12 they install properly.
+#   - PyTorch publishes CUDA wheels reliably for 3.11/3.12.
+#   - All 120 .py files in custom_docling/ compile under 3.12 and 3.13.
+#
+# The CPU Dockerfile, electron's native parser, and every existing deployment
+# are unaffected — this image is opt-in via scripts/deploy-cloudrun-parser.sh.
+FROM nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# System deps mirror the CPU image. software-properties-common is needed to
+# add the deadsnakes PPA (Ubuntu 22.04 ships Python 3.10 by default).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        software-properties-common ca-certificates curl \
+ && add-apt-repository -y ppa:deadsnakes/ppa \
+ && apt-get update && apt-get install -y --no-install-recommends \
+        python3.12 python3.12-dev python3.12-venv \
+        build-essential \
+        libpoppler-cpp-dev \
+        poppler-utils \
+        tesseract-ocr \
+        tesseract-ocr-eng \
+        libgl1 \
+        libglib2.0-0 \
+        libsm6 \
+        libxext6 \
+        libxrender-dev \
+        libgomp1 \
+        libxml2-dev \
+        libxslt1-dev \
+ && rm -rf /var/lib/apt/lists/*
+
+# Point python/pip at 3.12 for the rest of the build.
+RUN ln -sf /usr/bin/python3.12 /usr/local/bin/python \
+ && ln -sf /usr/bin/python3.12 /usr/local/bin/python3 \
+ && python -m ensurepip --upgrade \
+ && python -m pip install --no-cache-dir --upgrade pip
+
+WORKDIR /app
+
+# Install PyTorch with the CUDA 12.1 wheel FIRST so it satisfies torch>=2.0.0
+# from requirements.txt without pip pulling the CPU build from PyPI.
+RUN python -m pip install --no-cache-dir \
+        torch torchvision \
+        --index-url https://download.pytorch.org/whl/cu121
+
+# Copy requirements separately for layer caching.
+COPY requirements.txt .
+RUN python -m pip install --no-cache-dir -r requirements.txt
+
+# Custom docling (same as CPU image).
+COPY custom_docling /app/custom_docling
+RUN python -m pip install --no-cache-dir -e /app/custom_docling
+
+# App code.
+COPY . .
+
+RUN mkdir -p /app/tmp /tmp/parser_output
+
+# Defaults — most are overridden by the Cloud Run service env at deploy time.
+ENV PYTHONUNBUFFERED=1 \
+    PARSER_EMBEDS=false \
+    PDF_BATCH_WORKERS=1 \
+    PARSER_FILE_TIMEOUT=1200 \
+    OCR_ACCELERATOR_DEVICE=auto \
+    IMAGE_CAPTIONING=false \
+    PORT=8085
+
+EXPOSE 8085
+
+# Health check. Probes GET /health so an in-process deadlock (single worker, no
+# self-recovery) is detected instead of the container silently hanging. Uses
+# ${PORT} rather than a literal port so it follows whatever port the service
+# binds to (PORT defaults to 8085, but Cloud Run injects its own $PORT). curl is
+# installed above. Generous --start-period covers ML model loading on startup.
+# Cloud Run does its own health checking and ignores this HEALTHCHECK; it matters
+# for plain `docker run` / compose deployments of this image.
+# NOTE: run the container with a restart policy (docker: --restart unless-stopped,
+# compose: restart: unless-stopped) so an unhealthy/exited container auto-recovers.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD curl -f http://localhost:${PORT}/health || exit 1
+
+# Cloud Run injects $PORT (defaults to 8080). The parser binds to it and
+# Cloud Run health-checks GET /health on that port.
+CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT}"]

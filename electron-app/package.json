@@ -1,0 +1,95 @@
+{
+  "name": "latentlab-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Latent Lab desktop app — runs all services natively on macOS without Docker",
+  "author": "Latent Lab",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test 'test/**/*.test.js'",
+    "build:mac": "electron-builder --mac dmg",
+    "prebuild:mac": "bash scripts/download-binaries.sh minio && bash scripts/download-binaries.sh ollama && bash scripts/download-binaries.sh uv && bash scripts/download-binaries.sh pgsql && bash scripts/build-client.sh",
+    "build:icons": "node scripts/build-icons.js",
+    "build:mac:filescape": "electron-builder --mac dmg -c.appId=com.filescape.app -c.productName=filescape -c.mac.icon=build/icons/filescape.icns -c.extraMetadata.brand=filescape",
+    "prebuild:mac:filescape": "bash scripts/download-binaries.sh minio && bash scripts/download-binaries.sh ollama && bash scripts/download-binaries.sh uv && bash scripts/download-binaries.sh pgsql && LATENTLAB_APP=filescape bash scripts/build-client.sh && node scripts/build-icons.js --brand filescape"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.latentlab.app",
+    "productName": "Latent Lab",
+    "asar": false,
+    "files": [
+      "main.js",
+      "preload.js",
+      "native/**",
+      "static/**",
+      "build/icons/**",
+      "!**/.venv/**",
+      "!**/__pycache__/**",
+      "!node_modules/**",
+      "!**/.next/**",
+      "!**/.DS_Store",
+      "!**/dist/**",
+      "!**/*.pyc",
+      {
+        "from": "../",
+        "to": "latentlab",
+        "filter": [
+          "app_server/**",
+          "!app_server/.venv/**",
+          "!app_server/__pycache__/**",
+          "!app_server/**/*.pyc",
+          "!app_server/.DS_Store",
+          "processing_server/**",
+          "ocr_parser_service/**",
+          "!ocr_parser_service/.venv/**",
+          "!ocr_parser_service/__pycache__/**",
+          "!processing_server/.venv/**",
+          "!processing_server/__pycache__/**",
+          "!processing_server/**/*.pyc",
+          "!processing_server/.DS_Store",
+          "sql/**",
+          "shared/**",
+          "!shared/.venv/**",
+          "!shared/__pycache__/**",
+          "!shared/**/*.pyc",
+          "!shared/.DS_Store",
+          "env.electron.template"
+        ]
+      },
+      {
+        "from": "bin/",
+        "to": "bin",
+        "filter": ["**/*"]
+      },
+      {
+        "from": "../client-standalone/",
+        "to": "latentlab/client-standalone",
+        "filter": ["**/*"]
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "../client-standalone/node_modules/",
+        "to": "app/latentlab/client-standalone/node_modules",
+        "filter": ["**/*"]
+      }
+    ],
+    "afterPack": "scripts/ensure-signed.js",
+    "mac": {
+      "target": ["dmg"],
+      "category": "public.app-category.productivity",
+      "icon": "build/icons/icon.icns",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "notarize": true
+    }
+  }
+}

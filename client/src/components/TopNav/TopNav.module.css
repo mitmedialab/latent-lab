@@ -1,0 +1,282 @@
+.topLeftNavContainer {
+  position: absolute;
+  top: 12px;
+  left: 76px;
+  z-index: var(--z-index-overlay);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: fit-content;
+  max-width: 500px;
+}
+
+.contentContainer {
+  padding-left: 10px;
+  padding-right: 10px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  background-color: var(--color-surface-transparent);
+  backdrop-filter: blur(10px);
+  border-radius: 5px;
+  border: 1px solid var(--color-border-medium);
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
+  box-sizing: border-box;
+  width: fit-content;
+}
+
+.datasetSectionContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.datasetTypeContainer {
+  align-self: stretch;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.selectedComparisonDatasetsContainer {
+  align-self: stretch;
+  gap: 4px;
+  display: flex;
+  flex-direction: column;
+  max-height: 150px;
+  overflow-y: auto;
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.selectedComparisonDatasetsContainer::-webkit-scrollbar {
+  display: none;
+}
+
+.datasetTypeItemText {
+  color: var(--color-text);
+  font-size: 18px;
+  font-family: 'Helvetica', sans-serif;
+  font-weight: bold;
+  white-space: nowrap;
+}
+
+.pointsCount {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-family: 'Helvetica', sans-serif;
+  white-space: nowrap;
+}
+
+.removeIcon {
+  cursor: pointer;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.removeIcon:hover {
+  color: #E74C3C;
+}
+
+/* Vertical divider between info and sync status */
+.divider {
+  width: 1px;
+  background-color: var(--color-border-medium);
+  margin: 0 10px;
+  align-self: stretch;
+}
+
+/* Right-side sync status section */
+.syncSection {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 24px;
+}
+
+/* Sync status indicator */
+.syncIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.syncIconSynced {
+  color: #4CAF50;
+}
+
+.syncIconProcessing {
+  color: #FFC107;
+  animation: spin 1.2s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Compact progress bar for TopNav */
+.progressContainer {
+  width: fit-content;
+  min-width: 140px;
+}
+
+.progressBar {
+  width: 100%;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-bottom: 2px;
+}
+
+.progressFill {
+  height: 100%;
+  background: linear-gradient(90deg, #4CAF50, #8BC34A);
+  transition: width 0.3s ease;
+  border-radius: 2px;
+}
+
+.progressText {
+  color: var(--color-text-secondary);
+  font-size: 9px;
+  font-family: 'Helvetica', sans-serif;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
+/* Progressive-load bar under the Items count (left section) */
+.loadProgressBarContainer {
+  align-self: stretch;
+  min-width: 140px;
+  margin-top: 2px;
+}
+
+/* "loading" caption under the streaming spinner */
+.loadingCaption {
+  color: var(--color-text-secondary);
+  font-size: 9px;
+  font-family: 'Helvetica', sans-serif;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Mobile landscape responsive styles */
+@media (max-width: 1024px) and (hover: none) and (orientation: landscape) {
+  .topLeftNavContainer {
+    left: 12px;
+    top: 8px;
+    max-width: calc(100% - 80px);
+  }
+
+  .datasetTypeItemText {
+    font-size: 14px;
+  }
+
+  .pointsCount {
+    font-size: 11px;
+  }
+
+  .progressContainer {
+    min-width: 100px;
+  }
+}
+
+/* Crumb pieces rendered on Algorithmic Mirror only (brand name, slash). */
+.crumbBrand {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.crumbSep {
+  color: var(--color-text-muted);
+}
+
+/* =====================================================
+   Algorithmic Mirror (ADR-074): a glass card carrying the handoff's crumb
+   (`Algorithmic Mirror / your map`) and a mono readout
+   (`18,204 videos · mar 2019 → sep 2026`); "ready" is cyan with a glow,
+   processing is amber; progress is a cyan hairline.
+   ===================================================== */
+:global(html[data-brand='mirror']) .contentContainer {
+  padding: 10px 14px;
+  background-color: var(--am-panel);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--am-fog-1);
+  border-radius: 9px;
+  font-family: var(--am-sans);
+}
+
+:global(html[data-brand='mirror']) .datasetSectionContainer {
+  gap: 5px;
+}
+
+:global(html[data-brand='mirror']) .datasetTypeContainer {
+  gap: 8px;
+}
+
+:global(html[data-brand='mirror']) .crumbBrand {
+  font-family: var(--am-sans);
+  color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .crumbSep {
+  color: var(--am-ink-ghost);
+}
+
+:global(html[data-brand='mirror']) .datasetTypeItemText {
+  font-family: var(--am-sans);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.1px;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .pointsCount {
+  font-family: var(--am-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.6px;
+  color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .divider {
+  background-color: var(--am-fog-1);
+}
+
+:global(html[data-brand='mirror']) .syncIconSynced {
+  color: var(--am-cyan);
+  filter: drop-shadow(0 0 5px var(--am-cyan));
+}
+
+:global(html[data-brand='mirror']) .syncIconProcessing {
+  color: var(--am-amber);
+}
+
+:global(html[data-brand='mirror']) .progressBar {
+  height: 2px;
+  background: var(--am-fog-1);
+}
+
+:global(html[data-brand='mirror']) .progressFill {
+  background: var(--am-cyan);
+  box-shadow: 0 0 8px var(--am-cyan);
+}
+
+:global(html[data-brand='mirror']) .progressText,
+:global(html[data-brand='mirror']) .loadingCaption {
+  font-family: var(--am-mono);
+  font-size: 9px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--am-ink-faint);
+}

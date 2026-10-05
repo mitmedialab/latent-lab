@@ -1,0 +1,317 @@
+/**
+ * PostgreSQL lifecycle manager for native Electron deployment.
+ *
+ * Uses bundled or system-installed PostgreSQL binaries to manage a private
+ * PostgreSQL instance with its own data directory and port (5433 default).
+ */
+
+const path = require('path');
+const fs = require('fs');
+const paths = require('./paths');
+const { runCapture, runWithTimeout, waitForPort, findCommand, withPathedEnv } = require('./process-utils');
+
+const portRegistry = require('./port-registry');
+
+const DEFAULT_PG_PORT = 5433;
+const PG_USER = 'latentlab';
+const PG_DB = 'latentlab';
+
+/** Return the active port (resolved dynamically, or the default). */
+function getPort() {
+  try { return portRegistry.get('postgres'); } catch (_) { return DEFAULT_PG_PORT; }
+}
+
+// Symlink paths used to redirect hardcoded Homebrew paths in postgres binaries.
+// The download script patches binaries to reference these instead of /opt/homebrew/...
+const PG_SHARE_SYMLINK = '/tmp/.latentlab-pg-share';
+const PG_LIB_SYMLINK = '/tmp/.latentlab-pg-lib';
+
+let _log = console.log;
+
+function setLogger(logger) {
+  _log = logger;
+}
+
+/**
+ * Ensure a symlink exists at PG_SHARE_SYMLINK pointing to the bundled share directory.
+ * The postgres binaries are patched to look here instead of /opt/homebrew/...
+ */
+function ensureShareSymlink() {
+  const bundledShare = path.join(paths.binDir(), 'pgsql', 'share', 'postgresql@16');
+  const bundledLib = path.join(paths.binDir(), 'pgsql', 'lib', 'postgresql');
+
+  // Create symlink for share directory (timezone data, etc.)
+  _ensureSymlink(bundledShare, PG_SHARE_SYMLINK);
+  // Create symlink for lib directory ($libdir extension loading)
+  _ensureSymlink(bundledLib, PG_LIB_SYMLINK);
+}
+
+/**
+ * Preflight: when running the BUNDLED PostgreSQL, make sure it carries the
+ * extensions our migrations require. The v2 engine's p1 migration runs
+ * CREATE EXTENSION vector; without pgvector that raises, manage_db.py exits 1
+ * and first-run setup aborts with a message that tells the user to
+ * `brew install pgvector` — wrong advice for a DMG. Fail earlier, and say
+ * what to actually do. A no-op when no bundle is present (dev machines fall
+ * through to Postgres.app / Homebrew, which manage their own extensions).
+ *
+ * @param {string} [binDir] override for testing (defaults to paths.binDir()).
+ * @returns {{bundled: boolean, missing: string[]}}
+ */
+function verifyBundledExtensions(binDir = paths.binDir()) {
+  const pgsqlDir = path.join(binDir, 'pgsql');
+  if (!fs.existsSync(path.join(pgsqlDir, 'bin', 'postgres'))) {
+    return { bundled: false, missing: [] };
+  }
+  const required = ['vector'];
+  const missing = required.filter((ext) => {
+    const control = path.join(pgsqlDir, 'share', 'postgresql@16', 'extension', `${ext}.control`);
+    const module = ['dylib', 'so'].some((suffix) =>
+      fs.existsSync(path.join(pgsqlDir, 'lib', 'postgresql', `${ext}.${suffix}`)),
+    );
+    return !(fs.existsSync(control) && module);
+  });
+  if (missing.length) {
+    throw new Error(
+      `Bundled PostgreSQL at ${pgsqlDir} is missing required extension(s): ${missing.join(', ')}. ` +
+      'The bundle was built before pgvector was added — rebuild it with ' +
+      '`bash scripts/download-binaries.sh pgsql` (this compiles pgvector into the bundle).',
+    );
+  }
+  return { bundled: true, missing: [] };
+}
+
+function _ensureSymlink(target, link) {
+  if (!fs.existsSync(target)) return;
+  try {
+    if (fs.existsSync(link)) {
+      const current = fs.readlinkSync(link);
+      if (current === target) return;
+      fs.unlinkSync(link);
+    }
+    fs.symlinkSync(target, link);
+  } catch (e) {
+    _log(`[POSTGRES] Warning: could not create symlink ${link}: ${e.message}`);
+  }
+}
+
+/** Resolve path to a PostgreSQL binary (pg_ctl, initdb, etc.) */
+function findPgBinary(name) {
+  // 1. Check bundled binaries
+  const bundled = path.join(paths.binDir(), 'pgsql', 'bin', name);
+  if (fs.existsSync(bundled)) return bundled;
+
+  // 2. Check Postgres.app
+  const pgAppCandidates = [
+    '/Applications/Postgres.app/Contents/Versions/latest/bin',
+    '/Applications/Postgres.app/Contents/Versions/15/bin',
+    '/Applications/Postgres.app/Contents/Versions/16/bin',
+  ];
+  for (const dir of pgAppCandidates) {
+    const p = path.join(dir, name);
+    if (fs.existsSync(p)) return p;
+  }
+
+  // 3. Homebrew
+  const brewCandidates = [
+    `/opt/homebrew/opt/postgresql@15/bin/${name}`,
+    `/opt/homebrew/opt/postgresql@16/bin/${name}`,
+    `/opt/homebrew/bin/${name}`,
+    `/usr/local/opt/postgresql@15/bin/${name}`,
+    `/usr/local/opt/postgresql@16/bin/${name}`,
+    `/usr/local/bin/${name}`,
+  ];
+  for (const p of brewCandidates) {
+    if (fs.existsSync(p)) return p;
+  }
+
+  // 4. Fall back to PATH
+  return findCommand(name) || name;
+}
+
+/** Check if PostgreSQL binaries are available. */
+async function isAvailable() {
+  try {
+    const pgCtl = findPgBinary('pg_ctl');
+    await runCapture(pgCtl, ['--version']);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/** Check if our PostgreSQL instance is already running. */
+async function isRunning() {
+  const dataDir = paths.pgDataDir();
+  if (!fs.existsSync(dataDir)) return false;
+
+  try {
+    const pgCtl = findPgBinary('pg_ctl');
+    const { stdout } = await runCapture(pgCtl, ['status', '-D', dataDir]);
+    return stdout.includes('server is running');
+  } catch (_) {
+    return false;
+  }
+}
+
+/** Initialize a new PostgreSQL data directory if it doesn't exist. */
+async function initDataDir() {
+  const dataDir = paths.pgDataDir();
+  if (fs.existsSync(path.join(dataDir, 'PG_VERSION'))) {
+    _log('[POSTGRES] Data directory already initialized');
+    return;
+  }
+
+  _log('[POSTGRES] Initializing data directory...');
+  fs.mkdirSync(dataDir, { recursive: true });
+
+  const initdb = findPgBinary('initdb');
+  const args = ['-D', dataDir, '--auth=trust', `--username=${PG_USER}`, '--encoding=UTF8', '--locale=C'];
+  const bundledShare = path.join(paths.binDir(), 'pgsql', 'share', 'postgresql@16');
+  if (fs.existsSync(bundledShare)) {
+    args.push('-L', bundledShare);
+  }
+
+  // Ensure the share symlink exists so postgres can find timezone data
+  ensureShareSymlink();
+
+  await runWithTimeout(
+    initdb,
+    args,
+    {},
+    60000,
+    _log
+  );
+
+  // Configure postgresql.conf for our private port and bundled deployment
+  const confPath = path.join(dataDir, 'postgresql.conf');
+  let conf = fs.readFileSync(confPath, 'utf8');
+  conf += `\n# Latent Lab Electron configuration\n`;
+  conf += `port = ${getPort()}\n`;
+  conf += `listen_addresses = 'localhost'\n`;
+  conf += `unix_socket_directories = '${dataDir}'\n`;
+  // Force C locale everywhere to prevent "postmaster became multithreaded during startup"
+  // on macOS, which is triggered by locale loading in non-C locales.
+  conf += `lc_messages = 'C'\n`;
+  conf += `lc_monetary = 'C'\n`;
+  conf += `lc_numeric = 'C'\n`;
+  conf += `lc_time = 'C'\n`;
+  fs.writeFileSync(confPath, conf);
+
+  _log('[POSTGRES] Data directory initialized');
+}
+
+/** Create the latentlab database if it doesn't exist. */
+async function createDatabase() {
+  const createdb = findPgBinary('createdb');
+  const psql = findPgBinary('psql');
+
+  try {
+    // Check if DB exists
+    const { stdout } = await runCapture(psql, [
+      '-h', 'localhost', '-p', String(getPort()), '-U', PG_USER,
+      '-tAc', `SELECT 1 FROM pg_database WHERE datname='${PG_DB}'`,
+      'postgres',
+    ]);
+    if (stdout.trim() === '1') {
+      _log('[POSTGRES] Database already exists');
+      return;
+    }
+  } catch (_) {
+    // psql failed, DB probably doesn't exist yet
+  }
+
+  _log('[POSTGRES] Creating database...');
+  await runWithTimeout(
+    createdb,
+    ['-h', 'localhost', '-p', String(getPort()), '-U', PG_USER, PG_DB],
+    {},
+    30000,
+    _log
+  );
+  _log('[POSTGRES] Database created');
+}
+
+/** Start the PostgreSQL server. */
+async function start() {
+  if (await isRunning()) {
+    _log('[POSTGRES] Already running');
+    return;
+  }
+
+  await initDataDir();
+
+  const dataDir = paths.pgDataDir();
+  const logFile = path.join(paths.logDir(), 'postgresql.log');
+  const pgCtl = findPgBinary('pg_ctl');
+
+  // Ensure share symlink exists for timezone data etc.
+  ensureShareSymlink();
+
+  _log('[POSTGRES] Starting server...');
+  // LC_ALL=C in both env and postgres options prevents
+  // "postmaster became multithreaded during startup" on macOS.
+  // pg_ctl start forks a daemon, so we pass locale via -o too.
+  const pgEnv = { ...process.env, LC_ALL: 'C', LANG: 'C' };
+  await runWithTimeout(
+    pgCtl,
+    ['start', '-D', dataDir, '-l', logFile, '-o',
+     `-p ${getPort()} -c lc_messages=C -c lc_monetary=C -c lc_numeric=C -c lc_time=C`],
+    { env: pgEnv },
+    30000,
+    _log
+  );
+
+  // Wait for the port to be ready
+  await waitForPort(getPort(), '127.0.0.1', 15000);
+  _log(`[POSTGRES] Server running on port ${getPort()}`);
+
+  // Ensure the database exists
+  await createDatabase();
+}
+
+/** Stop the PostgreSQL server. */
+async function stop() {
+  const dataDir = paths.pgDataDir();
+  if (!fs.existsSync(dataDir)) return;
+
+  if (!(await isRunning())) {
+    _log('[POSTGRES] Not running, nothing to stop');
+    return;
+  }
+
+  const pgCtl = findPgBinary('pg_ctl');
+  _log('[POSTGRES] Stopping server...');
+  try {
+    await runWithTimeout(
+      pgCtl,
+      ['stop', '-D', dataDir, '-m', 'fast'],
+      {},
+      15000,
+      _log
+    );
+    _log('[POSTGRES] Server stopped');
+  } catch (err) {
+    _log(`[POSTGRES] Stop failed: ${err.message}`);
+    // Force kill as last resort
+    try {
+      await runCapture(pgCtl, ['stop', '-D', dataDir, '-m', 'immediate']);
+    } catch (_) {}
+  }
+}
+
+module.exports = {
+  PG_PORT: DEFAULT_PG_PORT,  // Preferred default — use getPort() for resolved port
+  getPort,
+  PG_USER,
+  PG_DB,
+  setLogger,
+  isAvailable,
+  isRunning,
+  initDataDir,
+  createDatabase,
+  start,
+  stop,
+  findPgBinary,
+  verifyBundledExtensions,
+};

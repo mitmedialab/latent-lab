@@ -1,0 +1,115 @@
+# Tests
+
+Python tests for the shared library and processing server. Uses `pytest`.
+
+> **Note**: Electron native-orchestration tests (JavaScript) live separately at
+> `electron-app/test/`. Run with `cd electron-app && npm test` — they use Node's
+> built-in `node:test` runner with no extra dependencies. See ADR-024 for what
+> they cover.
+
+## What's in here
+
+| File | What it covers |
+| --- | --- |
+| `test_cohere_provider.py` | Cohere provider — unit tests for response parsing, task-type translation, data-URL helpers, and live integration tests (marked `live`) that hit the real Cohere `/v2/embed` endpoint. |
+| `test_huggingface_provider.py` | HuggingFace provider — unit tests for auth, URL resolution (serverless vs. dedicated endpoint), response normalisation (sentence vs. token-level shapes), and chat-not-supported guards. |
+| `test_embedding_registry.py` | Embedding model registry — locks in the curated six-model set, their metadata, and the Ollama-first fallback resolver. |
+| `test_embedding_routing.py` | `create_embedding_requests_file` — confirms the per-item routing for Ollama (parser-vision / caption-only / vision-model), OpenAI (text-only), HuggingFace (text-only), Cohere (multimodal), pre-computed OCR embeddings, and the text-only-dataset fast path. |
+| `test_embedding_dispatch.py` | Static checks that `process_embeddings_requests` keeps dispatching by capability (so the Ollama / multimodal / bulk branches stay wired up). |
+| `test_live_sources_registry.py` | URL-sourced adapter registry (ADR-052/053) — git + push specs, `LiveSourceItem`/`LiveSourceChangeSet` shapes, `ingest_push_batch` validation + idempotency, `soft_delete_push_items`, GitHub blob URL helper, path resolvers. |
+| `test_push_adapter.py` | `PushSourceAdapter` end-to-end against the partner payload shape — field mapping, soft-delete merge (overlay vs. clobber), `fetch_changes` coalescing + atomic move to `processed/`, dedup-by-`dedupKey` within a batch, HMAC signature helper. |
+| `test_tenant_jwt_exchange.py` | RS256 → HS256 JWT exchange logic from `/v1/auth/tenant-exchange` — honest tokens verify, forged / wrong-aud / wrong-iss / expired / missing-claim tokens are rejected, NextAuth-shaped HS256 round-trip. Skips cleanly when `cryptography` / `PyJWT` aren't installed. |
+| `test_api_key_helpers.py` | Personal API keys (ADR-054) — `mint_key` shape + uniqueness, `hash_key` SHA-256 hex, `looks_like_api_key` prefix recognition, `parse_bearer` header parsing, and `verify_api_key` against an in-memory SQLite DB (happy path, unknown / revoked / expired / inactive-user rejection, last-used debouncing). |
+| `test_device_flow.py` | Device-code authorization (ADR-055) — pending → approve → consume state machine invariants, single-use plaintext semantics, expiry transitions, unique user_code, end-to-end key minted via device flow validates through `verify_api_key`. |
+| `test_mcp_storage.py` | MCP credential store — round-trip put/get, trailing-slash normalisation, scoped delete, file mode 0600. |
+| `test_convergence_field.py` | Convergence Lens field math (pure numpy/scipy) — overlap vs. disjoint blobs, the semantic-affinity anti-artifact term (2D-close but embedding-orthogonal → density high / convergence 0), gap mode, dataset-size-imbalance invariance, sampling cap, bounds + parameter guards. Skips without numpy/scipy. |
+| `test_convergence_regions.py` | Convergence region extraction — component counts, peak-score ordering, `top_n` capping, percentile threshold, sister-group collapse in representative items, payload assembly incl. LLM-label fallback. Skips without numpy/scipy. |
+| `test_convergence_endpoint.py` | `GET /dataset/{id}/convergence` against the real app (SQLite-backed) — owner/public/anon auth matrix on both datasets, 422s (model mismatch + density hint, `addl==id`, v2 engine, bad mode/grid), object-storage cache hit + `force=true`, LLM labels, and the `displayed_dataset_ids` auth gate on the QA endpoints. |
+| `test_convergence_tool.py` | `find_convergence` agent tool — guidance strings for <2 or >2 displayed datasets (never raises), compact region output + `cited` registration for BOTH datasets, `show_convergence` ui_action emission, chat-only exclusion, error paths, and the `weight_by`/`rank_by` preset mapping with region value/readiness stats. |
+| `test_convergence_weighting.py` | Value/readiness-weighted convergence (addendum) — log10 taming of dollar outliers (weight- and density-level ratio bounds), the mid-readiness target kernel, missing-value policies, company-level dedupe of region value totals, `rank_by=value`/`value_trl` re-ranking + graceful degradation, weight-spec parsing, cache-signature sensitivity. Skips without numpy/scipy. |
+| `test_mirror_upload.py` | Algorithmic Mirror upload door — the YouTube (HTML + JSON) / TikTok (JSON + txt) / Netflix (CSV, both export shapes) parsers over the synthetic fixtures in `fixtures/mirror_exports/`, and `POST /merge_social_media_files_to_sparse_csv` end to end on the real app (SQLite, storage stubbed): happy paths, `max_*_upload` limits, 401 / 400 / 422 contract, the ADR-074 door gate, `/v1/app` publishing only the mirror door. Run on its own by `.github/workflows/mirror-upload.yml` with `LATENTLAB_REQUIRE_MIRROR_TESTS=1`, which turns its dependency skips into failures. |
+| `test_data_stream_range_paging.py` | Progressive-load stream helpers (SQLite) — keyset `after`/`until` ranges on `get_stream_page` / `get_stream_page_map_rows` (disjoint + complete for any range partition, gaps included), the compact map-field rows, the cluster-indexed `build_overview(with_clusters=True)` and its record cap, and the median `get_stream_center`. |
+| `test_data_stream_endpoint.py` | `/dataset/slug/{slug}/data?sort=stream` + `/data/bounds` against the real app on Postgres (reuses `test_app_server_auth`'s world): `stream_max` / `median_x,y` / `overview_clusters`, a concurrent-safe range walk that index-pairs with the overview, `fields=map`, legacy `offset` paging unchanged, gzip on JSON bodies, ACL on the new params, v2 bounds; parity of the PostgreSQL-built documents (`get_stream_page_map_json`, `get_metadata_fields_json`) with their Python counterparts over awkward metadata shapes; the `MAX_UNIQUE_VALUES` cap (`unique_count`, `unique_values_truncated`) in the summary, single-field and full views. |
+| `test_metadata_summary.py` | The summary / single-field views of the metadata document (`app_server/metadata_summary.py`): numeric stats + sample, capped samples, categorical unique values and the `MAX_UNIQUE_VALUES` cap with its true `unique_count`, empty fields, `pick_field`, the query-param mode resolution. |
+| `test_processing_server_recovery.py` | Processing-server liveness: a dead main loop exits for a Docker restart instead of waiting forever on a wedged build (never under Electron), the bounded `wait_for_completion`, the `LATENTLAB_MAX_CONCURRENT_DATASETS` poller cap, Mirror builds `processing` from enrichment on and `error` (not `pending`) on failure — and that every other door's success / failure / incremental / pre-build-retry outcome is unchanged. SQLite-backed, real `Dataset` model. |
+| `test_storage_upload_csv.py` | `upload_csv` stores GCS objects with `Cache-Control: no-store` (a read right after an overwrite can return the cached old version from a publicly readable bucket); MinIO uploads unchanged. |
+| `conftest.py` | Stubs out `processing_server.utils.data` so tests don't need Google Cloud / PyMuPDF / Docling installed. |
+
+## Running the tests
+
+From the repo root:
+
+```bash
+pip install pytest aiohttp requests python-dateutil
+# Imported at collection time by the agentic/database/jobs test modules
+# (CI installs the same set, plus the provider SDKs — see tests.yml):
+pip install numpy scipy scikit-learn hdbscan pandas sqlalchemy pgvector pg8000 python-dotenv pyjwt cryptography
+pytest                              # all tests except live
+pytest -m live                      # live tests only
+pytest -m "not live"                # skip live tests (default CI behaviour)
+pytest tests/test_embedding_routing.py -v
+```
+
+### Database-backed suites
+
+The v2 redesign and Generate suites gate themselves on `TEST_DATABASE_URL`
+and skip entirely without it — roughly 160 tests, covering the ingest diff
+legs, projections/topics, delete-while-processing guards, and the Generate
+builder. CI runs them in the `pytest-db` job; to run them locally:
+
+```bash
+docker run -d --name latentlab-test-pg -e POSTGRES_PASSWORD=postgres \
+    -p 55432:5432 pgvector/pgvector:pg15
+
+# On top of the base set above:
+pip install fastapi python-multipart email-validator bcrypt gspread \
+    beautifulsoup4 minio google-api-core google-cloud-storage \
+    'cloud-sql-python-connector[pg8000]' alembic
+
+export TEST_DATABASE_URL=postgresql+pg8000://postgres:postgres@localhost:55432/postgres
+export DB_LOCAL=true AUTH_SECRET=local-test-secret
+pytest tests/test_redesign_p1.py                # one file at a time
+```
+
+Run these **one file per pytest process**. Each module owns the schema it
+needs (`V2Base.metadata.drop_all`/`create_all` plus a minimal legacy
+`dataset` table) and they share one database, so a single process over the
+whole set lets them tear down each other's tables mid-run. CI therefore
+loops file-by-file; giving each module its own schema is a worthwhile
+follow-up.
+
+### Live Cohere tests
+
+Live tests are automatically skipped unless `COHERE_API_KEY` is set in the
+environment. They hit the real Cohere API, so they need network access and a
+valid key:
+
+```bash
+COHERE_API_KEY=co-... pytest tests/test_cohere_provider.py -m live -v
+```
+
+They confirm the end-to-end path:
+
+- text embedding (sync, async, batch)
+- `input_type` handling for `search_query` vs `search_document`
+- multimodal image embedding (sync, async, batch)
+- text and image vectors share a dimension (joint vector space)
+- cross-modal retrieval sanity: a 2×2 red image embeds closer to "a solid red
+  image" than to "a solid green image"
+
+**Never commit your API key.** Export it for a single shell and let it drop
+out of history, or use a secrets manager.
+
+## Adding a new provider?
+
+When adding another embedding provider:
+
+1. Add a `TestXxxRouting` class to `test_embedding_routing.py` exercising the
+   three cases (image + caption, image only, plain text).
+2. Drop a unit-test class in `test_cohere_provider.py`-style file covering
+   response parsing and `supports_multimodal_embedding()`.
+3. If the provider exposes a new `embedding_type` tag, update
+   `test_embedding_dispatch.py::test_read_path_recognises_all_vision_tags`.
+4. If the provider hosts any of the curated models, add / update the entry in
+   `shared/ai_client/embedding_registry.py` and lock the routing in
+   `test_embedding_registry.py::TestResolveProviderAndModel`.

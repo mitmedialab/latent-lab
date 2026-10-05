@@ -1,0 +1,287 @@
+.BottomNavContainer {
+  position: absolute;
+  right: 0px;
+  z-index: var(--z-index-overlay);
+  transition: width 0.5s ease-in-out;
+}
+
+.wrapper {
+  position: absolute;
+  width: calc(100% - 24px);
+  height: 48px;
+  right: 12px;
+  bottom: 12px;
+  background-color: var(--color-surface-transparent-light);
+  backdrop-filter: opacity(95%);
+  backdrop-filter: blur(10px);
+
+  display: flex;
+  justify-content: center;
+  align-items: center;
+
+  gap: 12px;
+  box-sizing: border-box;
+  padding: 8px;
+  border-radius: 5px;
+  border: 1px solid var(--color-border-medium);
+}
+
+.collapsed {
+  width: calc(100% - 372px);
+}
+
+.expanded {
+  width: calc(100% - 64px);
+}
+
+.itemFull {
+  flex-grow: 1;
+  margin-left: 36px;
+  margin-right: 36px;
+}
+
+.navButton {
+  border: none;
+  color: var(--color-text);
+  background-color: var(--color-surface);
+  text-align: center;
+  border-radius: 4px;
+  margin: 0px;
+  height: 36px;
+  width: 36px;
+  line-height: 32px;
+}
+
+.navButton:hover {
+  background-color: var(--color-surface);
+  cursor: pointer;
+  color: var(--color-text);
+}
+
+/* ADR-075: timeline field picker trigger — top-left corner of the bar.
+   A compact sibling of .navButton with an active indicator when a custom
+   metadata field (rather than the built-in date) drives the slider. */
+.fieldButton {
+  position: relative;
+  flex-shrink: 0;
+  border: none;
+  color: var(--color-text);
+  background-color: var(--color-surface);
+  border-radius: 4px;
+  margin: 0px;
+  padding: 0px;
+  height: 28px;
+  width: 28px;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.fieldButton:hover {
+  background-color: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+.fieldButtonActive {
+  color: var(--color-primary);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+
+.fieldButtonDot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--color-primary);
+}
+
+/* Numeric mode: the unit slot names the active field instead of a time
+   unit. Truncated so a long column name can't push the slider around. */
+.fieldNameSlot {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.timesBox {
+  margin-bottom: 60px;
+  /* Sits under the unit selector, which now follows the 28px field
+     button + 12px gap. */
+  margin-left: 106px;
+  background-color: var(--color-surface-transparent-light);
+  backdrop-filter: opacity(95%);
+  backdrop-filter: blur(10px);
+  width: 70px;
+  border-radius: 5px 5px 0px 0px;
+}
+
+.timesBoxOpen {
+  max-height: 196px;
+  overflow-y: scroll;
+  padding-top: 0px;
+}
+
+.timesBoxClosed {
+  height: 0px;
+}
+
+.timeSelectButton {
+  color: var(--color-text);
+  cursor: pointer;
+  font-size: 13px;
+  background-color: transparent;
+  border-radius: 6px;
+  text-align: center;
+  margin-left: 10px;
+}
+
+.timeButton {
+  color: var(--color-text);
+  cursor: pointer;
+  padding: 6px;
+  font-size: 12px;
+  background-color: transparent;
+  border-radius: 6px;
+  text-align: center;
+}
+
+.timeButton:hover {
+  background-color: var(--color-surface);
+}
+
+/* Mobile landscape responsive styles */
+@media (max-width: 1024px) and (hover: none) and (orientation: landscape) {
+  .collapsed {
+    width: calc(100% - 72px);
+  }
+
+  .expanded {
+    width: calc(100% - 72px);
+  }
+
+  .wrapper {
+    right: 8px;
+    bottom: 8px;
+    height: 40px;
+    padding: 6px;
+    gap: 8px;
+  }
+
+  .navButton {
+    height: 30px;
+    width: 30px;
+    line-height: 28px;
+  }
+
+  .fieldNameSlot {
+    max-width: 80px;
+  }
+
+  .itemFull {
+    margin-left: 12px;
+    margin-right: 12px;
+  }
+
+  .timesBox {
+    margin-left: 86px;
+    margin-bottom: 50px;
+  }
+}
+
+/* =====================================================
+   Algorithmic Mirror (ADR-074): the handoff's time strip — glass over the
+   canvas with a fog hairline; play, field and info are 26px ring buttons
+   (fog-2 rim, no fill); the unit label and the unit menu are mono
+   eyebrows; the active custom field reads in cyan with a glow.
+   ===================================================== */
+:global(html[data-brand='mirror']) .wrapper {
+  padding: 8px 14px;
+  background-color: rgba(14, 11, 32, 0.78);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--am-fog-1);
+  border-radius: 9px;
+  font-family: var(--am-sans);
+}
+
+:global(html[data-brand='mirror']) .navButton,
+:global(html[data-brand='mirror']) .fieldButton {
+  width: 26px;
+  height: 26px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: transparent;
+  border: 1px solid var(--am-fog-2);
+  border-radius: 50%;
+  color: var(--am-ink);
+  font-size: 10px;
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease;
+}
+
+:global(html[data-brand='mirror']) .navButton:hover,
+:global(html[data-brand='mirror']) .fieldButton:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  border-color: var(--am-fog-3);
+  border-radius: 50%;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .fieldButtonActive {
+  color: var(--am-cyan);
+  border-color: var(--am-cyan);
+  box-shadow: 0 0 8px var(--am-cyan);
+}
+
+:global(html[data-brand='mirror']) .fieldButtonDot {
+  background-color: var(--am-cyan);
+  box-shadow: 0 0 6px var(--am-cyan);
+}
+
+:global(html[data-brand='mirror']) .timeSelectButton {
+  margin-left: 4px;
+  font-family: var(--am-mono);
+  font-size: 10px;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .timeSelectButton:hover {
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .timesBox {
+  background-color: rgba(14, 11, 32, 0.92);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--am-fog-1);
+  border-bottom: none;
+  border-radius: 9px 9px 0 0;
+}
+
+:global(html[data-brand='mirror']) .timesBoxClosed {
+  border: none;
+}
+
+:global(html[data-brand='mirror']) .timeButton {
+  font-family: var(--am-mono);
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .timeButton:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  color: var(--am-ink);
+}

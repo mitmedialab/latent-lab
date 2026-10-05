@@ -1,0 +1,418 @@
+/* Filescape landing — the filescape design handoff, screen 1 (fluid port of the 1440 comp) */
+
+.page {
+    position: relative;
+    /* The app shell keeps `body { overflow: hidden }` (globals.css), so the
+       landing must scroll itself: a fixed viewport height makes this the
+       scroll container. With `min-height` it grows to its content instead
+       and the body clips everything past the first screen. */
+    height: 100vh;
+    height: 100dvh;
+    box-sizing: border-box;
+    overflow-x: hidden;
+    overflow-y: auto;
+    background: var(--fs-bg-page);
+    color: var(--fs-text-primary);
+    padding-bottom: 64px;
+}
+
+/* Gradient wash — the blooms the glass bends */
+.wash {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.bloom {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(28px);
+}
+
+/* 68px grid, fading out by 72% down the page */
+.grid {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image:
+        linear-gradient(to right, rgba(21, 38, 58, 0.055) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(21, 38, 58, 0.055) 1px, transparent 1px);
+    background-size: 68px 68px;
+    background-position: center top;
+    -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.55) 34%, rgba(0, 0, 0, 0.16) 56%, transparent 72%);
+    mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.55) 34%, rgba(0, 0, 0, 0.16) 56%, transparent 72%);
+    height: 900px;
+}
+
+/* White radial pool behind the headline */
+.pool {
+    position: absolute;
+    top: -140px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(1180px, 140vw);
+    height: 660px;
+    pointer-events: none;
+    background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.92) 0%, rgba(251, 252, 254, 0.5) 46%, rgba(251, 252, 254, 0) 74%);
+}
+
+/* Floating glass nav capsule */
+.nav {
+    position: sticky;
+    top: 18px;
+    z-index: 20;
+    width: min(1020px, calc(100% - 32px));
+    margin: 18px auto 0;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 9px 10px 9px 18px;
+}
+
+/* The brand's `.fs-glass` rule sets `position: relative` at a higher
+   specificity than a module class, which would un-stick the capsule as
+   soon as the page scrolls. Out-rank it here; sticky is positioned too,
+   so the glass pseudo-elements still anchor to the nav. */
+:global(html[data-brand='filescape']) nav.nav {
+    position: sticky;
+}
+
+.brand {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: -0.005em;
+    color: inherit;
+    text-decoration: none;
+}
+
+.glyph {
+    display: block;
+}
+
+.links {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    gap: 32px;
+    font-size: 12.5px;
+    color: #3c4450;
+}
+
+.links a {
+    color: inherit;
+    text-decoration: none;
+}
+
+.links a:hover {
+    color: var(--fs-text-primary);
+}
+
+.navButton {
+    position: relative;
+    z-index: 1;
+    padding: 7px 16px;
+    font-size: 12.5px;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+/* Hero */
+.hero {
+    position: relative;
+    z-index: 10;
+    text-align: center;
+    padding: 96px 24px 0;
+}
+
+.eyebrow {
+    font-size: 15px;
+    font-weight: 590;
+    color: var(--fs-text-tertiary);
+    margin-bottom: 14px;
+}
+
+.h1 {
+    margin: 0;
+    font-size: clamp(38px, 4.5vw, 64px);
+    line-height: 1.06;
+    letter-spacing: -0.018em;
+    font-weight: 640;
+    text-wrap: balance;
+}
+
+.h1Gradient {
+    background: linear-gradient(96deg, #4a7dbf 0%, #4fa0a8 46%, #679a6c 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+
+.lede {
+    font-size: 19px;
+    line-height: 1.5;
+    color: var(--fs-text-secondary);
+    max-width: 620px;
+    margin: 22px auto 0;
+}
+
+.ctas {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 14px;
+    margin-top: 30px;
+}
+
+.cta {
+    padding: 13px 26px;
+    font-size: 15px;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.soon {
+    cursor: default;
+    color: var(--fs-text-tertiary);
+}
+
+.fine {
+    margin-top: 16px;
+    font-size: 12px;
+    color: var(--fs-text-quaternary);
+}
+
+/* Glass caption chips */
+.chips {
+    position: relative;
+    z-index: 6;
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 40px;
+    padding: 0 24px;
+}
+
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    color: var(--fs-text-secondary);
+    white-space: nowrap;
+}
+
+.chip i {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    /* One ink for all three: the cluster tones would read as a legend for
+       the product window below, and they are not. */
+    background: var(--fs-text-primary);
+}
+
+/* Product window, cropped at the fold */
+.product {
+    position: relative;
+    z-index: 5;
+    width: min(1120px, calc(100% - 48px));
+    height: 380px;
+    margin: 46px auto 0;
+    background: linear-gradient(180deg, #ffffff, #f8fafc);
+    border-radius: 18px 18px 0 0;
+    box-shadow:
+        0 40px 90px rgba(16, 24, 40, 0.16),
+        0 0 0 0.5px rgba(16, 24, 40, 0.1);
+    overflow: hidden;
+}
+
+.terrain {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 420px;
+    display: block;
+}
+
+.terrainLabel {
+    font-size: 13px;
+    font-weight: 600;
+    fill: var(--fs-label-ink);
+    stroke: rgba(255, 255, 255, 0.92);
+    stroke-width: 3.5px;
+    paint-order: stroke;
+    stroke-linejoin: round;
+}
+
+.productBar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 48px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 14px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.84) 0%, rgba(255, 255, 255, 0.6) 60%, rgba(255, 255, 255, 0.48) 100%);
+    -webkit-backdrop-filter: blur(30px) saturate(200%);
+    backdrop-filter: blur(30px) saturate(200%);
+    box-shadow:
+        inset 0 -0.5px 0 rgba(16, 24, 40, 0.1),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.95);
+}
+
+.light {
+    width: 12px;
+    height: 12px;
+    border-radius: 999px;
+}
+
+.productSearchWrap {
+    flex: 1;
+    display: flex;
+    justify-content: center;
+}
+
+.productSearch {
+    width: 300px;
+    height: 28px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.6);
+    box-shadow:
+        inset 0 0 0 0.5px rgba(16, 24, 40, 0.1),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 12px;
+    font-size: 12px;
+    color: var(--fs-text-quaternary);
+}
+
+/* Below the fold */
+.section {
+    position: relative;
+    z-index: 5;
+    width: min(680px, calc(100% - 48px));
+    margin: 72px auto 0;
+    scroll-margin-top: 90px;
+}
+
+.h2 {
+    margin: 0 0 14px;
+    font-size: 26px;
+    font-weight: 640;
+    letter-spacing: -0.012em;
+}
+
+.body {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--fs-text-secondary);
+}
+
+.steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    font-size: 15.5px;
+    line-height: 1.55;
+    color: var(--fs-text-secondary);
+}
+
+.steps li {
+    display: grid;
+    grid-template-columns: 28px 1fr;
+    gap: 12px;
+    align-items: baseline;
+}
+
+/* The whole sentence, as the row's single text column (see Landing.tsx). */
+.stepBody {
+    margin: 0;
+    min-width: 0;
+}
+
+.steps strong {
+    color: var(--fs-text-primary);
+    font-weight: 600;
+}
+
+.stepN {
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 640;
+    color: var(--fs-accent);
+    background: rgba(10, 120, 230, 0.08);
+    font-variant-numeric: tabular-nums;
+}
+
+.inlineLink {
+    color: var(--fs-accent);
+    text-decoration: none;
+}
+
+.inlineLink:hover {
+    text-decoration: underline;
+}
+
+.footer {
+    position: relative;
+    z-index: 5;
+    width: min(680px, calc(100% - 48px));
+    margin: 72px auto 0;
+    padding-top: 18px;
+    border-top: 0.5px solid var(--fs-hairline);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    color: var(--fs-text-quaternary);
+}
+
+.footerSep {
+    opacity: 0.6;
+}
+
+.footerLink {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: var(--fs-hairline);
+    text-underline-offset: 2px;
+}
+
+.footerLink:hover {
+    color: var(--fs-text-secondary);
+    text-decoration-color: currentColor;
+}
+
+@media (max-width: 720px) {
+    .links {
+        display: none;
+    }
+    .product {
+        height: 260px;
+    }
+}

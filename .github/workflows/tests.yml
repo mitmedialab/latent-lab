@@ -1,0 +1,157 @@
+# Python test suite for the shared library and processing-server helpers.
+#
+# Runs on every PR and on every push to `dev`. The base job installs only
+# the lightweight deps that ``tests/README.md`` documents. A second step
+# pulls in torch + transformers (≈600 MB) ONLY when the CLIP / SigLIP2 code
+# paths or the vision-factory tests changed in this commit, so day-to-day
+# CI stays fast.
+#
+# Manually triggerable via the Actions tab → "Tests" → "Run workflow" so
+# you can validate any branch on demand.
+
+name: Tests
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          # Production containers run Python 3.10 (see processing_server/Dockerfile).
+          python-version: '3.10'
+          cache: pip
+
+      # Detect whether anything in the CLIP / SigLIP2 surface area changed.
+      # When ``vision == 'true'`` we install torch + transformers below so
+      # the gated tests in tests/test_vision_factory.py run for real instead
+      # of being skipped.
+      - name: Detect vision-factory changes
+        uses: dorny/paths-filter@v3
+        id: changes
+        with:
+          filters: |
+            vision:
+              - 'tests/test_vision_factory.py'
+              - 'shared/vision_client/providers/clip_provider.py'
+              - 'shared/vision_client/providers/siglip2_provider.py'
+              - 'shared/vision_client/providers/_hf_joint_base.py'
+
+      - name: Install base test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Documented in tests/README.md.
+          pip install pytest aiohttp requests python-dateutil
+          # Provider SDKs — imported transitively by shared/ai_client at
+          # collection time. Without them the test modules fail to load.
+          pip install openai cohere tiktoken anthropic google-genai huggingface_hub
+          # Imported at module level by app_server/agentic_qa.py, the
+          # shared.database / shared.jobs planes, and processing_server's
+          # clustering utils, which several test modules load at collection
+          # time (no importorskip guard). Modest wheels (~120 MB total);
+          # torch/transformers (~600 MB) stay gated below. pyjwt +
+          # cryptography let the JWT suites run instead of skipping.
+          pip install numpy scipy scikit-learn hdbscan pandas \
+            sqlalchemy pgvector pg8000 python-dotenv pyjwt cryptography \
+            beautifulsoup4
+
+      - name: Install torch + transformers (CLIP/SigLIP2 paths touched)
+        if: steps.changes.outputs.vision == 'true'
+        run: |
+          # Use the CPU-only PyTorch wheel to keep the download under
+          # ~250 MB instead of the ~2 GB CUDA build — CI doesn't have a GPU.
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu torch
+          pip install transformers Pillow
+
+      - name: Show pytest plan
+        run: |
+          echo "Vision factory tests included for real: ${{ steps.changes.outputs.vision }}"
+          pip list | grep -iE 'torch|transformers|pytest' || true
+
+      - name: Run pytest
+        run: pytest -m "not live" --tb=short -ra
+
+  # ---------------------------------------------------------------------
+  # Database-backed suites (the v2 redesign + Generate planes).
+  #
+  # These ~160 tests gate themselves on TEST_DATABASE_URL and therefore
+  # SKIPPED on every run before this job existed — including the ingest
+  # diff legs, projection/topic generations, delete-while-processing
+  # guards, and the Generate builder's snapshot/partial semantics. They
+  # are the suites that actually exercise the engine, so skipping them
+  # meant a regression there could merge green.
+  #
+  # Why one pytest process PER FILE rather than a single run over the
+  # directory: each of these modules owns the schema it needs
+  # (V2Base.metadata.drop_all/create_all, plus a minimal legacy `dataset`
+  # table) and they share one database, so a single process lets them tear
+  # down each other's tables mid-run (32 failed / 85 errors when tried).
+  # Per-file processes match how the suites are documented to be run
+  # ("TEST_DATABASE_URL=... pytest tests/test_redesign_p1.py") and are
+  # green today. Giving each module its own schema so they can share a
+  # process is a worthwhile follow-up, not a prerequisite for the
+  # coverage.
+  pytest-db:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg15
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: pip
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Same base set as the `pytest` job.
+          pip install pytest aiohttp requests python-dateutil
+          pip install openai cohere tiktoken anthropic google-genai huggingface_hub
+          pip install numpy scipy scikit-learn hdbscan pandas \
+            sqlalchemy pgvector pg8000 python-dotenv pyjwt cryptography
+          # Additionally required once the DB suites actually run: the
+          # app-server endpoint tests import app_server.main (fastapi and
+          # its form/auth extras, gspread via shared.drive), and the ingest
+          # retention path imports shared.storage.operations (minio + the
+          # GCS SDK) and alembic for the migration suite.
+          pip install fastapi python-multipart email-validator bcrypt \
+            gspread beautifulsoup4 minio google-api-core google-cloud-storage \
+            'cloud-sql-python-connector[pg8000]' alembic
+
+      - name: Run database-backed suites (one process per file)
+        env:
+          DB_LOCAL: 'true'
+          AUTH_SECRET: ci-test-secret
+          TEST_DATABASE_URL: postgresql+pg8000://postgres:postgres@localhost:5432/postgres
+        run: |
+          set -u
+          status=0
+          for f in $(grep -l TEST_DATABASE_URL tests/*.py | grep -v conftest.py | sort); do
+            echo "::group::$f"
+            pytest "$f" -m "not live" --tb=short -ra || status=1
+            echo "::endgroup::"
+          done
+          exit $status

@@ -1,0 +1,11 @@
+# Environments
+.env
+.env*.local
+.venv
+env/
+_env
+venv/
+ENV/
+env.bak/
+venv.bak/
+app_server/thumbnails/*

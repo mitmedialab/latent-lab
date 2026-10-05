@@ -1,0 +1,146 @@
+/*
+ * Algorithmic Mirror map chrome (ADR-074) — the GLOBAL part only.
+ *
+ * Every map panel's own Mirror look lives beside the panel, in its CSS
+ * module, under `:global(html[data-brand='mirror'])` (CSS-module class names
+ * are hashed, so a global sheet could reach them only through data-* hooks;
+ * the module block is colocated with what it restyles and cannot drift).
+ * This file carries what has no module of its own: the canvas ground, the
+ * deck.gl and MUI tooltips, form-control typography, focus rings and
+ * scrollbars.
+ *
+ * The handoff's rules, applied everywhere on the map:
+ *   - panels are glass over the deep indigo canvas — rgba(17,13,40,.72) +
+ *     backdrop-blur(10px), hairline borders in fog-1, radius 9px, NO shadows;
+ *   - glows only, on status dots and the time handle;
+ *   - accents (violet, cyan, amber) never fill a surface;
+ *   - mono eyebrows (JetBrains Mono 9–11px, uppercase, tracked) for labels
+ *     and readouts, Instrument Sans for everything else, Instrument Serif
+ *     only for the cluster phrase;
+ *   - no film grain on the map (that belongs to the landing / upload).
+ */
+
+/* Canvas ground. The deck.gl canvas is transparent, so this IS the map's
+   background: `bg` in the middle falling to `bg-deep` at the edges.
+
+   The body's background propagates to the viewport, but a background-IMAGE
+   is sized against the root element's box, and on the map route every
+   child is absolutely positioned, so that box is 0px tall: a gradient
+   alone painted nothing and the map sat on white. `fixed` sizes the
+   gradient against the viewport instead, and the solid colour underneath
+   guarantees a brand ground wherever fixed attachment is unsupported
+   (older iOS). */
+html[data-brand='mirror'] body {
+    background-color: var(--am-bg-deep);
+    background-image: radial-gradient(110% 100% at 40% 40%, var(--am-bg) 0%, var(--am-bg-deep) 70%);
+    background-attachment: fixed;
+}
+
+/* Form controls inherit the brand face instead of the UA's system font. */
+html[data-brand='mirror'] button,
+html[data-brand='mirror'] input,
+html[data-brand='mirror'] select,
+html[data-brand='mirror'] textarea {
+    font-family: inherit;
+}
+
+/* A native <select>'s popup list is drawn by the browser on the deep
+   surface; the chosen value sits in whatever control contains it. */
+html[data-brand='mirror'] select option {
+    background: var(--am-bg-deep);
+    color: var(--am-ink);
+}
+
+/* Keyboard focus: a thin cyan ring, never a filled surface. */
+html[data-brand='mirror'] :focus-visible {
+    outline: 1px solid var(--am-cyan);
+    outline-offset: 2px;
+}
+
+/* deck.gl's picking tooltip (one video under the cursor). deck sets its
+   look as inline styles (#29323c / #a0a7b4 / 10px), so this is the one
+   place the brand has to out-rank an inline declaration. */
+html[data-brand='mirror'] .deck-tooltip {
+    max-width: 260px;
+    padding: 8px 10px !important;
+    background-color: rgba(20, 16, 44, 0.92) !important;
+    color: var(--am-ink) !important;
+    border: 1px solid var(--am-fog-2);
+    border-radius: 9px;
+    font-family: var(--am-sans);
+    font-size: 12.5px;
+    line-height: 1.35;
+    text-wrap: pretty;
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+}
+
+/* MUI tooltips (the tool rail's labels): a mono readout on the deep
+   surface, no shadow. */
+html[data-brand='mirror'] .MuiTooltip-tooltip {
+    padding: 6px 9px;
+    background: rgba(14, 11, 32, 0.92);
+    color: var(--am-ink-dim);
+    border: 1px solid var(--am-fog-1);
+    border-radius: 6px;
+    font-family: var(--am-mono);
+    font-size: 9.5px;
+    font-weight: 400;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    box-shadow: none;
+}
+html[data-brand='mirror'] .MuiTooltip-arrow {
+    color: rgba(14, 11, 32, 0.92);
+}
+
+/* Scrollbars: thin, fog-coloured, no track. */
+html[data-brand='mirror'] ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+html[data-brand='mirror'] ::-webkit-scrollbar-track {
+    background: transparent;
+}
+html[data-brand='mirror'] ::-webkit-scrollbar-thumb {
+    background: var(--am-fog-1);
+    border-radius: 3px;
+}
+html[data-brand='mirror'] ::-webkit-scrollbar-thumb:hover {
+    background: var(--am-fog-2);
+}
+
+/* react-datepicker (the timeline handle's date picker) on the deep surface. */
+html[data-brand='mirror'] .react-datepicker {
+    background: var(--am-bg-deep);
+    color: var(--am-ink);
+    border: 1px solid var(--am-fog-1);
+    border-radius: 9px;
+    font-family: var(--am-sans);
+}
+html[data-brand='mirror'] .react-datepicker__header {
+    background: var(--am-bg);
+    border-bottom: 1px solid var(--am-fog-1);
+}
+html[data-brand='mirror'] .react-datepicker__current-month,
+html[data-brand='mirror'] .react-datepicker__day-name,
+html[data-brand='mirror'] .react-datepicker__day,
+html[data-brand='mirror'] .react-datepicker__month-text,
+html[data-brand='mirror'] .react-datepicker__year-text,
+html[data-brand='mirror'] .react-datepicker__time-name,
+html[data-brand='mirror'] .react-datepicker-time__header {
+    color: var(--am-ink-dim);
+}
+html[data-brand='mirror'] .react-datepicker__day:hover,
+html[data-brand='mirror'] .react-datepicker__month-text:hover,
+html[data-brand='mirror'] .react-datepicker__year-text:hover {
+    background: var(--am-bg-warm);
+    color: var(--am-ink);
+}
+html[data-brand='mirror'] .react-datepicker__day--selected,
+html[data-brand='mirror'] .react-datepicker__month-text--selected,
+html[data-brand='mirror'] .react-datepicker__year-text--selected,
+html[data-brand='mirror'] .react-datepicker__day--keyboard-selected {
+    background: var(--am-ink);
+    color: var(--am-bg-deep);
+}

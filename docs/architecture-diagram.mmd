@@ -1,0 +1,180 @@
+---
+config:
+  flowchart:
+    nodeSpacing: 30
+    rankSpacing: 50
+    htmlLabels: true
+    padding: 4
+    subGraphTitleMargin:
+      top: 4
+      bottom: 4
+---
+%% Latent Lab — full system architecture
+%% LR flow. Tall subgraphs (AI, DEPLOY) bracket the right side so heights balance.
+%% Portable sketch only — the canonical rendered figures come from
+%% docs/architecture-diagram.html via `make render-arch` (scripts/render-architecture.cjs).
+%% Preview this file: `npx -p @mermaid-js/mermaid-cli mmdc -i docs/architecture-diagram.mmd -o /tmp/arch-preview.png -w 2400 -b transparent`
+
+flowchart LR
+
+  %% ============ DEPLOYMENT SCENARIOS (top horizontal strip) ============
+  subgraph DEPLOY["Deployment scenarios"]
+    direction LR
+    DDEV["dev — Docker:<br/>PG + MinIO + Ollama"]
+    DDEVC["dev-cloud — Docker<br/>+ managed PG + cloud bucket"]
+    DLPROD["local-prod —<br/>Docker multi-worker"]
+    DPROD["prod — Docker<br/>behind NGINX"]
+    DCLOUD["cloud — managed PG + bucket<br/>(Cloud SQL / GCS shipped defaults)"]
+    DELEC["electron-dev —<br/>native macOS"]
+    DDMG["electron .dmg —<br/>packaged macOS app"]
+  end
+
+  %% ============ USERS / CLIENTS ============
+  subgraph CLIENTS["Users & Clients"]
+    direction TB
+    UBROWSER["Browser users"]
+    UPARTNER["SaaS partner<br/>users<br/>iframe embed"]
+    UPUSH["Partner<br/>backends<br/>push ingest"]
+    UAGENT["LLM agents<br/>Claude Desktop<br/>/ Code / Cline"]
+  end
+
+  %% ============ PRODUCT SURFACES + LIVE SOURCES (stacked column) ============
+  subgraph APPS["Product surfaces"]
+    direction TB
+    PCORE["Latent Lab<br/>upload, embed,<br/>cluster, viz, search<br/>LATENTLAB_APP=platform"]
+    PMIRROR["Algorithmic Mirror<br/>Netflix / YouTube /<br/>TikTok exports<br/>own deployment<br/>LATENTLAB_APP=mirror"]
+    PFILE["filescape<br/>living map of<br/>local files<br/>macOS app; on the web<br/>a landing page"]
+  end
+
+  subgraph LSRC["Live-source adapters (ADR-052/053)"]
+    direction TB
+    LSGIT["Git adapter — PULL<br/>GIT_REPOS_PATH/&lt;dataset_id&gt;"]
+    LSPUSH["Push adapter — PUSH<br/>JSONL batches<br/>provides_embeddings=true"]
+  end
+
+  %% ============ AUTH SURFACES ============
+  subgraph AUTH["Auth surfaces"]
+    direction TB
+    ANEXT["NextAuth session cookie"]
+    AKEY["Personal API keys lk_live_*<br/>(ADR-054)"]
+    ADEV["Device-code OAuth<br/>(ADR-055)"]
+    AJWT["Tenant JWT RS256<br/>iframe SSO (ADR-053)"]
+    AHMAC["Tenant HMAC sha256<br/>ingest signing"]
+  end
+
+  %% ============ FRONTEND + BACKEND (stacked column) ============
+  subgraph FEBE["Services"]
+    direction TB
+    CLIENT["Next.js<br/>client<br/>:3000<br/>React<br/>+ MUI<br/>Deck.gl<br/>+ D3"]
+    MCP["MCP<br/>server<br/>(agent<br/>tools)"]
+    APPSRV["App<br/>Server<br/>FastAPI<br/>:8000<br/>REST,<br/>search,<br/>uploads,<br/>auth"]
+    PROCSRV["Proc.<br/>Server<br/>:8765 ws<br/>:8766 http<br/>12-step<br/>pipeline<br/>(default)<br/>embed,<br/>cluster,<br/>UMAP"]
+    PARSER["OCR<br/>Parser<br/>:8085<br/>macOS<br/>MPS/MLX<br/>Docling<br/>+ vision"]
+  end
+
+  %% ============ V2 ENGINE (opt-in per dataset, ADR-068..072) ============
+  subgraph V2["v2 engine — opt-in (settings.engine=&quot;v2&quot;)"]
+    direction TB
+    V2JOBS["Job queue in Postgres<br/>SKIP LOCKED claim · content-key dedupe<br/>depends_on gating · spawned worker processes<br/>LATENTLAB_JOB_WORKERS (1 in all stacks)"]
+    V2ING["Ingest DAG<br/>parse → chunk → embed → item_embed<br/>five doors: CSV/Sheet · git · Drive<br/>· push · local folder"]
+    V2AN["Generational projections (pca/umap,<br/>Procrustes refit, promote + retention)<br/>P5 topics: topic_set/node/member<br/>· migrate-v2 cutover"]
+  end
+
+  %% ============ DATA + EXTERNAL (stacked column) ============
+  subgraph DATAEXT["Data layer & external APIs"]
+    direction TB
+    PG[("PostgreSQL :5432 / :5433 — pgvector/pgvector:pg15<br/>or any managed PG (Cloud SQL connector)<br/>legacy: embeddings JSON, similarity in Python<br/>v2: vector cols + HNSW · job queue · event log")]
+    BLOB[("MinIO :9000 / any S3-compatible<br/>or GCS bucket<br/>+ v2 raw batches · UMAP model.pkl")]
+    EGSHEETS["Google Sheets"]
+    EGITHUB["GitHub repos"]
+    ETMDB["TMDB"]
+    EYT["YouTube Data API"]
+    ESG["SendGrid"]
+  end
+
+  %% ============ AI PROVIDERS ============
+  subgraph AI["AI providers — pluggable per dataset"]
+    direction TB
+    AIOA["OpenAI"]
+    AIAZ["Azure OpenAI"]
+    AIANT["Anthropic"]
+    AICOH["Cohere multimodal"]
+    AIGEM["Gemini / Vertex AI"]
+    AIOLL["Ollama :11434<br/>local LLM + embed"]
+    AIHF["HuggingFace endpoint"]
+  end
+
+  %% ============ EDGES — clients → surfaces → frontend ============
+  UBROWSER --> PCORE
+  UBROWSER --> PFILE
+  UPARTNER --> PMIRROR
+  UPUSH --> AHMAC
+  UAGENT --> MCP
+
+  PCORE --> CLIENT
+  PFILE --> CLIENT
+  PMIRROR --> CLIENT
+  PMIRROR -.-> PROCSRV
+
+  %% client + MCP → auth → app
+  CLIENT --> ANEXT
+  CLIENT --> PROCSRV
+  MCP --> ADEV
+  ANEXT --> APPSRV
+  AKEY --> APPSRV
+  ADEV --> APPSRV
+  AJWT --> APPSRV
+  AHMAC --> APPSRV
+
+  %% v2 engine plane
+  PROCSRV -->|spawns workers| V2JOBS
+  V2JOBS --> V2ING
+  V2ING --> V2AN
+  V2JOBS <--> PG
+  V2AN --> BLOB
+  APPSRV -->|/v2 search: pgvector ANN| PG
+
+  %% backend → data + external + AI
+  APPSRV <--> PG
+  APPSRV <--> BLOB
+  APPSRV -.-> PROCSRV
+  APPSRV --> EGSHEETS
+  APPSRV --> ESG
+
+  PROCSRV <--> PG
+  PROCSRV <--> BLOB
+  PROCSRV --> PARSER
+  PROCSRV --> AIOA
+  PROCSRV --> AIAZ
+  PROCSRV --> AIANT
+  PROCSRV --> AICOH
+  PROCSRV --> AIGEM
+  PROCSRV --> AIOLL
+  PROCSRV --> AIHF
+
+  PROCSRV --> LSGIT
+  PROCSRV --> LSPUSH
+  LSGIT --> EGITHUB
+  PROCSRV --> ETMDB
+  PROCSRV --> EYT
+
+  %% ============ STYLING ============
+  classDef app    fill:#e3f2fd,stroke:#1565c0,color:#000
+  classDef auth   fill:#fff3e0,stroke:#e65100,color:#000
+  classDef be     fill:#e8f5e9,stroke:#2e7d32,color:#000
+  classDef data   fill:#f3e5f5,stroke:#6a1b9a,color:#000
+  classDef ai     fill:#fce4ec,stroke:#ad1457,color:#000
+  classDef ext    fill:#eceff1,stroke:#37474f,color:#000
+  classDef deploy fill:#fffde7,stroke:#f9a825,color:#000
+  classDef live   fill:#e0f7fa,stroke:#00838f,color:#000
+  classDef v2     fill:#e1f0fa,stroke:#147fc2,color:#000
+
+  class PCORE,PFILE,PMIRROR app
+  class ANEXT,AKEY,ADEV,AJWT,AHMAC auth
+  class APPSRV,PROCSRV,PARSER,CLIENT,MCP be
+  class PG,BLOB data
+  class LSGIT,LSPUSH live
+  class V2JOBS,V2ING,V2AN v2
+  class AIOA,AIAZ,AIANT,AICOH,AIGEM,AIOLL,AIHF ai
+  class EGSHEETS,EGITHUB,ETMDB,EYT,ESG ext
+  class DDEV,DDEVC,DLPROD,DPROD,DCLOUD,DELEC,DDMG deploy

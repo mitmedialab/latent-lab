@@ -1,0 +1,202 @@
+.wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 20px; /* CHANGE */
+  margin: 0 12px;
+}
+
+.input_wrapper {
+  width: calc(100% + 24px); /* CHANGE */
+  margin: 0 -12px; /* CHANGE */
+  position: absolute;
+  height: 24px; /* CHANGE */
+}
+
+.control_wrapper {
+  width: 100%;
+  position: absolute;
+  height: 24px; /* CHANGE */
+}
+
+.text_wrapper {
+  width: 100%;
+  position: absolute;
+  height: 24px; /* CHANGE */
+  display: flex;
+}
+
+.input {
+  position: absolute;
+  width: 100%;
+  pointer-events: none;
+  appearance: none;
+  height: 100%;
+  opacity: 0;
+  padding: 0;
+}
+
+.input::-webkit-slider-thumb {
+  appearance: none;
+  pointer-events: all;
+  width: 24px; /* CHANGE */
+  height: 24px; /* CHANGE */
+  border-radius: 50%;
+  border: 0 none;
+  cursor: grab;
+  background-color: var(--color-slider-thumb);
+}
+
+.input::-webkit-slider-thumb:active {
+  cursor: grabbing;
+}
+
+.input:focus::-webkit-slider-runnable-track {
+  appearance: none;
+  background: transparent;
+  border: transparent;
+}
+
+.rail {
+  position: absolute;
+  width: calc(100% + 24px);
+  left: -12px;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 4px; /* CHANGE */
+  border-radius: 0px;
+  background-color: var(--color-slider-rail);
+  backdrop-filter: opacity(90%);
+  backdrop-filter: blur(10px);
+}
+
+.inner_rail {
+  position: absolute;
+  height: 100%;
+  background: var(--color-slider-inner-rail);
+}
+
+.control {
+  width: 24px; /* CHANGE */
+  height: 24px; /* CHANGE */
+  position: absolute;
+  background: var(--color-slider-thumb);
+  border-radius: 50%;
+  top: 50%;
+  margin-left: -12px; /* CHANGE */
+  transform: translate3d(0, -50%, 0);
+  z-index: var(--z-index-overlay);
+  pointer-events: none;
+}
+
+.thumb_text {
+  height: 24px; /* CHANGE */
+  position: absolute;
+  background-color: var(--color-slider-tooltip-bg);
+  top: calc(50% - 40px);
+  transform: translate3d(0, -50%, 0);
+  z-index: var(--z-index-overlay);
+  user-select: none;
+  -webkit-user-select: none;
+  text-align: center;
+  line-height: 24px;
+  font-size: 14px;
+  color: var(--color-slider-tooltip-text);
+}
+
+.thumb_text:after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  margin: 0 auto;
+  width: 0;
+  height: 0;
+  border-top: 10px solid var(--color-slider-tooltip-bg);
+  border-left: 10px solid transparent;
+  border-right: 10px solid transparent;
+  top: 29px;
+  transform: translate3d(0, -50%, 0);
+}
+
+.thumb_text_HMS {
+  height: 48px; /* CHANGE */
+  top: calc(50% - 52px);
+}
+
+.thumb_text_HMS:after {
+  top: 53px;
+}
+
+.dateInput {
+  outline: none;
+  border: none;
+  width: 100%;
+  text-align: center;
+  flex: 1;
+  background-color: var(--color-slider-tooltip-bg);
+  color: var(--color-slider-tooltip-text);
+}
+
+.dateTimeContainer {
+  position: relative;
+  width: 400px;
+  left: -128px;
+}
+
+/* =====================================================
+   Algorithmic Mirror (ADR-074): the handoff's time handle — a 2px fog rail
+   with the selected span in fog-3, 11px ink handles that glow (the only
+   glow on the strip), and the readout as a mono label on the deep surface
+   with no pointer. The invisible range inputs keep their 24px hit area.
+   ===================================================== */
+:global(html[data-brand='mirror']) .rail {
+  height: 2px;
+  background-color: var(--am-fog-1);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:global(html[data-brand='mirror']) .inner_rail {
+  background: var(--am-fog-3);
+}
+
+:global(html[data-brand='mirror']) .control {
+  width: 11px;
+  height: 11px;
+  margin-left: -5.5px;
+  background: var(--am-ink);
+  box-shadow: 0 0 10px var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .thumb_text {
+  height: 22px;
+  line-height: 20px;
+  box-sizing: border-box;
+  background-color: rgba(14, 11, 32, 0.92);
+  border: 1px solid var(--am-fog-1);
+  border-radius: 4px;
+  font-family: var(--am-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .thumb_text:after {
+  display: none;
+}
+
+:global(html[data-brand='mirror']) .thumb_text_HMS {
+  height: 44px;
+  line-height: 20px;
+}
+
+:global(html[data-brand='mirror']) .dateInput {
+  background-color: transparent;
+  color: var(--am-ink);
+  font-family: var(--am-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}

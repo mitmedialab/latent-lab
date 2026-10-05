@@ -1,0 +1,70 @@
+.topicControl {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.label {
+    margin-bottom: 10px;
+    font-size: 12px;
+    font-weight: light;
+    color: #aaa;
+    position: absolute;
+    bottom: 81px;
+    right: 50px;
+    z-index: var(--z-index-overlay);
+    width: 164px;
+}
+
+.sliderWrapper {
+    position: absolute;
+    bottom: 86px;
+    right: 20px;
+    z-index: var(--z-index-overlay);
+    width: 276px;
+}
+
+
+.slider {
+    width: 100%;
+    position: relative;
+    z-index: var(--z-index-overlay);
+    appearance: none; /* Hides default slider appearance */
+    -webkit-appearance: none; /* Hides default slider appearance */
+    background: rgba(255, 255, 255, 0.45); /* Track background color */
+    height: 16px; /* Track height */
+    border-radius: 10px; /* Track rounded corners */
+    outline: none; /* Removes default outline */
+    opacity: .5; /* Makes the track slightly transparent */
+    transition: opacity .2s;
+    padding-left: 3px;
+    padding-right: 3px;
+}
+
+.slider:hover {
+    opacity: 1; /* Fully opaque on hover */
+}
+
+.slider::-webkit-slider-thumb {
+    -webkit-appearance: none; /* Hides default thumb */
+    appearance: none;
+    width: 12px; /* Thumb width */
+    height: 12px; /* Thumb height */
+    border-radius: 50%; /* Thumb rounded corners */
+    background: #fff; /* Thumb background color */
+    cursor: pointer; /* Cursor changes to pointer on hover */
+    opacity: .8;
+    transform: translateY(0px); /* Adjust this value for desired vertical offset */
+    z-index: calc(var(--z-index-overlay) + var(--z-index-mod-lg));
+}
+
+.slider::-moz-range-thumb {
+    width: 12px; /* Thumb width */
+    height: 12px; /* Thumb height */
+    border-radius: 50%; /* Thumb rounded corners */
+    background: #fff; /* Thumb background color */
+    cursor: pointer; /* Cursor changes to pointer on hover */
+    opacity: .8;
+    transform: translateY(0px); /* Adjust this value for desired vertical offset */
+    z-index: calc(var(--z-index-overlay) + var(--z-index-mod-lg));
+}

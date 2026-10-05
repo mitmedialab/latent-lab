@@ -1,0 +1,233 @@
+/*
+ * Algorithmic Mirror (ADR-074) — indigo / violet, dark only.
+ *
+ * Tokens are the handoff's (oklch), kept under their own names for the
+ * brand components and mapped onto the app's --color-* variables. The
+ * brand is theme-locked to dark, so there is no light block. No shadows —
+ * glows only. Film grain and vignette belong to the atmospheric screens
+ * (landing, upload), never the map canvas.
+ */
+
+html[data-brand='mirror'] {
+    --am-bg: oklch(0.165 0.035 280);
+    --am-bg-deep: oklch(0.125 0.04 278);
+    --am-bg-warm: oklch(0.205 0.05 285);
+    --am-fog-1: oklch(0.3 0.04 282);
+    --am-fog-2: oklch(0.44 0.045 284);
+    --am-fog-3: oklch(0.6 0.05 286);
+    --am-ink: oklch(0.95 0.01 285);
+    --am-ink-dim: oklch(0.76 0.025 286);
+    --am-ink-faint: oklch(0.58 0.035 286);
+    --am-ink-ghost: oklch(0.42 0.04 283);
+    --am-violet: oklch(0.72 0.14 300);
+    --am-cyan: oklch(0.8 0.11 230);
+    --am-amber: oklch(0.83 0.1 80);
+    --am-panel: rgba(17, 13, 40, 0.72);
+
+    --am-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+    --am-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+    --am-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+
+    /* Platform dot colours (separable in a dense scatter) */
+    --am-youtube: #ff2d55;
+    --am-tiktok: #25f4ee;
+    --am-netflix: #ffb020;
+
+    /* ---- App tokens ---- */
+    --color-body-bg: var(--am-bg);
+
+    --color-surface: oklch(0.19 0.04 282);
+    --color-surface-transparent: var(--am-panel);
+    --color-surface-transparent-light: rgba(17, 13, 40, 0.55);
+    --color-panel-gradient-start: rgba(17, 13, 40, 0.78);
+    --color-panel-gradient-end: rgba(17, 13, 40, 0.6);
+    --color-surface-secondary: oklch(0.21 0.045 283);
+    --color-surface-tertiary: oklch(0.18 0.04 281);
+    --color-surface-hover: oklch(0.25 0.045 284);
+    --color-surface-active: oklch(0.3 0.045 284);
+
+    --color-text: var(--am-ink);
+    --color-text-secondary: var(--am-ink-dim);
+    --color-text-muted: var(--am-ink-faint);
+    --color-text-on-dark: var(--am-ink);
+    --color-text-placeholder: var(--am-ink-ghost);
+    --color-canvas-text: var(--am-ink);
+
+    --color-border: var(--am-fog-1);
+    --color-border-medium: var(--am-fog-2);
+    --color-border-light: oklch(0.24 0.04 282);
+    --color-divider: var(--am-fog-1);
+
+    --color-primary: var(--am-violet);
+    --color-primary-hover: oklch(0.78 0.14 300);
+
+    --color-button-bg: var(--am-ink);
+    --color-button-text: var(--am-bg-deep);
+    --color-button-hover-bg: oklch(0.99 0.005 285);
+    --color-button-hover-text: var(--am-bg-deep);
+    --color-disabled: var(--am-ink-ghost);
+
+    --color-select-bg: var(--am-bg-deep);
+    --color-select-text: var(--am-ink);
+
+    --color-input-bg: rgba(255, 255, 255, 0.03);
+    --color-input-bg-transparent: transparent;
+    --color-input-border: var(--am-fog-1);
+
+    --color-close-button-bg: rgba(255, 255, 255, 0.06);
+    --color-close-button-hover-bg: rgba(255, 255, 255, 0.12);
+    --color-close-button-text: var(--am-ink-dim);
+    --color-scrollbar-track: transparent;
+    --color-scrollbar-thumb: var(--am-fog-1);
+    --color-scrollbar-thumb-hover: var(--am-fog-2);
+    --color-filter-field-bg: var(--am-bg-deep);
+    --color-histogram-bg: oklch(0.21 0.045 283);
+    --color-category-list-bg: var(--am-bg-deep);
+    --color-category-item-hover: oklch(0.25 0.045 284);
+    --color-category-action-bg: oklch(0.21 0.045 283);
+    --color-category-action-hover-bg: oklch(0.25 0.045 284);
+    --color-clear-button-bg: oklch(0.21 0.045 283);
+    --color-clear-button-hover-bg: oklch(0.25 0.045 284);
+    --color-clear-button-border: var(--am-fog-1);
+    --color-predefined-button-bg: oklch(0.21 0.045 283);
+    --color-predefined-button-hover-bg: oklch(0.25 0.045 284);
+    --color-predefined-button-text: var(--am-ink-dim);
+    --color-source-item-bg: var(--am-bg-deep);
+    --color-search-type-bg: rgba(255, 255, 255, 0.04);
+    --color-search-type-hover-bg: rgba(255, 255, 255, 0.08);
+    --color-search-submit-hover-bg: rgba(255, 255, 255, 0.12);
+    --color-logo-hover-bg: rgba(255, 255, 255, 0.06);
+
+    --color-slider-rail: var(--am-fog-1);
+    --color-slider-inner-rail: var(--am-fog-2);
+    --color-slider-thumb: var(--am-ink);
+    --color-slider-tooltip-bg: var(--am-ink);
+    --color-slider-tooltip-text: var(--am-bg-deep);
+}
+
+html[data-brand='mirror'] body {
+    font-family: var(--am-sans);
+    -webkit-font-smoothing: antialiased;
+}
+
+/* Motion — all slow; nothing bouncy */
+@keyframes am-breathe {
+    0%,
+    100% {
+        opacity: 0.8;
+    }
+    50% {
+        opacity: 1;
+    }
+}
+@keyframes am-rise {
+    from {
+        transform: translateY(8px);
+        opacity: 0;
+    }
+    to {
+        transform: translateY(0);
+        opacity: 1;
+    }
+}
+@keyframes am-bg-pan {
+    0% {
+        transform: translate(0, 0) scale(1.04);
+    }
+    50% {
+        transform: translate(-1%, 0.7%) scale(1.05);
+    }
+    100% {
+        transform: translate(0, 0) scale(1.04);
+    }
+}
+html[data-brand='mirror'] .am-breathe {
+    animation: am-breathe 6s ease-in-out infinite;
+}
+html[data-brand='mirror'] .am-rise {
+    animation: am-rise 0.9s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+    html[data-brand='mirror'] .am-breathe,
+    html[data-brand='mirror'] .am-rise,
+    html[data-brand='mirror'] .am-atmosphere > .am-pan {
+        animation: none !important;
+    }
+}
+
+/* Atmospheric backdrop: aurora + grain + vignette (landing, upload only) */
+html[data-brand='mirror'] .am-atmosphere {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: radial-gradient(140% 100% at 30% 25%, var(--am-bg-warm) 0%, var(--am-bg) 45%, var(--am-bg-deep) 100%);
+}
+html[data-brand='mirror'] .am-atmosphere > .am-pan {
+    position: absolute;
+    inset: 0;
+    animation: am-bg-pan 44s ease-in-out infinite;
+}
+html[data-brand='mirror'] .am-grain {
+    position: absolute;
+    inset: -2%;
+    pointer-events: none;
+    mix-blend-mode: overlay;
+    opacity: 0.09;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .7 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
+}
+html[data-brand='mirror'] .am-vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(120% 90% at 50% 40%, transparent 35%, rgba(0, 0, 0, 0.5) 100%);
+}
+
+/* Shared bits */
+html[data-brand='mirror'] .am-mono {
+    font-family: var(--am-mono);
+    font-size: 10.5px;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+    color: var(--am-ink-faint);
+}
+html[data-brand='mirror'] .am-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 16px;
+    background: transparent;
+    color: var(--am-ink-dim);
+    border: 1px solid var(--am-fog-1);
+    border-radius: 999px;
+    font-family: var(--am-sans);
+    font-size: 12.5px;
+    font-weight: 400;
+    text-decoration: none;
+    cursor: pointer;
+}
+html[data-brand='mirror'] .am-pill:hover {
+    color: var(--am-ink);
+    border-color: var(--am-fog-2);
+    background: transparent;
+}
+html[data-brand='mirror'] .am-pill--primary {
+    padding: 14px 24px;
+    background: var(--am-ink);
+    color: var(--am-bg-deep);
+    border: none;
+    font-size: 15px;
+    font-weight: 500;
+}
+html[data-brand='mirror'] .am-pill--primary:hover {
+    background: oklch(0.99 0.005 285);
+    color: var(--am-bg-deep);
+}
+html[data-brand='mirror'] .am-serif {
+    font-family: var(--am-serif);
+    font-weight: 400;
+}
+html[data-brand='mirror'] .am-serif em {
+    font-style: italic;
+    color: var(--am-violet);
+}

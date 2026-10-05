@@ -1,0 +1,410 @@
+# Builds every deployable surface of the codebase so the README badge means
+# "everything ships", not "one target compiled":
+#
+#   client          production `next build` for each (app, surface) pair the
+#                   brand registry knows — platform/web, mirror/web,
+#                   filescape/web, platform/electron, filescape/electron —
+#                   then boots the standalone server and checks the surface
+#                   behaves as intended (landing carries the brand; filescape
+#                   on the web bounces app paths back to `/`; every other
+#                   target opens `/app`). See client/scripts/smoke-surface.sh.
+#   client-checks   type-check, ESLint, vitest — brand-independent, run once.
+#   docker-client   the client image per web brand, built through the real
+#                   Dockerfile so the NEXT_PUBLIC_LATENTLAB_APP build-arg
+#                   plumbing is exercised, then run and read back.
+#   docker-backend  app-server, processing-server, generate-worker and the
+#                   migrations image (brand-agnostic: LATENTLAB_APP is runtime
+#                   config on the Python side).
+#   electron-unit   the electron-app node:test suite.
+#   dmg             the real macOS packaging on an arm64 runner: `build:mac`
+#                   (Latent Lab.app) and `build:mac:filescape` (filescape.app).
+#                   Bundles PostgreSQL 16 with pgvector compiled in, MinIO,
+#                   Ollama, uv and the electron-surface client, then checks
+#                   the .dmg, the staged pgvector module, the brand pin in
+#                   the packaged package.json, and that the bundle's seal
+#                   verifies (`codesign --verify --deep --strict` — ad-hoc via
+#                   electron-app/scripts/ensure-signed.js when no identity is
+#                   present). Not Developer-ID signed and not notarized
+#                   (CSC_IDENTITY_AUTO_DISCOVERY=false): this proves the
+#                   build, not a release.
+#
+# Cost: macOS minutes bill at 10x on private repositories and a DMG build
+# takes roughly 15–25 minutes, so the `dmg` jobs run on every push to `dev`
+# and on workflow_dispatch, but on pull requests only when the packaging
+# layer (electron-app/**) changed or the PR carries the `build-dmg` label.
+# On a push, only Latent Lab.app is built here: filescape.app is built,
+# verified and published by release-filescape.yml on the same push, and
+# building it twice would double the most expensive job in the repo
+# (unless FILESCAPE_RELEASES=off, in which case it is built here again).
+# Set the repository variable DMG_BUILDS=off to switch them off entirely.
+# Everything else runs on Linux on every PR and every push to `dev`.
+
+name: Build
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      upload_dmg:
+        description: Keep the built .dmg files as workflow artifacts (3 days)
+        type: boolean
+        default: false
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  # Baked into the client bundle; the values do not matter for a build
+  # check, only that the variables are present (see client/Dockerfile).
+  NEXT_PUBLIC_API_URL: http://localhost:8000
+  NEXT_PUBLIC_WEBSOCKET_URL: ws://localhost:8765
+  NEXT_PUBLIC_OCR_PARSING: 'true'
+  NEXT_TELEMETRY_DISABLED: '1'
+
+jobs:
+  # ---------------------------------------------------------------------
+  # Client: one production build per (app, surface) pair + smoke test.
+  # ---------------------------------------------------------------------
+  client:
+    name: client ${{ matrix.app }}/${{ matrix.surface }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { app: platform, surface: web }
+          - { app: mirror, surface: web }
+          - { app: filescape, surface: web }
+          - { app: platform, surface: electron }
+          - { app: filescape, surface: electron }
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: client/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          # Matches client/Dockerfile (node:20.16.0-alpine).
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: next build (${{ matrix.app }}/${{ matrix.surface }})
+        env:
+          NEXT_PUBLIC_LATENTLAB_APP: ${{ matrix.app }}
+          NEXT_PUBLIC_LATENTLAB_SURFACE: ${{ matrix.surface }}
+        run: pnpm build
+
+      - name: Smoke-test the built surface
+        run: bash scripts/smoke-surface.sh ${{ matrix.app }} ${{ matrix.surface }}
+
+  # ---------------------------------------------------------------------
+  # Client static checks (brand-independent).
+  # ---------------------------------------------------------------------
+  client-checks:
+    name: client type-check / lint / vitest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: client/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm type-check
+
+      - name: ESLint
+        # The package script auto-fixes; CI only reports.
+        run: pnpm exec eslint 'src/**/*.{js,jsx,ts,tsx}'
+
+      - name: Unit tests
+        run: pnpm test
+
+  # ---------------------------------------------------------------------
+  # Docker: the client image per web brand, built and run.
+  # ---------------------------------------------------------------------
+  docker-client:
+    name: docker client (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { app: platform, expect: Latent Lab }
+          - { app: mirror, expect: Algorithmic Mirror }
+          - { app: filescape, expect: '>filescape<' }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: client
+          push: false
+          load: true
+          tags: latentlab-client:${{ matrix.app }}
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ env.NEXT_PUBLIC_API_URL }}
+            NEXT_PUBLIC_WEBSOCKET_URL=${{ env.NEXT_PUBLIC_WEBSOCKET_URL }}
+            NEXT_PUBLIC_OCR_PARSING=${{ env.NEXT_PUBLIC_OCR_PARSING }}
+            NEXT_PUBLIC_LATENTLAB_APP=${{ matrix.app }}
+          cache-from: type=gha,scope=client-${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=client-${{ matrix.app }}
+
+      - name: Run the container and read its landing
+        run: |
+          set -euo pipefail
+          docker run -d --name client -p 3000:3000 \
+            -e AUTH_SECRET=ci-smoke-secret -e AUTH_TRUST_HOST=true \
+            latentlab-client:${{ matrix.app }}
+          for _ in $(seq 1 60); do
+            curl -s -o /dev/null http://127.0.0.1:3000/ && break
+            sleep 1
+          done
+          code=$(curl -s -o landing.html -w '%{http_code}' http://127.0.0.1:3000/)
+          echo "GET / -> $code"
+          [ "$code" = 200 ] || { docker logs client; exit 1; }
+          grep -q "${{ matrix.expect }}" landing.html \
+            || { echo "::error::landing does not mention '${{ matrix.expect }}'"; docker logs client; exit 1; }
+          if [ "${{ matrix.app }}" = filescape ]; then
+            out=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:3000/app)
+            echo "GET /app -> $out"
+            case "$out" in 30[1278]\ */) ;; *) echo "::error::/app should redirect to / on filescape/web"; exit 1 ;; esac
+          else
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/app)
+            echo "GET /app -> $code"
+            [ "$code" = 200 ] || { echo "::error::/app should open on ${{ matrix.app }}/web"; docker logs client; exit 1; }
+          fi
+          docker rm -f client >/dev/null
+
+  # ---------------------------------------------------------------------
+  # Docker: the backend images every stack deploys.
+  # ---------------------------------------------------------------------
+  docker-backend:
+    name: docker ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: app-server, dockerfile: app_server/Dockerfile }
+          - { image: processing-server, dockerfile: processing_server/Dockerfile }
+          - { image: generate-worker, dockerfile: generate_worker/Dockerfile }
+          - { image: migrations, dockerfile: sql/Dockerfile }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free runner disk space
+        # torch + chromium images need more than the default runner leaves.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: false
+          tags: latentlab-${{ matrix.image }}:ci
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=min,scope=${{ matrix.image }}
+
+  # ---------------------------------------------------------------------
+  # Electron: unit tests (Linux, no Electron binary needed).
+  # ---------------------------------------------------------------------
+  electron-unit:
+    name: electron-app unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: electron-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # `node --test` with a glob needs Node 21+.
+          node-version: 22
+          cache: npm
+          cache-dependency-path: electron-app/package-lock.json
+
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+  # ---------------------------------------------------------------------
+  # DMG gating for pull requests (see the cost note at the top).
+  # ---------------------------------------------------------------------
+  changes:
+    name: plan the dmg jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      desktop: ${{ steps.filter.outputs.desktop }}
+      dmg_matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+
+      - uses: dorny/paths-filter@v3
+        if: github.event_name == 'pull_request'
+        id: filter
+        with:
+          filters: |
+            desktop:
+              - 'electron-app/**'
+              - '.github/workflows/build-surfaces.yml'
+
+      - name: Choose which DMGs this event builds
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          RELEASES: ${{ vars.FILESCAPE_RELEASES }}
+        # On a push to `dev`, release-filescape.yml already packages AND
+        # verifies filescape (then publishes it), so building it here too
+        # would be the same 10x-billed macOS build twice. Pull requests and
+        # manual runs still build both; so does a push when the release
+        # workflow is switched off.
+        run: |
+          latentlab='{"app":"Latent Lab","script":"build:mac","brand":""}'
+          filescape='{"app":"filescape","script":"build:mac:filescape","brand":"filescape"}'
+          if [ "$EVENT" = push ] && [ "$RELEASES" != off ]; then
+            echo "matrix={\"include\":[$latentlab]}" >> "$GITHUB_OUTPUT"
+            echo "push: Latent Lab only (filescape is built by release-filescape.yml)"
+          else
+            echo "matrix={\"include\":[$latentlab,$filescape]}" >> "$GITHUB_OUTPUT"
+            echo "$EVENT: Latent Lab + filescape"
+          fi
+
+  # ---------------------------------------------------------------------
+  # DMG: the real macOS packaging for both desktop brands.
+  # ---------------------------------------------------------------------
+  dmg:
+    name: dmg ${{ matrix.app }}
+    needs: changes
+    if: >-
+      !cancelled() &&
+      vars.DMG_BUILDS != 'off' &&
+      (github.event_name != 'pull_request' ||
+       needs.changes.outputs.desktop == 'true' ||
+       contains(github.event.pull_request.labels.*.name, 'build-dmg'))
+    # arm64 + Sequoia: the Homebrew bottles download-binaries.sh pins are
+    # arm64_sequoia, and its pgvector step runs the bundled pg_config.
+    runs-on: macos-15
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.changes.outputs.dmg_matrix) }}
+    env:
+      # No signing identity in CI: build the bundle, do not pretend to
+      # release it. Notarization is skipped by electron-builder when the
+      # APPLE_* credentials are absent.
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: client/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: client/pnpm-lock.yaml
+
+      - name: Install client dependencies
+        working-directory: client
+        run: pnpm install --frozen-lockfile
+
+      - name: Install electron-app dependencies
+        working-directory: electron-app
+        run: npm ci
+
+      - name: Package ${{ matrix.app }}.app
+        # prebuild: download MinIO / Ollama / uv, assemble PostgreSQL 16 +
+        # pgvector, build the electron-surface client (+ brand icon).
+        working-directory: electron-app
+        run: npm run ${{ matrix.script }}
+
+      - name: Verify the bundle
+        working-directory: electron-app
+        run: |
+          set -euo pipefail
+          ls -la dist/*.dmg
+          dmg=$(ls "dist/${{ matrix.app }}"-*.dmg | head -1)
+          [ -n "$dmg" ] || { echo "::error::no ${{ matrix.app }}-*.dmg produced"; exit 1; }
+          app="dist/mac-arm64/${{ matrix.app }}.app"
+          res="$app/Contents/Resources/app"
+          test -d "$app" || { echo "::error::$app missing"; exit 1; }
+          for f in \
+            "$res/bin/pgsql/bin/postgres" \
+            "$res/bin/pgsql/lib/postgresql/vector.dylib" \
+            "$res/bin/pgsql/share/postgresql@16/extension/vector.control" \
+            "$res/bin/minio" "$res/bin/uv" "$res/bin/ollama-dist/ollama" \
+            "$res/latentlab/client-standalone/server.js" \
+            "$res/latentlab/env.electron.template"; do
+            test -e "$f" || { echo "::error::$f missing from the bundle"; exit 1; }
+          done
+          # Whatever signed it, the seal must be valid: a broken one is the
+          # '"…app" is damaged' dialog (electron-app/scripts/ensure-signed.js).
+          codesign --verify --deep --strict --verbose=2 "$app"
+          if [ -n "${{ matrix.brand }}" ]; then
+            grep -q '"brand": *"${{ matrix.brand }}"' "$res/package.json" \
+              || { echo "::error::packaged package.json does not pin brand=${{ matrix.brand }}"; exit 1; }
+          else
+            ! grep -q '"brand"' "$res/package.json" \
+              || { echo "::error::Latent Lab bundle must not carry a brand pin"; exit 1; }
+          fi
+          echo "bundle ok: $dmg ($(du -h "$dmg" | cut -f1))"
+
+      - name: Keep the .dmg
+        if: github.event_name == 'workflow_dispatch' && inputs.upload_dmg
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.brand || 'latentlab' }}-dmg
+          path: electron-app/dist/*.dmg
+          retention-days: 3
+          if-no-files-found: error

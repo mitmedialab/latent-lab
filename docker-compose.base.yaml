@@ -1,0 +1,543 @@
+# Base Docker Compose configuration for LatentLab
+# Defines all services and their core configurations.
+# Does not expose proxied ports or set client public URLs.
+
+# Container log cap (every service). Docker's json-file driver keeps a
+# container's log forever by default; on one deployment the processing
+# server alone wrote ~180 MB a day, and together with build cache from each
+# rebuild it filled the disk — at which point nginx could no longer spool an
+# upload body and every upload became a bare 500. 3 x 50 MB per container
+# is days of history and a fixed ceiling. `docker logs` is unaffected.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+
+services:
+  # PostgreSQL database for storing application data
+  postgres:
+    logging: *default-logging
+    image: pgvector/pgvector:pg15
+    container_name: latentlab_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USER:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_DB: ${DB_NAME:-latentlab}
+    # Port exposure handled in specific override files if needed for direct access
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - latentlab_network
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=$${DB_PASSWORD:-postgres} psql -h localhost -U $${DB_USER:-postgres} -d $${DB_NAME:-latentlab} -c 'SELECT 1' > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # MinIO object storage (S3-compatible)
+  minio:
+    logging: *default-logging
+    image: minio/minio
+    container_name: latentlab_minio
+    restart: always
+    environment:
+      MINIO_ROOT_USER: ${STORAGE_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${STORAGE_PASSWORD:-minioadmin}
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    # Port exposure handled in specific override files if needed for direct access
+    # ports:
+    #   - "9000:9000"
+    #   - "9001:9001"
+    networks:
+      - latentlab_network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/ready"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  # Helper service to create MinIO buckets on startup
+  createbuckets:
+    logging: *default-logging
+    image: minio/mc
+    container_name: latentlab_create_buckets
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      BUCKET_NAME: ${STORAGE_NAME:-latent-lab-dataset-bucket}
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${STORAGE_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${STORAGE_PASSWORD:-minioadmin}
+    entrypoint: >
+      /bin/sh -c "
+      echo 'Waiting for MinIO to be ready...';
+      until mc alias set myminio $$MINIO_ENDPOINT $$MINIO_ACCESS_KEY $$MINIO_SECRET_KEY; do
+        echo 'Waiting for MinIO...';
+        sleep 2;
+      done;
+      echo 'MinIO is ready, creating bucket...';
+      mc mb myminio/$$BUCKET_NAME --ignore-existing;
+      echo 'Setting bucket policy to public...';
+      mc anonymous set public myminio/$$BUCKET_NAME;
+      echo 'Bucket setup complete!';
+      "
+    networks:
+      - latentlab_network
+
+  db-init:
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: sql/Dockerfile
+    environment:
+      # Database configuration using new DB_* variables
+      - DB_LOCAL=true
+      - DB_HOST=${DB_HOST:-postgres}
+      - DB_PORT=${DB_PORT:-5432}
+      - DB_USER=${DB_USER:-postgres}
+      - DB_PASSWORD=${DB_PASSWORD:-postgres}
+      - DB_NAME=${DB_NAME:-latentlab}
+      # ADR-057 encryption-at-rest key; encrypt_existing_secrets migration
+      # falls back to the dev key when DB_LOCAL=true and this is unset.
+      - LATENTLAB_ENCRYPTION_KEYS=${LATENTLAB_ENCRYPTION_KEYS:-}
+    command: ["python", "scripts/manage_db.py", "migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - latentlab_network
+
+  # Main application server (FastAPI)
+  app-server:
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: app_server/Dockerfile
+    container_name: latentlab_app_server
+    restart: always
+    ports:
+      - "8000:8000"
+    depends_on:
+      # Depends on migrations finishing successfully
+      db-init:
+        condition: service_completed_successfully
+      minio:
+        condition: service_started
+      createbuckets:
+        condition: service_completed_successfully
+    environment:
+      # uvicorn worker processes (read natively by uvicorn). Each page of a
+      # map load costs GIL-bound CPU (gzip, DB driver), so one worker serves
+      # concurrent viewers one page at a time; 2+ lets them overlap. Each
+      # worker imports torch (RSS ~1-2 GB), hence the conservative default.
+      - WEB_CONCURRENCY=${APP_SERVER_WORKERS:-2}
+      # Storage configuration - MinIO
+      - OBJECT_STORAGE_TYPE=minio
+      - STORAGE_NAME=${STORAGE_NAME:-latent-lab-dataset-bucket}
+      - STORAGE_HOST=minio:9000
+      - STORAGE_USER=${STORAGE_USER:-minioadmin}
+      - STORAGE_PASSWORD=${STORAGE_PASSWORD:-minioadmin}
+      - STORAGE_SSL_MODE=false
+      
+      # Database configuration using new DB_* variables
+      - DB_LOCAL=true
+      - DB_HOST=${DB_HOST:-postgres}
+      - DB_PORT=${DB_PORT:-5432}
+      - DB_USER=${DB_USER:-postgres}
+      - DB_PASSWORD=${DB_PASSWORD:-postgres}
+      - DB_NAME=${DB_NAME:-latentlab}
+      
+      # Live folder datasets configuration
+      - DATASETS_PATH=${DATASETS_PATH}
+      
+      # Authentication
+      - AUTH_SECRET=${AUTH_SECRET}
+      - LATENTLAB_ENCRYPTION_KEYS=${LATENTLAB_ENCRYPTION_KEYS:-}
+      
+      # AI/ML services
+      - AI_PROVIDER=${AI_PROVIDER:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - COHERE_API_KEY=${COHERE_API_KEY}
+      - HUGGINGFACE_API_TOKEN=${HUGGINGFACE_API_TOKEN}
+      - CHAT_PROVIDER=${CHAT_PROVIDER:-}
+      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-}
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
+      - AZURE_OPENAI_BASE_URL=${AZURE_OPENAI_BASE_URL}
+      - AZURE_OPENAI_API_VERSION=${AZURE_OPENAI_API_VERSION}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      - OLLAMA_MAX_REQUESTS_PER_MINUTE=${OLLAMA_MAX_REQUESTS_PER_MINUTE:-60}
+      - OLLAMA_NUM_PARALLEL=${OLLAMA_NUM_PARALLEL:-4}
+      - OLLAMA_CHAT_CTX=${OLLAMA_CHAT_CTX:-4096}
+      - CHAT_MODEL=${CHAT_MODEL:-gpt-4o-mini}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-text-embedding-ada-002}
+
+      # Image generation (optional)
+      - IMAGE_PROVIDER=${IMAGE_PROVIDER}
+      - OPENAI_IMAGE_MODEL=${OPENAI_IMAGE_MODEL}
+      - AZURE_OPENAI_IMAGE_MODEL=${AZURE_OPENAI_IMAGE_MODEL}
+
+      # Vision/Image embedding (optional)
+      - VISION_PROVIDER=${VISION_PROVIDER:-ollama}
+      - VISION_EMBEDDING_MODEL=${VISION_EMBEDDING_MODEL:-}
+
+      # OCR Parser configuration (needed for allowed file extensions)
+      - OCR_PARSING=${OCR_PARSING:-false}
+
+      # Topic extraction & clustering
+      - TOPIC_MODE=${TOPIC_MODE:-top_down}
+      - CLUSTERING_METHOD=${CLUSTERING_METHOD:-hdbscan}
+
+      # Generate (ADR-073): availability endpoint + planning-agent caps.
+      # 0 workers hides the Generate upload tab.
+      - LATENTLAB_GENERATE_WORKERS=${LATENTLAB_GENERATE_WORKERS:-1}
+      - LATENTLAB_GENERATE_MAX_ITEMS=${LATENTLAB_GENERATE_MAX_ITEMS:-20000}
+      - LATENTLAB_GENERATE_MAX_BYTES=${LATENTLAB_GENERATE_MAX_BYTES:-524288000}
+      - LATENTLAB_GENERATE_MAX_COST_USD=${LATENTLAB_GENERATE_MAX_COST_USD:-10.0}
+      - LATENTLAB_GENERATE_TOKEN_BUDGET=${LATENTLAB_GENERATE_TOKEN_BUDGET:-400000}
+      - LATENTLAB_GENERATE_TURN_SOFT_SECONDS=${LATENTLAB_GENERATE_TURN_SOFT_SECONDS:-480}
+      - LATENTLAB_GENERATE_TURN_TIMEOUT_SECONDS=${LATENTLAB_GENERATE_TURN_TIMEOUT_SECONDS:-600}
+      - LATENTLAB_GENERATE_MAX_PAGES_PER_TURN=${LATENTLAB_GENERATE_MAX_PAGES_PER_TURN:-6}
+      - LATENTLAB_SEARCH_PROVIDER=${LATENTLAB_SEARCH_PROVIDER:-tavily}
+      - LATENTLAB_SEARCH_API_KEY=${LATENTLAB_SEARCH_API_KEY:-}
+
+      # Processing server URL (for stop-watching on delete)
+      - PROCESSING_SERVER_URL=http://processing-server:8766
+      # Branded app this deployment is (ADR-074): platform | mirror | filescape
+      - LATENTLAB_APP=${LATENTLAB_APP:-platform}
+      - FILESCAPE_DMG_URL=${FILESCAPE_DMG_URL:-}
+      - MIRROR_SAMPLE_DATASET_SLUG=${MIRROR_SAMPLE_DATASET_SLUG:-}
+
+      # Public host root used when rendering URLs that travel back to
+      # the user (device-code verification URL, /api manifest, password
+      # reset links). ADR-055, ADR-063.
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-${NEXTAUTH_URL:-}}
+      # Extra browser origins for CORS (comma-separated); local and
+      # Docker-internal origins are always allowed.
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
+
+      # Transactional email (password reset). SendGrid first, then SMTP;
+      # unset = reset links are printed to this container's logs.
+      - SENDGRID_API_KEY=${SENDGRID_API_KEY}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_SECURITY=${SMTP_SECURITY:-}
+      - EMAIL_FROM=${EMAIL_FROM:-}
+      - EMAIL_FROM_NAME=${EMAIL_FROM_NAME:-}
+    volumes:
+      # Mount local datasets directory for live folder datasets
+      - ${DATASETS_PATH:-./datasets}:/app/datasets:ro
+    networks:
+      - latentlab_network
+
+  # Processing server for background tasks
+  processing-server:
+    # Playwright launches chromium per TikTok video; its helper processes
+    # get reparented to PID 1 when the browser exits, and a bare python
+    # PID 1 never reaps them — hundreds of zombies per Mirror build.
+    # tini as PID 1 reaps them and forwards signals.
+    init: true
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: processing_server/Dockerfile
+    container_name: latentlab_processing_server
+    # Memory ceiling: a 109k-row top-down ingest can peak at ~15 GB anon RSS
+    # and, with no cgroup limit, drive a 16 GB host into a GLOBAL OOM — the
+    # kernel starves systemd/sshd and the host falls off the network. With a
+    # limit the job spills to swap and, worst
+    # case, is OOM-killed inside its own cgroup; the host survives.
+    # memswap_limit is RAM + swap combined; keep it below the host's swap
+    # size so the rest of the stack keeps some swap too. oom_score_adj makes
+    # this container the kernel's first choice if a global OOM still happens.
+    # Override per box: PROCESSING_MEM_LIMIT / PROCESSING_MEMSWAP_LIMIT.
+    mem_limit: ${PROCESSING_MEM_LIMIT:-12g}
+    memswap_limit: ${PROCESSING_MEMSWAP_LIMIT:-36g}
+    oom_score_adj: 500
+    restart: always
+    depends_on:
+      # Depends on migrations finishing successfully
+      db-init:
+        condition: service_completed_successfully
+      minio:
+        condition: service_started
+      createbuckets:
+        condition: service_completed_successfully
+    environment:
+      # Storage configuration - MinIO
+      - OBJECT_STORAGE_TYPE=minio
+      - STORAGE_NAME=${STORAGE_NAME:-latent-lab-dataset-bucket}
+      - STORAGE_HOST=minio:9000
+      - STORAGE_USER=${STORAGE_USER:-minioadmin}
+      - STORAGE_PASSWORD=${STORAGE_PASSWORD:-minioadmin}
+      - STORAGE_SSL_MODE=false
+      
+      # WebSocket configuration
+      - WEBSOCKET_SERVER_HOST=0.0.0.0
+      - WEBSOCKET_SERVER_PORT=8765
+
+      # Database configuration using new DB_* variables
+      - DB_LOCAL=true
+      - DB_HOST=${DB_HOST:-postgres}
+      - DB_PORT=${DB_PORT:-5432}
+      - DB_USER=${DB_USER:-postgres}
+      - DB_PASSWORD=${DB_PASSWORD:-postgres}
+      - DB_NAME=${DB_NAME:-latentlab}
+
+      # Live folder datasets configuration
+      - DATASETS_PATH=${DATASETS_PATH}
+
+      # Authentication
+      - AUTH_SECRET=${AUTH_SECRET}
+      - LATENTLAB_ENCRYPTION_KEYS=${LATENTLAB_ENCRYPTION_KEYS:-}
+
+      # Backend redesign (ADR-068/069): job workers drain the v2 ingest
+      # queue. Without at least one, v2-engine datasets accept uploads and
+      # then sit at status='processing' forever.
+      - LATENTLAB_JOB_WORKERS=${LATENTLAB_JOB_WORKERS:-1}
+      # Restarts that re-queue a legacy dataset caught mid-processing before
+      # it is parked in 'error' (breaks OOM -> restart -> resume loops).
+      - LATENTLAB_MAX_CRASH_RECOVERIES=${LATENTLAB_MAX_CRASH_RECOVERIES:-3}
+      # Legacy datasets built at once by the pending poller (0 = no limit).
+      # Set 1-2 on small boxes: a backlog started all together is an OOM.
+      - LATENTLAB_MAX_CONCURRENT_DATASETS=${LATENTLAB_MAX_CONCURRENT_DATASETS:-0}
+      
+      # AI/ML services
+      - AI_PROVIDER=${AI_PROVIDER:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - COHERE_API_KEY=${COHERE_API_KEY}
+      - HUGGINGFACE_API_TOKEN=${HUGGINGFACE_API_TOKEN}
+      - CHAT_PROVIDER=${CHAT_PROVIDER:-}
+      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-}
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
+      - AZURE_OPENAI_BASE_URL=${AZURE_OPENAI_BASE_URL}
+      - AZURE_OPENAI_API_VERSION=${AZURE_OPENAI_API_VERSION}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      - OLLAMA_MAX_REQUESTS_PER_MINUTE=${OLLAMA_MAX_REQUESTS_PER_MINUTE:-60}
+      - OLLAMA_NUM_PARALLEL=${OLLAMA_NUM_PARALLEL:-4}
+      - OLLAMA_CHAT_CTX=${OLLAMA_CHAT_CTX:-4096}
+      - CHAT_MODEL=${CHAT_MODEL:-gpt-4o-mini}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-text-embedding-ada-002}
+
+      # Image generation (optional)
+      - IMAGE_PROVIDER=${IMAGE_PROVIDER}
+      - OPENAI_IMAGE_MODEL=${OPENAI_IMAGE_MODEL}
+      - AZURE_OPENAI_IMAGE_MODEL=${AZURE_OPENAI_IMAGE_MODEL}
+
+      # Vision/Image embedding (optional)
+      - VISION_PROVIDER=${VISION_PROVIDER:-ollama}
+      - VISION_EMBEDDING_MODEL=${VISION_EMBEDDING_MODEL:-}
+
+      # Optional (Required for algorithmic mirror datasets)
+      - TMDB_API_TOKEN=${TMDB_API_TOKEN}
+      - YOUTUBE_API_KEY=${YOUTUBE_API_KEY}
+      - SENDGRID_API_KEY=${SENDGRID_API_KEY}
+
+      # OCR Parser configuration
+      - OCR_PARSING=${OCR_PARSING:-false}
+      - OCR_PARSER_URL=${OCR_PARSER_URL:-http://ocr-parser:8085}
+      - PARSER_EMBEDS=${PARSER_EMBEDS:-false}
+      - OCR_TIMEOUT=${OCR_TIMEOUT:-None}
+      - PARSER_BATCH_SIZE=${PARSER_BATCH_SIZE:-25}
+
+      # Topic extraction & clustering
+      - TOPIC_MODE=${TOPIC_MODE:-top_down}
+      - CLUSTERING_METHOD=${CLUSTERING_METHOD:-hdbscan}
+      - PARSER_VISION_EMBEDS=${PARSER_VISION_EMBEDS:-true}
+      # Dataset ready / failed emails (shared/email_tasks/main.py): sent only
+      # when SENDGRID_API_KEY and that email's SendGrid template id are set.
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-${NEXTAUTH_URL:-}}
+      - EMAIL_FROM=${EMAIL_FROM:-}
+      - EMAIL_FROM_NAME=${EMAIL_FROM_NAME:-}
+      - SENDGRID_SUCCESS_TEMPLATE_ID=${SENDGRID_SUCCESS_TEMPLATE_ID:-}
+      - SENDGRID_ERROR_TEMPLATE_ID=${SENDGRID_ERROR_TEMPLATE_ID:-}
+      # Brands the default From name ("Team @ <app>", ADR-074).
+      - LATENTLAB_APP=${LATENTLAB_APP:-platform}
+    networks:
+      - latentlab_network
+    volumes:
+      - ./processing_server/tmp:/app/tmp
+      # Mount local datasets directory for live folder datasets
+      - ${DATASETS_PATH:-./datasets}:/app/datasets:ro
+
+  # Generate collection worker (ADR-073): portless claim loop that runs only
+  # the generate_* job kinds (agentic dataset collection). No Ollama, no
+  # parser, no torch. Set LATENTLAB_GENERATE_WORKERS=0 to disable.
+  generate-worker:
+    # Playwright launches chromium per TikTok video; its helper processes
+    # get reparented to PID 1 when the browser exits, and a bare python
+    # PID 1 never reaps them — hundreds of zombies per Mirror build.
+    # tini as PID 1 reaps them and forwards signals.
+    init: true
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: generate_worker/Dockerfile
+    container_name: latentlab_generate_worker
+    # Memory ceiling — see processing-server. Collection only (no torch,
+    # no clustering); the cap keeps a runaway collect from starving the host.
+    # Override per box: GENERATE_WORKER_MEM_LIMIT / GENERATE_WORKER_MEMSWAP_LIMIT.
+    mem_limit: ${GENERATE_WORKER_MEM_LIMIT:-3g}
+    memswap_limit: ${GENERATE_WORKER_MEMSWAP_LIMIT:-6g}
+    oom_score_adj: 500
+    restart: always
+    depends_on:
+      # Depends on migrations finishing successfully
+      db-init:
+        condition: service_completed_successfully
+      minio:
+        condition: service_started
+      createbuckets:
+        condition: service_completed_successfully
+    environment:
+      # Generate (ADR-073): worker pool + server-enforced collection caps
+      - LATENTLAB_GENERATE_WORKERS=${LATENTLAB_GENERATE_WORKERS:-1}
+      - LATENTLAB_GENERATE_MAX_ITEMS=${LATENTLAB_GENERATE_MAX_ITEMS:-20000}
+      - LATENTLAB_GENERATE_MAX_BYTES=${LATENTLAB_GENERATE_MAX_BYTES:-524288000}
+      - LATENTLAB_GENERATE_MAX_COST_USD=${LATENTLAB_GENERATE_MAX_COST_USD:-10.0}
+      # Web-search collector (optional; free tier without a key)
+      - LATENTLAB_SEARCH_PROVIDER=${LATENTLAB_SEARCH_PROVIDER:-tavily}
+      - LATENTLAB_SEARCH_API_KEY=${LATENTLAB_SEARCH_API_KEY:-}
+
+      # Storage configuration - MinIO
+      - OBJECT_STORAGE_TYPE=minio
+      - STORAGE_NAME=${STORAGE_NAME:-latent-lab-dataset-bucket}
+      - STORAGE_HOST=minio:9000
+      - STORAGE_USER=${STORAGE_USER:-minioadmin}
+      - STORAGE_PASSWORD=${STORAGE_PASSWORD:-minioadmin}
+      - STORAGE_SSL_MODE=false
+
+      # Database configuration using new DB_* variables
+      - DB_LOCAL=true
+      - DB_HOST=${DB_HOST:-postgres}
+      - DB_PORT=${DB_PORT:-5432}
+      - DB_USER=${DB_USER:-postgres}
+      - DB_PASSWORD=${DB_PASSWORD:-postgres}
+      - DB_NAME=${DB_NAME:-latentlab}
+
+      # ADR-057 encryption-at-rest key: the worker decrypts collector
+      # credentials at collect time.
+      - LATENTLAB_ENCRYPTION_KEYS=${LATENTLAB_ENCRYPTION_KEYS:-}
+
+      # Topic extraction & clustering
+      - TOPIC_MODE=${TOPIC_MODE:-top_down}
+      - CLUSTERING_METHOD=${CLUSTERING_METHOD:-hdbscan}
+    networks:
+      - latentlab_network
+
+  # Ollama local model server (when AI_PROVIDER=ollama)
+  ollama:
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: ollama/Dockerfile
+    container_name: latentlab_ollama
+    restart: unless-stopped
+    environment:
+      # Local model configuration
+      - AI_PROVIDER=${AI_PROVIDER:-ollama}
+      - CHAT_MODEL=${CHAT_MODEL:-llama3}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-nomic-embed-text}
+      - VISION_EMBEDDING_MODEL=${VISION_EMBEDDING_MODEL:-}
+      - OLLAMA_HOST=0.0.0.0:11434
+      - OLLAMA_ORIGINS=*
+      - OLLAMA_NUM_PARALLEL=${OLLAMA_NUM_PARALLEL:-4}
+    volumes:
+      - ollama_models:/root/.ollama/models
+      - ollama_cache:/root/.ollama
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 2m
+    networks:
+      - latentlab_network
+
+  # Client web application (Next.js)
+  client:
+    logging: *default-logging
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+      args:
+        # NEXT_PUBLIC_* vars are inlined into the browser bundle at build
+        # time (not read at runtime), so anything the browser needs must be
+        # passed here as a build arg — setting it only under `environment:`
+        # or in `.env` has no effect on the client bundle.
+        #
+        # API_URL / WEBSOCKET_URL default to empty: the client then falls
+        # back to the relative `/api` and same-origin `/ws` paths (see
+        # client/src/constants), which is correct for a reverse-proxy
+        # deployment that routes those paths to the app/processing servers.
+        # Set them in `.env` to bake absolute URLs when the browser reaches
+        # the API on a different origin. Server-side (RSC/SSR) fetches ignore
+        # these and use INTERNAL_API_URL from `environment:` below.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+        NEXT_PUBLIC_WEBSOCKET_URL: ${NEXT_PUBLIC_WEBSOCKET_URL:-}
+        # Gates the folder-upload extension allowlist baked into the client
+        # bundle; default true to match the server-side OCR_PARSING:-true.
+        NEXT_PUBLIC_OCR_PARSING: ${NEXT_PUBLIC_OCR_PARSING:-true}
+        # Branded app this image is (ADR-074). Baked at build time; must
+        # match the app-server's LATENTLAB_APP.
+        NEXT_PUBLIC_LATENTLAB_APP: ${LATENTLAB_APP:-platform}
+        # Filescape's DMG link, baked so a client-only landing deployment
+        # (no app server) still has a live download button. The app
+        # server's FILESCAPE_DMG_URL wins wherever one is running.
+        NEXT_PUBLIC_FILESCAPE_DMG_URL: ${FILESCAPE_DMG_URL:-}
+        # Where the filescape landing's "Latent Lab" credits link (a Latent
+        # Lab deployment). Empty = the credits render as plain text.
+        NEXT_PUBLIC_LATENTLAB_ENGINE_URL: ${NEXT_PUBLIC_LATENTLAB_ENGINE_URL:-}
+    container_name: latentlab_client
+    restart: always
+    environment:
+      # NEXTAUTH_URL needs careful consideration. For proxied setup, it should be the *public* URL.
+      # For local testing, localhost:3000 is okay.
+      - NEXTAUTH_URL=${NEXTAUTH_URL:-http://localhost:3000}
+      - AUTH_SECRET=${AUTH_SECRET}
+      - LATENTLAB_ENCRYPTION_KEYS=${LATENTLAB_ENCRYPTION_KEYS:-}
+      # Server-side (RSC / SSR) API base. Pin to in-network Docker DNS so
+      # Server Components don't hairpin out through the public proxy with
+      # NEXT_PUBLIC_API_URL (which targets the browser, not the SSR fetcher).
+      - INTERNAL_API_URL=${INTERNAL_API_URL:-http://app-server:8000}
+      - NEXT_PUBLIC_MAX_UPLOAD_ROWS=${NEXT_PUBLIC_MAX_UPLOAD_ROWS:-5000}
+      - NEXT_PUBLIC_MIN_UPLOAD_ROWS=${NEXT_PUBLIC_MIN_UPLOAD_ROWS:-75}
+
+      # Iframe SSO (ADR-053): space-separated origin allowlist for the
+      # CSP `frame-ancestors` directive applied to /embed and /app.
+      # Empty / unset = framing denied.
+      - EMBED_FRAME_ANCESTORS=${EMBED_FRAME_ANCESTORS:-}
+    depends_on:
+      # Client should wait for app-server, which waits for migrations
+      app-server:
+        condition: service_started 
+      # processing-server dependency might depend on specific needs
+      processing-server:
+        condition: service_started
+    networks:
+      - latentlab_network
+
+# Docker network for all services
+networks:
+  latentlab_network:
+    driver: bridge
+
+# Persistent volumes
+volumes:
+  postgres_data:
+  minio_data:
+  ollama_models:
+  ollama_cache:

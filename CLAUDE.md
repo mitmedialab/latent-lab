@@ -1,0 +1,1382 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+Latent Lab is a platform for analyzing and visualizing high-dimensional datasets using AI-powered embeddings and clustering. It enables users to upload datasets (CSV, Google Sheets, folders), generate embeddings using OpenAI or local models (Ollama), perform semantic search, and visualize data in interactive 2D/3D embedding spaces with automatic clustering and AI-powered insights.
+
+## Architecture
+
+**Multi-Service Microservices Architecture:**
+
+- **Client (Next.js 14)**: React 18 + TypeScript web application with Material-UI, Deck.gl for 3D visualization, D3.js for 2D charts, Zustand for state management, NextAuth for authentication
+- **App Server (FastAPI)**: REST API on port 8000 - handles dataset CRUD, file uploads, Google Sheets integration, thumbnail generation, search, JWT authentication
+- **Processing Server (Python WebSocket)**: Port 8765 - 12-step dataset processing pipeline, AI embedding generation, topic extraction, clustering, real-time progress updates
+- **Database**: PostgreSQL (local via Docker or GCP Cloud SQL) - stores datasets, metadata, embeddings, clusters
+- **Storage**: MinIO (local) or Google Cloud Storage - stores uploaded files, thumbnails, embeddings
+- **Ollama (Optional)**: Local LLM server on port 11434 - runs chat and embedding models locally
+
+**Key directories:**
+- `/client` - Next.js frontend application
+- `/app_server` - FastAPI REST API backend
+- `/processing_server` - WebSocket server and data processing pipeline
+- `/shared` - Shared libraries (AI client abstraction, storage, database, auth)
+- `/sql` - Database migrations (Alembic)
+- `/electron-app` - Electron desktop wrapper for macOS
+
+## Development Commands
+
+### Environment Setup
+
+```bash
+# Generate environment files
+make env dev          # Backend development (local PostgreSQL + MinIO)
+make env dev-cloud    # Backend development (cloud PostgreSQL + GCP Storage)
+make env client-dev   # Client development
+
+# Configure .env files with required values:
+# - AUTH_SECRET (generate: openssl rand -hex 32)
+# - OPENAI_API_KEY (or configure Ollama for local models)
+```
+
+### Running the Application
+
+```bash
+# Backend (choose one)
+make run dev          # Development with local storage
+make run dev-cloud    # Development with cloud storage
+make run local-prod   # Local production build
+make run slim         # Slim images: no Ollama, CPU-only torch, API chat/embeddings
+make run prod         # Production behind proxy
+make run cloud        # Cloud deployment (GCP)
+
+# Client (separate terminal)
+cd client && pnpm install  # First time only
+make run client-dev        # Start Next.js dev server on http://localhost:3000
+
+# Stop services
+make down dev         # Stop specific environment
+make down             # Stop all environments
+
+# View logs
+make logs dev         # View development logs
+```
+
+### Database Management
+
+```bash
+make db reset                              # Drop, recreate, and run all migrations (most common)
+make db init                              # Initialize database (create if not exists)
+make db migrate                           # Apply pending migrations
+make db create-migration name=add_users   # Create new Alembic migration
+
+# Remove datasets
+docker-compose exec processing-server python remove_dataset.py <dataset_id1> <dataset_id2>
+```
+
+### Client Development
+
+```bash
+cd client
+
+# Development
+pnpm dev              # Start dev server (or use: make run client-dev from root)
+pnpm build            # Production build
+pnpm type-check       # TypeScript type checking
+pnpm lint             # ESLint with auto-fix
+pnpm format           # Prettier formatting
+
+# Access points when running:
+# Frontend: http://localhost:3000
+# Backend API: http://localhost:8000
+# WebSocket: ws://localhost:8765
+```
+
+## The v2 engine (ADR-068–072)
+
+The v2 engine is an opt-in ingest, serving and analysis substrate that runs
+beside the legacy 12-step pipeline (ADR-068–072; start with
+`docs/adr/adr-068-redesign-p1-foundations.md`). It is inert by default — a
+dataset uses it only when `settings.engine = "v2"` — and changes no legacy
+behavior:
+
+- **v2 schema** in `shared/database/v2/` (own DeclarativeBase, import-safe —
+  never connects at import): content plane (`source`, `item`, `item_version`,
+  `chunk_set`, `chunk`, `metadata_field`), embedding plane (`embedding_space`,
+  `chunk_embedding`, `item_embedding` on pgvector), execution plane (`job`,
+  `dataset_event`). `dataset_id` columns are plain integers by design (no FK
+  into the legacy table).
+- **Job queue** in `shared/jobs/` (SKIP LOCKED claim, content-key dedupe =
+  checkpointing, dependency gating, backoff, heartbeat leases). Workers are
+  OS processes (`processing_server/jobs_worker.py`), started only when
+  `LATENTLAB_JOB_WORKERS > 0`.
+- **Event feed** in `shared/events.py` (per-dataset monotonic seq).
+- Postgres images are now `pgvector/pgvector:pg15`; the migration enables the
+  `vector` extension. Electron/DMG: pgvector is compiled into the bundled
+  PostgreSQL 16 by `electron-app/scripts/download-binaries.sh pgsql`, and
+  `setup.js` preflights its presence before migrating; a dev machine using
+  Postgres.app/Homebrew instead needs `brew install pgvector`.
+- **Ingest engine (Phase 2)** in `shared/ingest/` (ADR-069): universal
+  content-hash diff (`upsert_batch` — modified/rename/retract/unchanged legs),
+  DAG steps parse→chunk→embed→item_embed, `ensure_primary_space` freezing the
+  per-dataset embedding model. Invariant: any path that deletes derived rows
+  re-enqueues with `force=True` (content keys certify work only while its
+  outputs exist). Multi-field items: `ItemDelivery.parts` + the `fields`
+  chunking strategy give every unstructured CSV column its own field-tagged
+  chunks and embeddings per row; the embed step reuses vectors by chunk
+  content hash (sibling-field edits re-embed only the changed column).
+- **Opt-in flag**: `dataset.settings.engine = "v2"` (PipelineSettings field)
+  routes `POST /upload/sheet` and `POST /create-live-url-dataset` through the
+  v2 engine; the legacy poller, watcher dispatch legs, and boot recovery all
+  skip such datasets. Dev compose starts one job worker by default.
+- **Live bridge + serving (ADR-070)**: v2 live git datasets sync via
+  `source_sync` jobs (`processing_server/ingest_v2.py`) — all four change
+  legs consumed incl. modified; sync token persists AFTER the batch commits
+  (at-least-once). Projections in `shared/analysis/projection.py`
+  (generational; pca default, umap optional; stable-layout transform).
+  `app_server/serving_v2.py` serves the legacy wire shapes from v2 tables
+  (wire ids = item.id + 10^12 bridge the shared `/object/{id}` endpoint), so
+  the current client renders v2 datasets unchanged; `/v2/dataset/{id}/search`
+  does pgvector ANN with the frozen space signature.
+- **All five doors + P4 (ADR-071)**: every front door now reaches the v2
+  engine behind the flag. Push rides a **provided-vector lane**
+  (`ItemDelivery.vector` + "whole" chunk strategy — provider never called;
+  dims mismatches quarantine per item) with at-least-once batch replay
+  (`fetch_changes_v2`); new push datasets opt in via
+  `LATENTLAB_V2_PUSH_DATASETS=1`. GDrive gained token-mismatch → full-state
+  recovery and rename retraction. A new `folder` source type watches
+  server-local directories read-only (allowlist:
+  `LATENTLAB_LOCAL_FOLDER_ROOTS`, falls back to `DATASETS_PATH`; unset =
+  disabled). **P4**: CSV uploads retain their translated deliveries in
+  object storage so `/reprocess` truly re-ingests + heals lost derived
+  rows (`reingest` job); `make migrate-v2 id=<id> [inline=1]` migrates a
+  legacy dataset (embeddings verbatim, analysis regenerated, atomic
+  `settings.engine` cutover via `migrate_finalize`; live datasets
+  full-state resync + hash-rescue relink after cutover; rollback = unset
+  the flag; author-chunked datasets refuse until the v2 author lane);
+  `purge_v2_dataset` gives both deletion legs v2 parity; the watcher
+  bridges the v2 event feed to the legacy `data_updated` WS message.
+- **Post-review hardening** (ADR-070 §Post-review): job failures cascade
+  through the DAG and flip the dataset to `error` (recoverable via the v2
+  `/reprocess` branch — live re-sync with `manual=True` pause override, CSV
+  refit + promote); `complete`/`fail` are fenced by worker identity; workers
+  claim only registered kinds; sync scheduling reconciles against
+  still-active jobs (retry-safe); full-state change sets apply as snapshots;
+  adapter-filtered and emptied files retract; empty first change sets
+  complete the dataset; `project_fit` is idempotent (advisory lock);
+  transforms chunk IN clauses (pg8000 65535-bind cap) and can
+  `place_missing`; `LATENTLAB_JOB_WORKERS` defaults to 1 in ALL Docker
+  stacks (base + cloud), not just dev.
+- **P5 analysis plane (ADR-072)**: unified topic system on migration
+  `e3f4a5b6c7d8` — `topic_set`/`topic_node`/`topic_member` +
+  `item_topic_extraction` (content-keyed extraction cache). Bottom-up:
+  token-budgeted extraction (1–5 soft; punctuation preserved) → H1 alias
+  match → H2 embedding blocking (τ=0.80; singletons never initiate) →
+  H3 LLM canonicalization (near-synonyms only — "ml" never absorbs "dl")
+  → H4 apply (aliases = convergence memory; canonical name re-embedded;
+  rank = raw member count). Re-running is a fixpoint no-op. Top-down
+  clusters in MID-DIM (never 2D), labels via LLM, `provenance='assign'`
+  (LLM membership is canonical — D15). Depth tree persisted as
+  `parent_id`/`level` (complete; served whole at
+  `/v2/dataset/{id}/topics/tree`). Generational refits Procrustes-align
+  to the promoted frame with drift metrics; drift triggers build (never
+  promote — `settings.auto_promote` is the per-dataset opt-in); explicit
+  promotion at `POST /v2/dataset/{id}/projection/{pid}/promote` applies
+  retention (`LATENTLAB_GENERATION_RETENTION[_DAYS]`, default 2/90).
+  Legacy `/topics` endpoints serve v2 datasets (producer in
+  `extraction_method`, `member_count` now on the wire).
+- **Delete-while-processing**: the homescreen tile's delete button renders
+  in every status (busy tiles get a stop-and-delete confirm; 'deleting'
+  tiles go unclickable). `DELETE /dataset/{id}` marks 'deleting' first, and
+  that mark is honored everywhere: the legacy pipeline aborts at the next
+  step boundary (`send_progress_update` re-reads the row and raises
+  CancelledError — no status write, no error email), `_set_dataset_status`
+  never overwrites 'deleting', and the v2 lane skips at the watcher tick,
+  at `source_sync` entry, post-fetch in the sync core
+  (`_dataset_liveness`), and at worker claim; a worker that finds the
+  dataset row gone purges the residue (`purge_v2_dataset`, which also
+  covers the P5 topic tables) instead of completing.
+- **Generate (ADR-073)**: agentic dataset collection on the v2 engine —
+  `/generate/*` (app server), planning agent in `app_server/generate_chat.py`
+  (discovery/proposal tools only; the human-clicked `approve` endpoint is
+  the sole mutation path), `generate-worker` container running
+  `generate_collect`/`generate_probe` job kinds, collectors in
+  `shared/generate/collectors.py`. The chat turn streams SSE with
+  keepalives, a per-conversation in-flight guard, a soft deadline (wrap-up)
+  and hard timeout, structured `error` events (stable `code`, user-facing
+  message, salvaged partial text), and a `sources` list (every page read,
+  with outcome) that is persisted on the assistant row and rendered as
+  clickable links; failed turns are persisted so transcripts stay paired.
+  The shared agent loop's wrap-up call keeps tool definitions attached with
+  `tool_choice: none` (a tool-less request over a tool transcript is a 400).
+  `web_fetch` collects HTML pages (one item each) and JSON / XML / RSS /
+  Atom / CSV responses (one item **per record**, via
+  `shared/generate/records.py` — the same code behind the agent's
+  `fetch_url` "Collection preview" line, so the agent plans from what the
+  build will actually take; `records_path` / `next_path` / `max_pages`
+  params, `.pdf` URLs refused at propose time), tries every resolved
+  address, and reports per-URL skip reasons into the job outcome and the
+  "no items collected" failure message (spec §6.1). Conversations can be
+  deleted (`DELETE /generate/conversations/{id}`; the dataset stays).
+  Agent replies and plan descriptions are GitHub-flavoured markdown and
+  render through `client/src/components/ui/markdown.tsx` (react-markdown +
+  remark-gfm + remark-breaks; raw HTML dropped, links open in a new tab,
+  images become links). The shared `loading` icon is drawn centred in its
+  viewBox — `animate-spin` rotates the `<svg>` about its box centre, so an
+  off-centre drawing wobbles everywhere the spinner appears
+  (`ui/icons/__tests__/library.test.tsx` pins the geometry).
+  `scripts/generate_smoke.py <deployment-url>` drives the door end to end
+  against a LIVE deployment (device-code login, plan, approve, build,
+  v2 search; exit 3 = the embedding-pair guard refused the build).
+  Tests: `tests/test_agent_loop.py`, `tests/test_generate_p0.py`,
+  `tests/test_generate_builder.py`, `tests/test_generate_turn_hardening.py`,
+  `tests/test_generate_records.py`, `tests/test_generate_web_fetch.py`;
+  client `features/upload/generate/__tests__`, `lib/__tests__/sse.test.ts`.
+- Tests: `tests/test_redesign_p1.py`, `tests/test_redesign_p2_ingest.py`,
+  `tests/test_redesign_review_hardening.py`,
+  `tests/test_redesign_p5_topics.py`,
+  `tests/test_delete_while_processing.py` (Postgres-backed tests need
+  `TEST_DATABASE_URL` pointing at a pgvector Postgres).
+
+## Important Architectural Patterns
+
+### AI Provider Abstraction
+
+The `/shared/ai_client` module provides a unified interface for multiple AI providers:
+
+```python
+from shared.ai_client import get_ai_client
+
+# Factory pattern - automatically uses provider from AI_PROVIDER env var
+provider = get_ai_client()  # Returns OpenAIClient, AzureOpenAIClient, or OllamaClient
+
+# All providers implement the same interface
+response = provider.chat_completion(model="gpt-4o-mini", messages=[...])
+embeddings = provider.create_embeddings(model="text-embedding-ada-002", inputs=[...])
+```
+
+Supported providers: `openai`, `azure-openai`, `ollama`
+
+### Storage Abstraction
+
+The `/shared/storage` module provides unified storage interface:
+
+```python
+from shared.storage import get_storage_client
+
+# Factory pattern - automatically uses storage from OBJECT_STORAGE_TYPE env var
+storage = get_storage_client()  # Returns MinioClient or GCPClient
+
+# Common interface for both MinIO and GCP
+storage.upload_file(bucket_name, object_name, file_path)
+url = storage.get_presigned_url(bucket_name, object_name)
+```
+
+Supported storage: `minio`, `gcp`
+
+### Live Source Registry (URL-sourced datasets)
+
+The `/shared/live_sources.py` module is an extensible registry that
+lets `data_type="live_folder"` datasets sync from sources other than a
+local filesystem. See ADR-052 (registry + git adapter) and ADR-053
+(push-mode + tenants + iframe SSO).
+
+```python
+from shared.live_sources import build_adapter, get_source_spec
+
+# A Dataset row carries source_type ("git", "push", ...) and the
+# registry resolves it to a concrete adapter that implements:
+#   ensure_ready() / fetch_changes(token) / current_sync_token() /
+#   link_for(item_id) / cleanup() / materialize_items(ids) /
+#   accepts_push() / ingest_batch(payload)
+adapter = build_adapter(dataset)
+```
+
+Concrete adapters live in `/processing_server/live_sources/` and
+register their spec at module load. Pull-mode adapters (`git`) walk a
+working tree under `${GIT_REPOS_PATH}/<dataset_id>/`. Push-mode
+adapters (`push`) persist incoming JSONL batches under
+`${LIVE_SOURCES_PATH}/<source_type>/<dataset_id>/{pending,processed}/`
+— writes happen on the app server, drains happen on the processing
+server (shared volume).
+
+When `LiveSourceSpec.provides_embeddings=True`, the pipeline's step 5
+short-circuits: items in the change set already carry their embedding
+and the dataset is locked to that model + dimensions in
+`dataset.settings`. Mismatched batches are rejected with HTTP 409.
+
+The `gdrive` adapter (`google_drive_adapter.py`) is a third pull-mode,
+materialises-on-disk source. It mirrors a Drive folder recursively into
+the same `${GIT_REPOS_PATH}/<dataset_id>/` working tree, diffing a
+persisted `.gdrive_manifest.json` (file id → modifiedTime/md5) against
+a fresh listing; `sync_token` is the manifest hash. Auth is **per-user
+OAuth**: the upload modal runs a Drive consent popup
+(`GET /v1/auth/gdrive/start` → Google → `/v1/auth/gdrive/callback`,
+which `postMessage`s the refresh token to the opener), and the refresh
+token is submitted as the dataset's `auth_token` (encrypted at rest in
+`auth_secret_ciphertext`, same as a git PAT). The adapter mints
+short-lived access tokens from it per sync via `google-auth`. Requires
+`GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` /
+`GOOGLE_OAUTH_REDIRECT_URI`. With `settings.gdrive_export_native=true`,
+native Google Docs/Slides export to `.txt` and Sheets to `.csv` (first
+tab only); otherwise native files are skipped. `exclude_extensions`
+composes with the allowlist exactly as for git.
+
+### Author-level chunking for git sources (ADR-058)
+
+A git-sourced dataset can opt in to one-Object-per-author-region
+ingest by setting `dataset.settings.code_chunking_method = "author"`
+(checkbox on the Live URL upload form, or via
+`PATCH /dataset/{id}/settings`). When set:
+
+1. `GitSourceAdapter` clones without `--depth=1` so `git blame` has
+   real history. Existing shallow clones get unshallowed lazily.
+2. `processing_server/utils/git_chunker.py` runs
+   `git blame --porcelain -w -M -C` on each blame-eligible text file
+   and groups consecutive same-author lines into regions. Short
+   minority runs are absorbed into the surrounding majority author
+   (`code_chunking_min_region_lines`, default 5).
+3. `get_data_from_folder` emits one cleaned_item per region. Each
+   carries `author_name`, `author_email`, `commit_sha`, `commit_date`,
+   `chunk_start_line`, `chunk_end_line`, `source_file` as item-level
+   fields. These flow through the existing metadata-copy path in
+   `create_converted_data` and land as columns in the dataset's
+   dynamic `metadata-table-{id}` — no `Object` schema change.
+4. The metadata-table endpoint exposes them automatically; the
+   color-by dropdown and Metadata Filters panel pick them up with
+   zero client changes.
+5. The `link_for` adapter method appends `#L<start>-L<end>` to the
+   GitHub blob URL so "view source" jumps to the highlighted range.
+
+For backfilling existing datasets without recreating them:
+
+```bash
+make backfill-author-chunks id=<dataset_id> [cloud=1]
+```
+
+### Owner-controlled pause + extension exclusion (ADR-059)
+
+Two per-dataset knobs orthogonal to source_type, for any live URL
+dataset. Both are owner-only and exposed via the upload form, the
+settings drawer, the homescreen tile (pause only), `PATCH
+/dataset/{id}/source`, and the `latentlab_patch_dataset_source` MCP
+tool.
+
+**Pause** (`dataset.sync_paused`, top-level boolean column). When
+true:
+
+- `LiveSourceWatcher`'s per-tick loop short-circuits before calling
+  `adapter.fetch_changes`.
+- The webhook handler still verifies the HMAC signature (so we don't
+  become a free signature oracle) but drops the triggered sync.
+  Pushes that land during pause are NOT queued — the next tick after
+  resume reconciles from `last_synced_sha` to the current HEAD via
+  the adapter's regular diff path.
+- `POST /dataset/{id}/sync-now` returns 409 with detail "Dataset is
+  paused; resume before forcing a sync."
+- `POST /dataset/{id}/reprocess` is intentionally NOT gated — it's a
+  manual override; pause stops automatic syncs, not explicit ones.
+
+**Extension exclusion** (`dataset.settings.exclude_extensions`, list
+of strings). Composes with the deployment-wide `SUPPORTED_EXTENSIONS`
+allowlist at `GitSourceAdapter.from_dataset`'s `is_processable`
+predicate so excluded files never get walked / cloned / blamed /
+embedded. Normalized server-side on write: lowercased, leading-dot
+added if missing, whitespace stripped, empties dropped, deduplicated,
+sorted. The PATCH form is non-destructive on the read side — adding
+an extension only filters future syncs; existing objects of that
+extension stay until the next `make backfill-author-chunks`.
+
+### User-selectable timeline field (ADR-075)
+
+The timeline slider defaults to the server-parsed `Object.date`, but
+the calendar button in the TOP-LEFT corner of the timeline bar
+(`BottomNav`) opens `TimelineFieldModal`, where a viewer maps it to any
+eligible metadata column instead. The choice is
+`dataset.settings.timeline_field` (string; null/'' = built-in date),
+persisted only by the dataset OWNER through the existing
+`PATCH /dataset/{id}/settings` (normalized via `PipelineSettings`,
+invalid → 422). Non-owners and anonymous viewers of public datasets
+read the owner's choice off `dataset.settings` on the SSR dataset
+record and can switch for their session only — never written, not
+even to localStorage; in `useTimelineStore.setTimelineField(name,
+source, datasetId?)` a `'default'` never overrides a `'user'` choice
+within a dataset (a new dataset id always applies its own default).
+
+Heuristic, identical in `client/src/utils/timeline.ts` and
+`app_server/timeline_field.py`: a numeric field whose values are all
+integers in `[1000, 3000)` is a `year` (slider = epoch ms of Jan 1
+UTC); any other numeric field is a `number` (the new `'numeric'`
+timeline mode: plain number labels, no date picker / unit dropdown,
+step 1 for integer columns else span/1000, autoplay step 1 else
+span/100); a string field is a `date` when ≥ 80% of its non-empty
+values parse (unparseable points fall to the timeline max like undated
+ones). Eligible = ≥ 2 mapped values and max > min.
+`tests/fixtures/timeline_field_cases.json` pins both sides; its copy
+under `client/src/utils/__tests__/fixtures/` must stay byte-identical
+(`tests/test_timeline_field.py`). The agent's `get_ui_capabilities`
+gains `timeline_field` / `timeline_field_kind`; `timeline_mode`
+(`'date'|'id'|'numeric'`) is the unit of `date_range` and of the
+`set_timeline_range` / `play_timeline` bounds (`play_timeline` gates on
+`autoplay_supported`). Only the persisted field is visible to the
+agent.
+
+### Map loading pipeline (progressive streaming)
+
+Opening a dataset page blocks SSR only on the dataset record and
+`GET /dataset/slug/{slug}/data/bounds`; every point loads browser-side
+through `client/src/hooks/useProgressiveLoading.ts`. The contract, end to
+end:
+
+- **Bounds** carry the 3σ-clipped box, `total`, the server-side median
+  (`median_x/y`, what the map is framed on), the first 1000 points as
+  `overview` `[id, x, y, c]` with `c` indexing `overview_clusters` (distinct
+  cluster records, ≤ `OVERVIEW_CLUSTER_CAP`), `stream_key`
+  (`topic` = topic-first `stream_order`, backfilled inline up to
+  `STREAM_ORDER_INLINE_BACKFILL_MAX` rows else in the background with
+  `id` order for this session) and `stream_max` (highest stream_order,
+  null while the backfill runs / on v2). The client synthesizes the
+  overview as `placeholder: true` points carrying their cluster record, so
+  they take the real cluster colour the moment the colour map knows that
+  category and the theme-aware `placeholderColor()` otherwise — never the
+  old black `[0,0,0]` miss sentinel (a real point with no value for the
+  colour field now gets `NO_VALUE_COLOR`). `mergeOverview` replaces
+  placeholders **by id**, so an order mismatch can never draw a point
+  twice.
+- **Pages**: `GET /data?sort=stream&key=<stream_key>&fields=map&limit=N`
+  plus either keyset bounds `after=<lo>&until=<hi>` (range mode — the
+  page is `stream_order in (lo, hi]`, an O(page) index range scan at any
+  depth; used whenever bounds sent `stream_max`) or the legacy
+  `offset=` walk (v2 datasets, id order, stale servers). `fields=map`
+  returns a column query with just the columns the map renders (no
+  `sister_points` / `centroid_point`, no ORM hydration, no
+  `jsonable_encoder` pass); every JSON response ≥ 1 KB is gzipped by
+  `app_server/gzip_json.py` (JSON-only, single-body; SSE and binaries pass
+  through). Both params are optional and additive — the SDK / MCP callers
+  that page with `limit`/`offset` are unaffected. On PostgreSQL the
+  `fields=map` page is serialised BY THE DATABASE
+  (`get_stream_page_map_json`, `json_agg` of the same document the Python
+  rows path builds — parity-tested) and `/metadata` likewise
+  (`get_metadata_fields_json`: per column a count of float()-shaped
+  values, then one `json_agg`; classification identical to
+  `get_metadata_fields_for_dataset`, which stays the fallback for other
+  dialects and for in-process callers). That is what keeps a 100k-point
+  load at ~0.4 s of app-server CPU instead of ~2 s for the stream plus
+  seconds for the metadata — all GIL-bound, which is why two viewers used
+  to slow each other down. `APP_SERVER_WORKERS` (→ uvicorn's
+  `WEB_CONCURRENCY`, default 1; every in-process guard is already
+  cross-process safe; compose default 2) lets concurrent loads overlap at
+  ~1–2 GB RSS per worker.
+- **Metadata is lazy.** `/metadata?fields=summary` returns every field
+  WITHOUT values but with `count`, numeric `min`/`max`/`all_integers`,
+  `unique_values` and a `sample` of ≤ `SAMPLE_SIZE` (200) values;
+  `/metadata?field=<name>` returns that one field with its values; no
+  params = the full document (SDK, MCP, agent tools). In EVERY view a
+  categorical field's `unique_values` is capped at `MAX_UNIQUE_VALUES`
+  (1000, the first N in "C" order) with the true `unique_count` and
+  `unique_values_truncated` beside it (`cap_unique_values`; the SQL path
+  does `GROUP BY … LIMIT` + `count(DISTINCT)`): a text column of ids or
+  titles has as many distinct values as rows, the 109k-row summary was
+  3.9 MB gzipped / 17 s to build, and the Metadata Filters panel rendered
+  one checkbox per value — 1.7 million DOM nodes and an 18 s style +
+  layout pass, which the browser reports as "Page Unresponsive".
+  `MetadataCategoricalField` renders at most `CATEGORY_RENDER_LIMIT`
+  (200) rows behind a search box and says when the server capped the list.
+  `app_server/metadata_summary.py` derives both
+  views from a full document (SQLite / v2 / fallback) and the PostgreSQL
+  path builds them in SQL. On the client `useMetadataFields(slug)` serves
+  the summary immediately and merges in `values` for the fields some
+  consumer registered through `useRequireMetadataFields(key, names|'all')`
+  (the page registers the colour-by / size-by field, the timeline field,
+  `traj_step`/`traj_deviation` in the sisters view, and `'all'` once the
+  list view has been opened — sticky, so the CSV export keeps its
+  columns). The merged array keeps the document's shape, so every consumer
+  reads `metadata` unchanged; `fieldValueCount(f)` (not `values.length`)
+  says whether a field has data, `isFieldPending(f)` whether its values
+  are still in flight, and the timeline picker classifies a summary-only
+  field via `classifySummaryField` (exact for numeric fields, from the
+  sample and marked `approx` for string fields) until it is selected.
+  The Metadata Filters panel is lazy the same way: it builds every filter
+  from the summary (numeric `min`/`max`, categorical `unique_values`,
+  `count`; the histogram draws the `sample` until the column is loaded)
+  and registers a field under the `filters` key only while a filter on it
+  is ENABLED — a filter whose values are still in flight is skipped by
+  the object-id calculation rather than hiding every point — or `'all'`
+  while the chat agent has `fieldsRequested` (it may filter any field
+  with the panel closed; `fieldsLoaded` flips once every field has
+  values). `useMetadataFields`' merged array never depends on the
+  identity of its `initial` argument: pass a module constant, not an
+  inline `[]`, or any effect keyed on the result loops.
+  Measured on 100k rows × 8 columns: full document 30 MB raw / 4 MB
+  gzipped, summary 0.6 MB / 126 KB (dominated by one column's 50k
+  `unique_values`), one field 4.3 MB / 0.5 MB.
+- **Scheduling**: `planLoadProfile(total, hints)` picks the page-size cap
+  (~`total/25`, within 500–5000) and the number of requests in flight
+  (2–4 from `hardwareConcurrency`, backed off for `deviceMemory ≤ 2`,
+  2g/3g `effectiveType` and `saveData`). The first page is
+  `FIRST_CHUNK_SIZE` (200) for a fast first paint; `nextChunkSize` doubles
+  while pages come back under `GROW_BELOW_MS` (1.5 s), holds, or halves
+  above `SHRINK_ABOVE_MS` (3 s) — a page's time is mostly round trip on a
+  remote deployment (~700 ms for 200 rows to a remote host), and the old
+  600 ms band kept a 109k-row load at 200-row pages for 546 round trips.
+  Pages are
+  fetched concurrently but **applied in stream order** (a completed page
+  waits in a map until every earlier page is in), which is what keeps the
+  topic-first reveal and the overview pairing identical to a sequential
+  stream. Rows are committed to the store with `appendDataPoints` at most
+  once per `commitIntervalMs(loaded)` (16 ms → 250 ms as the count grows),
+  so `TopNav`'s `Items: loaded / total` bar still advances smoothly and
+  reaches 100 %. One `AbortController` per effect run plus a closure
+  `aborted` flag keep StrictMode's double mount from double-appending;
+  `retry()` restarts from zero after clearing the store; a non-array
+  response (proxy HTML) or a failed request surfaces as `error`.
+- **Render cost per commit**: everything downstream is incremental over
+  the append-only `dataPoints` array
+  (`Visualization/utils/incremental.ts`): `useColorMaps` collects
+  categories from the appended rows only and returns the *same* map
+  objects when no category appeared; `mapClusterFields` /
+  `createFormattedData` extend their previous output
+  (`useIncrementalArrayMemo`), the scale/centre come from the bounds (no
+  per-commit median sort, no view re-framing under the user), and the dot
+  layer's `_dataDiff` (`appendedRange`) makes deck.gl regenerate and
+  upload attributes for the appended rows only. Anything that is not an
+  append — a colour-by change, a reorder, `setDataPoints`, generated ideas —
+  rebuilds exactly as before. `client/src/benchmarks/loadingPipeline.bench.test.ts`
+  (`LOAD_BENCH=1 pnpm vitest run src/benchmarks`) is the cost model that
+  motivated this; `tests/test_data_stream_range_paging.py` (SQLite) and
+  `tests/test_data_stream_endpoint.py` (Postgres) pin the server side,
+  `hooks/__tests__/useProgressiveLoading.test.ts`,
+  `utils/__tests__/{mergeOverview,placeholderColor,incremental}.test.ts`
+  the client.
+- **Whole-dataset derivations fold ~1/s while streaming**, not per commit:
+  the page's `throttledDataPoints` (timeline init, cluster list, the
+  Metadata Filters panel) and the map's `throttledData` /
+  `throttledFormattedData` (`computeSubClusterAssignments`,
+  `baseColorByObjectId`, the contour worker input) come from
+  `useThrottledValue(…, isStreaming ? 1000 : 0)`, which passes through
+  once the stream ends. Anything new that walks the whole array for a
+  result that may lag a second belongs on one of those.
+- **The Organized Grid's layout is server work, gated**:
+  `useLapJVOnTopics` (`Visualization/hooks/useLapJV.ts`) gets
+  `enabled` only for `DisplayModeOptions.ORGANIZED_GRID` with the stream
+  complete. `grid-topic-assignment` scores EVERY object embedding of the
+  dataset against the topic tree (a multi-GB JSON scan at 100k rows) and
+  each per-topic `/lapjv` POST solves an n×n assignment (O(n³)); before
+  the gate they ran on every page view in every mode, and the lapjv burst
+  re-fired on every data commit (with partial topics throwing and the
+  whole batch retried ×3), tying up the app-server workers for every
+  other viewer. `fetchLapJVForEachTopic` skips a topic whose members are
+  not all loaded. `hooks/__tests__/useLapJV.test.tsx` pins both.
+- **Diagnosing a hang mid-load**: while the stream runs the loader logs
+  `[load] main thread blocked <ms> at <n> points (…)` for every task
+  ≥ 500 ms (`PerformanceObserver` on `longtask`), next to its page /
+  commit lines, so a "Page Unresponsive" report can name the commit.
+  `client/perf/longtasks.mjs [--points N] [--profile]` (with
+  `PERF_PAGE_LATENCY_MS=<ms>` on the mock) reproduces the load in
+  headless Chromium and prints the long tasks and a CPU-profile
+  attribution; its multi-second tasks in the first seconds are
+  SwiftShader's WebGL program linking (no GPU in CI), not app code. A
+  DevTools Performance trace (`.json.gz`) is the ground truth: read the
+  renderer main thread's `RunTask` durations, the `UpdateLayoutTree`
+  `elementCount` and `UpdateCounters` `nodes` (a jump is a DOM blow-up),
+  the `ResourceSendRequest`/`ResourceFinish` pairs (page sizes and
+  times), and match `ProfileChunk`s to the main thread's `Profile` by
+  `id`, not `tid` — the chunks carry the sampler thread's tid.
+- `useClusterLabels` is a react-query hook: the page and the map both
+  mount it with the same key, so the ~700 KB hierarchy is fetched once
+  (it used to be downloaded and parsed twice).
+### Map rendering performance at 100k+ points
+
+`client/src/components/Visualization/index.tsx` re-renders on every
+pan/zoom frame (viewState is React state) and hands deck.gl a fresh layer
+list each time, so the rule is: nothing O(n) may run per render or per
+deck.gl update unless its own inputs changed. The pieces that enforce it:
+
+- **Per-point detail layers are viewport-culled** (`utils/viewportCull.ts`).
+  The title TextLayer, thumbnail IconLayers and the placeholder layer get
+  only the points inside the viewport (+50% margin) while they are
+  visible, and a shared empty array (`EMPTY_POINTS`) while hidden; Show
+  Thumbnails keeps the full list (it draws a tile map). Feeding them every
+  point laid out ~45 glyphs × 120k titles at load, on every colour change
+  and — because deck.gl forwards the `getText` trigger nested inside the
+  background sub-layer's `getBoundingRect` trigger, where an array is
+  compared by identity — on every zoom tick, for an invisible layer. That
+  trigger is a primitive string now (`previewTextSignature`); keep it so.
+- **The dot layer uses typed-array attributes** (`utils/pointBuffers.ts`,
+  `layers/PointsLayer.ts`): positions, fill/line colours, filter values,
+  radii and outline widths are built in tight loops, each memoised on its
+  own inputs, and passed as `data.attributes`; `PointsLayer` resolves
+  `info.object` for picking. The accessor functions stay on the props for
+  the organized-grid layers and as the documented colour rules — the
+  builders must match them (`__tests__/pointBuffers.test.ts` pins both).
+- **updateTriggers elements must be reference-stable** (deck.gl diffs each
+  element by identity): no `viewState`, no `hoveredObject`, no inline
+  arrays/objects (`collisionTestProps` are module constants); hover
+  highlight is deck's `autoHighlight` / the dedicated `hovered-*` overlay
+  layers, never a per-point recolour.
+- **Stores are read through selectors** here, in the page component
+  (`features/visualization.tsx`) and in `useColorMaps`: a whole-store
+  `useXStore()` re-rendered the entire page on every `hoveredLegendKey`
+  (per hover) and `timelineRange` (per slider tick) write. The dot layer's
+  `filterRange` depends on `scatterFilterRange` directly — it used to
+  update only because the parent happened to re-render.
+- Sisters-view derivations (`buildSisterData` & co.) only run in the
+  sisters display mode; the contour extent is memoised separately from the
+  throttled timeline window.
+
+Measure before changing any of this: `client/perf/run.mjs` mounts the real
+page against a synthetic 120k-point dataset in headless Chromium and prints
+main-thread time, React commits and CPU-profile attribution per
+interaction (`client/perf/README.md`); `perf/diagnose.mjs` lists which
+deck.gl attributes one interaction invalidates.
+
+### Renaming a dataset
+
+Owners rename from the home screen: the pencil-in-circle button beside
+the tile name (`client/src/components/HomeApp/DatasetTileName.tsx`)
+swaps it for an inline input with save (Enter / check) and cancel
+(Escape / cross). It calls `PATCH /dataset/{id}/name`
+(`{"name": "..."}`; owner-only via `require_dataset_owner`; trimmed,
+internal whitespace collapsed, non-empty, ≤ 255 chars → else 422). The
+slug never changes, so dataset URLs stay valid, and every surface that
+shows the name (tile, top nav, page title, comparative panel) reads it
+off the dataset record, so no other client state carries a copy — the
+home screen just updates its list optimistically and invalidates the
+`['datasets']` react-query cache. The tile's owner actions (pause ·
+lock · ×) live in a `.tileActions` flex row beside the metadata column
+rather than floating over it, so tile text can never run under them.
+
+### Tenants & Iframe SSO
+
+`Tenant` (in `shared/database/models/auth.py`) represents a SaaS
+partner that integrates via push sources + iframe embedding. Each
+tenant holds an HMAC secret (backend ingest auth) and an RS256 JWT
+public key (iframe SSO). Each partner user becomes an independent
+`User` row pinned to `(tenant_id, tenant_external_id)`.
+
+```bash
+# Provision a tenant. Prints HMAC secret + RS256 private key once.
+make tenant create name="Acme"
+make tenant rotate-keys slug=acme
+make tenant list
+```
+
+Backend ingest endpoints live under `/tenants/{slug}/sources/{type}/...`
+and verify `X-Tenant-Signature-256: sha256=<hex>`. Iframe SSO routes
+through `POST /v1/auth/tenant-exchange` (verifies tenant JWT → mints
+NextAuth-compatible JWT) → `POST /embed` (sets the authjs cookie,
+redirects to `/app`). CSP `frame-ancestors` is per-route; configure
+allowed origins via `EMBED_FRAME_ANCESTORS`.
+
+### Algorithmic Mirror upload door
+
+`POST /merge_social_media_files_to_sparse_csv` (app server) is the Mirror
+deployment's only ingest path: one file per platform — YouTube
+`watch-history.html`/`.json`, TikTok `user_data.json`/`Watch History.txt`,
+Netflix `ViewingHistory.csv`/`ViewingActivity.csv`/`.numbers` — parsed by
+the `parse_*` functions beside it, merged newest-first (`_sort_and_limit`,
+`max_<platform>_upload` caps; TikTok defaults to 2000), written as a
+`title,text,date,group,image,link` CSV and handed to `upload_sheet()` as a
+plain function call (so the sheet door's own gate never fires — ADR-074).
+Contract: 401 anonymous (before any parsing), 400 unsupported extension,
+422 parser failure (naming the platform and file) or nothing parseable,
+200 `true` + a `pending` dataset row with `notes="algorithmic_mirror_dataset"`.
+Netflix ships its CSV with a UTF-8 BOM (read as `utf-8-sig`, else the
+header is `\ufeffTitle` and every title is empty); Takeout puts the locale
+verb in JSON titles (`Watched …`, `Vous avez regardé …`, `… angesehen`,
+`… を視聴しました`) — stripped by `_clean_youtube_title` — and marks ads
+"From Google Ads" (JSON: `details[].name`; HTML: the entry's caption cell,
+read per `outer-cell` group by `_youtube_html_entries`) — dropped on both
+paths, as are JSON removed videos with no `titleUrl`. `parse_date` must
+stay silent per row (a real export is 10k–100k rows); non-English Takeout
+HTML dates (`28 mai 2025`, `3 de junio de 2025`, `28. Mai 2025`,
+`2025年7月2日`, `2025. 7. 2. 오후`) go through `_normalize_localized_date`
+only after the English shapes fail. `max_<platform>_upload` < 1 is a 422.
+Processing side: `parallel_processor` runs
+`algorithmic_preprocessing_pipeline` (Enrich: YouTube Data API / TikTok
+headless-browser scrape / TMDB; Harmonise: one chat call per row) BEFORE
+`process_queue`. It reports through the pipeline's own
+`send_progress_update` as steps `ENRICHING` / `HARMONIZING` (step 1 of 12
+with a `fraction`, so the tile shows "Fetching titles… · 312/2000 TikTok
+videos" from the first second instead of a bare `pending` for the hour a
+real export takes), and runs every synchronous stage via
+`asyncio.to_thread` — it used to block the processing server's event loop,
+which also serves `/progress` and the WebSocket (the browser's 1006
+reconnect loop during a build). `YOUTUBE_API_KEY` / `TMDB_API_TOKEN` unset
+is a warning, not a failure. Harmonisation calls the deployment's
+configured chat model (`get_chat_model()` — AI Settings → `CHAT_MODEL`),
+never a hard-coded name (it used to send `gpt-4o` to whatever provider was
+configured: a 404 per row on an Anthropic deployment); a failed row keeps
+its raw text, failures are logged per batch not per row, and when every
+row of the first batch fails the rewrite is skipped for the rest with one
+loud error naming `CHAT_PROVIDER` / `CHAT_MODEL`. The stage hands its
+enriched rows to `process_queue` in memory (`preloaded_rows`) instead of
+letting it re-read `converted_data.csv`: on GCS the read right after the
+overwrite returned the cached raw export, so every row embedded as "nan".
+`upload_csv` stores GCS CSVs with `Cache-Control: no-store`
+for the other rewrite-then-read paths (append, reprocess). Tests:
+`tests/test_mirror_preprocessing_progress.py`,
+`tests/test_storage_upload_csv.py`.
+Fixtures (synthetic,
+PII-free; real TikTok exports carry phone numbers and IPs) in
+`tests/fixtures/mirror_exports/`; suite `tests/test_mirror_upload.py`, run
+on its own by `.github/workflows/mirror-upload.yml` (deps missing → fail,
+not skip). The client (`useDatasetUpload.handleSocialMediaProceed`) shows a
+4xx's string `detail` as the toast (`lib/serverDetail.ts`); a 401 sends the
+visitor to sign in. Behind nginx, an HTML error page signed
+`nginx/1.x` on this POST is nginx's own (body spool to
+`client_body_temp_path`, `client_max_body_size`) — see
+`nginx/example.mirror.conf`.
+
+### Session gate on the upload routes
+
+Creating a dataset needs an owner, so every upload endpoint answers 401
+"Authentication required to upload datasets" for an anonymous caller. The
+Next middleware is what keeps a visitor from reaching the upload screens
+only to hit that at the POST, and it does so through two unit-tested pure
+modules:
+
+- `client/src/lib/routeGuard.ts` — `requiresAuth(pathname)` over
+  `/upload`, `/upload-progress`, `/csv-preview`, `/files-preview`
+  (`/app` and `/embed` stay open; the embed POST sets the cookie itself).
+  Reserved routes are matched BEFORE the `/[dataset]` slug shape — they
+  are all single-segment paths, so an earlier "don't gate dataset routes"
+  test swallowed every one of them and the gate never fired.
+- `client/src/lib/sessionToken.ts` — `hasValidSession(cookies)`. Do NOT
+  use `getToken()` from `next-auth/jwt` here: `lib/auth.ts` overrides
+  `jwt.encode`/`decode` to emit a plain HS256 JWS (so PyJWT can verify it
+  server-side), while `getToken` decrypts a JWE and defaults to the
+  non-`__Secure-` cookie name — it returns null for every request, signed
+  in or not. With no `AUTH_SECRET` in the client container the check
+  degrades to cookie presence rather than locking everyone out.
+
+A gated request redirects to `/app?login=true&next=<path>`; `HomeApp`
+opens the login modal on `login=true` and routes to `next` (validated by
+`safeNextPath`) once the session lands. Algorithmic Mirror's landing CTA
+links straight to `/upload`, so this is that product's whole entry path.
+
+The home screen itself needs no session: `GET /dataset` answers an
+anonymous caller with every PUBLIC dataset (200), the same way a public
+dataset's map opens without signing in; a session only adds the caller's
+own (private) rows. Do not gate the list with a 401: that empties `/app`
+for every visitor, because both the server-rendered list
+(`app/app/actions.ts`) and the client refetch swallow a non-OK response as
+"no datasets".
+
+### Programmatic API Access (Personal API Keys)
+
+Any signed-in user can mint a personal API key from `/account` and
+drive every protected endpoint from a script. ADR-054 + spec
+in `docs/spec-api-keys.md`.
+
+```bash
+# Header for any protected endpoint:
+curl https://your-deploy/api/v1/auth/me \
+     -H "Authorization: Bearer lk_live_<32 hex>"
+```
+
+The auth resolver tries the API key first (prefix-shortcut on
+`lk_`) then falls through to the existing NextAuth JWT path —
+endpoint signatures don't change. Server stores SHA-256 hash + a
+16-char prefix; the full key is shown once at creation.
+
+Key management itself (`POST/GET/DELETE /v1/auth/api-keys`)
+deliberately requires a NextAuth session cookie; API keys cannot
+mint or revoke other API keys.
+
+### Agent-friendly Access (MCP + device-code auth)
+
+ADR-055. Layered on top of personal API keys to make the API
+drivable by LLM agents from just a deployment URL.
+
+```bash
+# OAuth-style device-code bootstrap (no password):
+curl -X POST https://your-deploy/api/v1/auth/device/start -d '{}'
+# → { device_code, user_code: "ABCD-1234", verification_url, ... }
+# User opens verification_url, types user_code, approves.
+# Agent polls until status=approved, gets api_key.
+```
+
+The `python/` directory ships the `latentlab` PyPI package; its
+`latentlab.mcp` submodule is the MCP server exposing typed tools
+(`latentlab_login`, `latentlab_upload_csv`,
+`latentlab_wait_for_processing`, `latentlab_dataset_url`, etc.)
+that MCP-aware hosts (Claude Desktop, Claude Code, Cline) can
+mount via `python -m latentlab.mcp`. The first call to any tool
+runs the device-code flow if no key is cached at
+`~/.config/latentlab/credentials.json`. The top-level `latentlab`
+namespace is reserved for a forthcoming sync REST SDK.
+
+`GET /api/` returns a discovery manifest pointing at the OpenAPI
+spec, auth scheme, device-code bootstrap, and most-used operations.
+`docs/agent-quickstart.md` is an LLM-targeted recipe walking
+through "upload a CSV, wait for processing, return the map URL."
+
+### Processing Pipeline (12 Steps)
+
+Located in `/processing_server/dataset_processor.py`. Two modes are supported:
+
+**Bottom-up (default, `TOPIC_MODE=bottom_up`):**
+
+1. INITIALIZING - Validate input and setup
+2. DOWNLOADING_DATA - Fetch data from source
+3. CREATING_DATE_PARSER - Parse date formats
+4. CONVERTING_DATA - Convert to internal format
+5. GENERATING_EMBEDDINGS - Generate AI embeddings (batch processing)
+6. EXTRACTING_TOPICS - Extract topics using LLM (O(n) per-item calls)
+7. PROCESSING_TOPICS - Generate topic embeddings
+8. STORING_DATA - Save to database
+9. GENERATING_THUMBNAILS - Create image thumbnails
+10. CREATING_REDUCER - UMAP dimensionality reduction
+11. CLUSTERING - K-means or HDBSCAN clustering
+12. FINALIZING - Clean up and notify completion
+
+**Top-down (`TOPIC_MODE=top_down`):**
+
+Steps 1-4 same as above, then:
+5. GENERATING_EMBEDDINGS - Generate AI embeddings only (no parallel topic extraction)
+6. STORING_DATA - Store objects early (UMAP needs them in DB)
+7. CREATING_REDUCER - UMAP dimensionality reduction
+8. CLUSTERING - HDBSCAN clustering on high-dim embeddings
+9. EXTRACTING_TOPICS - Sample cluster representatives, LLM-label each cluster (O(k) calls)
+10. PROCESSING_TOPICS - Store topics at cluster centroid 2D coordinates
+11. GENERATING_THUMBNAILS - Create image thumbnails
+12. FINALIZING - Clean up and notify completion
+
+Configuration: `TOPIC_MODE`, `CLUSTERING_METHOD` env vars or `dataset.settings` JSON. See `docs/adr/adr-046-hdbscan-topdown-topics.md`.
+
+Progress updates are sent via WebSocket to the client in real-time.
+
+### Database Models
+
+Key tables are defined under `/shared/database/` (`*_table.py`; auth models in `models/auth.py`):
+- `datasets` - Dataset metadata
+- `objects` - Individual data points with embeddings
+- `topics` - Extracted topics with embeddings
+- `object_topic_associations` - Many-to-many relationships
+- `reduced_objects` - UMAP-reduced 2D/3D coordinates
+- `reduced_topics` - Reduced topic coordinates
+- `reducers` - UMAP reducer configurations
+- `users` - User authentication
+
+## Configuration Notes
+
+### Branded deployments (ADR-074)
+
+One codebase deploys as one of three products, fixed at process start:
+
+```bash
+LATENTLAB_APP=platform      # platform (Latent Lab) | mirror (Algorithmic Mirror) | filescape
+# LATENTLAB_SURFACE is web on Docker (default); the Electron launcher forces electron.
+```
+
+`shared/app_registry.py` is the source of truth for the display name, default
+theme and — the part that matters — which ingest doors each (app, surface)
+exposes:
+
+| app       | web                                                                  | electron                                     |
+|-----------|----------------------------------------------------------------------|----------------------------------------------|
+| platform  | sheet, folder, live-url, live-folder, mirror, generate, tenant-push  | sheet, folder, live-url, live-folder, mirror |
+| mirror    | mirror                                                               | mirror                                       |
+| filescape | *(none)*                                                             | folder, live-folder                          |
+
+`app_server/app_gating.py` enforces that at the HTTP boundary as a
+**route dependency** on every ingest endpoint (never a body check: the
+social-media merge endpoint calls `upload_sheet()` directly). `GET /v1/app`
+publishes the same allowlist; the upload page renders exactly that tab set.
+**Brand rule — the wordmark is `filescape`, lower-case f**, everywhere it
+appears as a name: app bundle (`filescape.app`), DMG (`filescape.dmg`),
+`display_name`/`displayName`, nav and footer wordmarks, labels, the
+`Release filescape` workflow. The one exception is running copy where the
+word begins a sentence ("Filescape indexes them in place."). `Latent Lab`
+and `Algorithmic Mirror` are unaffected.
+Filescape exists only as the DMG — on the web surface it opens no doors at
+all (the middleware sends every non-landing path back to `/`; set
+`FILESCAPE_DMG_URL` to make the download button live). Because that leaves
+the app server carrying nothing but the DMG URL, the client also takes
+`NEXT_PUBLIC_FILESCAPE_DMG_URL` as a build-time fallback
+(`client/src/lib/brand/dmg.ts`; the API value wins when one is served), so
+a filescape landing can deploy as the client container alone
+(`docker-compose.filescape.yaml` / `make env filescape` + `make run
+filescape`; the base file's `client` carries a `depends_on` on the
+backend, so it is not the one to use) — no app server, no database, no
+credentials on a public host. The filescape landing credits the engine by
+name; `NEXT_PUBLIC_LATENTLAB_ENGINE_URL` (build-time, no default) turns
+those two mentions into links to a Latent Lab deployment, and they are
+plain text when it is unset. The platform's own root page is a neutral
+landing (`client/src/components/brand/platform/Landing.tsx`: display name,
+tagline, a link into `/app`). Algorithmic Mirror
+opens only the social-media door; its landing offers "Explore a sample map"
+only when `MIRROR_SAMPLE_DATASET_SLUG` names a public dataset. The client
+bakes `NEXT_PUBLIC_LATENTLAB_APP` / `NEXT_PUBLIC_LATENTLAB_SURFACE` at build
+time (Dockerfile build args / `build-client.sh`), which drives presentation
+only. Each app runs its own database and accounts; no schema change is
+involved. Brand components live under `client/src/components/brand/<brand>/`
+and tokens under `client/src/styles/brands/`. A full-page brand screen must
+be its own scroll container: the app shell keeps `body { overflow: hidden }`
+(`globals.css`, for the map), so a root at `min-height: 100vh` grows past
+the window and is clipped with no way to scroll (the Mirror upload footer
+and its "Explore the map" vanished on laptops). Use `height: 100dvh` with
+`overflow-y: auto`, or pin header/footer and scroll the middle as
+`mirror/Upload.module.css` does; `brand/*/__tests__` pin both.
+
+**Mirror map chrome.** The map view on a Mirror build carries the same
+indigo/glass system as its landing and upload screens, restyle only — every
+tool, panel and control is the engine's own. Each map panel's Mirror look
+lives in that panel's CSS module under `:global(html[data-brand='mirror'])`
+(CSS-module class names are hashed, so a global sheet could only reach them
+through data-* hooks; the colocated block cannot drift), while
+`styles/brands/mirror-map.css` keeps only what has no module: the canvas
+ground, the deck.gl and MUI tooltips, focus rings, scrollbars. Rules:
+glass panels (`--am-panel` + blur 10px, fog-1 hairline, 9px radius, no
+shadows), mono eyebrows for labels, Instrument Sans for body, the serif
+only for the cluster phrase, glows only on status dots and the time
+handle, accents never filling a surface. The brand-gated React branches
+(`ACTIVE_BRAND.slug === 'mirror'`, platform/filescape byte-identical):
+the top nav crumb `Algorithmic Mirror / <name>` + mono `N videos · mar
+2019 → sep 2026` (`lib/brand/mirror/format.ts` strips the server's
+"Algorithmic Mirror: " prefix for display); the search placeholder copy;
+the legend's "Platform" option, `dot colour = platform` caption, brand
+glyphs and glowing swatches (`--dot`); the loading veil's serif wordmark
+and tagline; cluster labels lowercase in Instrument Sans 500 with a
+bg-deep stroke, switched in once `useFontReady` sees the face (deck.gl
+rasterises its atlas on a canvas, so a late font never reaches the map
+otherwise); density contours as ink hairlines (0.14 + i·0.022). The
+config store opens Mirror on `colorByField = 'group'` (the merge writes
+the platform into `group`, so that IS "dot colour = platform");
+`MirrorClusterInspector` keys on the active colouring and sits under the
+summary panel. Tests: `components/brand/mirror/__tests__/mapChrome.test.tsx`
+(registry mocked to Mirror) and `components/brand/__tests__/platformChrome.test.tsx`
+(the default build, unchanged copy and defaults).
+
+### Local vs Cloud Deployments
+
+- **Local storage profile** (`make run dev`): Uses Docker PostgreSQL + MinIO, includes Ollama
+- **Cloud storage profile** (`make run dev-cloud`): Uses GCP Cloud SQL + Cloud Storage
+- **Production profiles**: `local-prod` (test locally), `prod` (behind proxy), `cloud` (full GCP)
+
+### AI Model Configuration
+
+**OpenAI/Azure (Production):**
+```bash
+AI_PROVIDER=openai
+OPENAI_API_KEY=your-key
+# Optional: any OpenAI-compatible server (vLLM, llama.cpp, LiteLLM, internal
+# gateway). Include the version suffix the server expects (e.g. /v1).
+# OPENAI_BASE_URL=https://your-gateway.example.com/v1
+CHAT_MODEL=gpt-4o-mini
+EMBEDDING_MODEL=text-embedding-ada-002
+```
+
+**Local Models (Development):**
+```bash
+AI_PROVIDER=ollama
+CHAT_MODEL=llama3
+EMBEDDING_MODEL=nomic-embed-text
+OLLAMA_BASE_URL=http://ollama:11434
+OLLAMA_MAX_REQUESTS_PER_MINUTE=10  # Chat rate limit (embeddings get 3x automatically)
+```
+
+Ollama is automatically included in Docker setup when using local storage profile. Models are pulled on first startup.
+
+**Per-role providers (chat vs embedding):** `AI_PROVIDER` is the single default for *both* chat and embeddings. Chat and embedding are resolved independently via `get_chat_provider()` / `get_embedding_provider()` in `shared/ai_client/settings.py`, with precedence **homescreen AI Settings → `CHAT_PROVIDER`/`EMBEDDING_PROVIDER` env → `AI_PROVIDER`/key-autodetect**. Use the role env vars to run a heterogeneous split — e.g. Anthropic chat + OpenAI embeddings (agentic Q&A needs a tool-capable chat provider, and Anthropic cannot embed):
+
+```bash
+CHAT_PROVIDER=anthropic
+ANTHROPIC_API_KEY=your-key
+CHAT_MODEL=claude-sonnet-4-6
+EMBEDDING_PROVIDER=openai
+OPENAI_API_KEY=your-key
+EMBEDDING_MODEL=text-embedding-ada-002   # must match what the dataset was embedded with
+```
+
+`get_ai_client()` is role-agnostic (reads `AI_PROVIDER` only) and ignores these role overrides; chat/embedding code paths use the role clients (`get_chat_client()` / `get_embedding_client()`).
+
+**The embedding pair is one decision.** `resolve_embedding_space(settings)`
+in `shared/ai_client/settings.py` is the only place that decides which
+`(embedding_provider, embedding_model)` a dataset embeds with, and every
+door (CSV, folder, live URL, push, Generate) and both engines go through it
+— there is no Generate-specific embedding path. It resolves the pair as a
+PAIR over the dataset-level tier (request → user → tenant seed) and the
+deployment tier (system settings → `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL`
+→ inference → autodetect): a tier that pins only the provider takes the
+deployment's model only when that model belongs to the provider, a tier
+that pins only the model gets the provider inferred from the model's name,
+and the result is checked against the model-name → provider table
+(`embedding_pair_problem`). It raises `EmbeddingConfigError` with an
+actionable message instead of letting e.g. a user's `embedding_provider=
+cohere` meet the deployment's `text-embedding-3-small` in the embed job.
+Consequences: v2 doors call `stamp_embedding_pair` BEFORE the dataset row
+exists (422 on failure) and record the pair in `dataset.settings`;
+`ensure_primary_space` freezes that pair, and re-declares a space that has
+embedded nothing yet when a run passes `heal_unfrozen=True` (Generate
+re-collect, `reingest`, the live `source_sync`, the `/reprocess` refit);
+`heal_missing_embeddings` force-re-enqueues the DAG for active items
+without a vector (reingest and every Generate collect), so Re-collect after
+fixing the settings actually embeds; the v2 embed step builds its client
+with `create_embedding_client(space.provider)` (API key from AI Settings →
+env, exactly like the legacy `get_embedding_client`; never the
+env-mutating `create_ai_client`); `PATCH /system-settings`,
+`PATCH /v1/auth/me/settings`, `PATCH /tenants/{slug}/settings` (all three
+delete a key on `""`) and `PATCH /dataset/{id}/settings` refuse an
+incompatible pair (422; a frozen space refuses a model change with 409);
+`get_pipeline_settings()` snapshots `embedding_provider` alongside
+`embedding_model`, so effective settings and legacy datasets carry a whole
+pair; the AI Settings modal refuses to save a provider without a model and,
+in user mode, offers "Use deployment default" (sends both keys as `null`).
+The legacy engine still embeds with the DEPLOYMENT pair regardless of
+per-dataset keys: its doors record that pair on the seed (logging when a
+user tier pinned something else) and its pre-flight validates it; create
+the dataset with `settings.engine="v2"` to honour a per-dataset pair.
+Provided-vector push streams set `settings.embedding_provided=true` and
+skip the compatibility check (no provider is ever called). Tests:
+`tests/test_embedding_pair_resolution.py`, the recovery cases in
+`tests/test_generate_builder.py`.
+
+### Topic Extraction & Clustering
+
+```bash
+# Default (no config needed)
+TOPIC_MODE=bottom_up       # Per-item LLM topic extraction
+CLUSTERING_METHOD=kmeans   # K-means clustering
+
+# Top-down alternative
+TOPIC_MODE=top_down        # Cluster-first, then LLM-label clusters
+CLUSTERING_METHOD=hdbscan  # Density-based clustering (auto k)
+
+# Parser vision embedding (macOS native parser only)
+PARSER_VISION_EMBEDS=true  # nomic-embed-vision for direct image embedding
+```
+
+Per-dataset overrides via `dataset.settings` JSON: `topic_mode`, `clustering_method`, `hdbscan_min_cluster_size_pct`, `hdbscan_min_samples`, `cluster_selection_method`, `topdown_sample_size`.
+
+Bottom-up and top-down topics share the `topic`/`reduced_topic` tables,
+discriminated by `topic.extraction_method` (ADR-066). Both label kinds are
+anchored on their member objects' 2D positions (top-down: centroid at
+extraction; bottom-up: per-axis median, with the UMAP-transformed label
+embedding only as a memberless fallback) — and every full (re)process
+purges the previous topic generation first
+(`remove_topics_for_full_reprocess`). The client's Labelling Method toggle
+filters the label layer by this tag, and the timeline hides a label only
+when its `[start, end]` span no longer overlaps the window.
+
+### Google Sheets Integration (Optional)
+
+Requires `GOOGLE_APPLICATION_CREDENTIALS_JSON` with service account JSON minified to single line. Only needed if importing from Google Sheets.
+
+### Transactional Email & Forgot Password (ADR-063)
+
+Self-serve password recovery: "Forgot password?" on the login modal /
+`/login` → `/forgot-password` → emailed link to `/reset-password`.
+Tokens are stored hashed in `verification_tokens` under a
+`password-reset:` identifier namespace (no migration), expire in 1
+hour, are single-use, and redeeming revokes DB sessions. The endpoints
+never reveal whether an email is registered.
+
+Delivery (`shared/email_tasks/sender.py`, app-server): SendGrid HTTP
+API if `SENDGRID_API_KEY` is set, else SMTP if `SMTP_HOST` is set
+(`SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURITY`
+starttls|ssl|none), else the reset link is printed to the app-server
+log (fine for dev/Electron). `EMAIL_FROM` / `EMAIL_FROM_NAME` set the
+sender (the built-in default is the placeholder `no-reply@localhost`, so
+set `EMAIL_FROM` before sending real mail); links use `PUBLIC_BASE_URL` →
+`NEXTAUTH_URL` as the base. The legacy `shared/email_tasks/main.py`
+(SendGrid dynamic templates, processing-server only) sends the dataset
+ready / failed emails with the same sender and base link, and only when
+`SENDGRID_API_KEY` and that email's template id
+(`SENDGRID_SUCCESS_TEMPLATE_ID` / `SENDGRID_ERROR_TEMPLATE_ID`) are set —
+import `sender`, not the package root, from app-server code.
+
+### CORS
+
+The app server always allows the local and Docker-internal origins
+(`localhost:3000`, `127.0.0.1:3000`, `localhost:8000`, `client:3000`,
+`0.0.0.0:3000`). A deployment whose browser reaches the API on a different
+origin than the page adds its public origin(s) with `CORS_ORIGINS`
+(comma-separated); a same-origin reverse proxy (`/api`) needs none.
+
+## Common Workflows
+
+### Adding New API Endpoint
+
+1. Define route in `/app_server/main.py` (FastAPI)
+2. Add database operations in `/shared/database/` if needed
+3. Update client API calls in `/client/src/lib/api.ts`
+4. Add React Query hooks in `/client/src/hooks/` if needed
+
+### Adding New Processing Step
+
+1. Update `PROCESSING_STEPS` constant in `/processing_server/dataset_processor.py`
+2. Implement step logic in the main processing function
+3. Call `await send_progress_update()` before each step
+4. Update client to handle new progress messages if needed
+
+### Database Schema Changes
+
+1. Modify models in `/shared/database/` (`*_table.py`, `models/`)
+2. Create migration: `make db create-migration name=description`
+3. Review generated migration in `/sql/migrations/versions/`
+4. Apply migration: `make db migrate`
+
+### Adding New AI Provider
+
+1. Create new client class in `/shared/ai_client/providers/`
+2. Implement `chat_completion()` and `create_embeddings()` methods
+3. Register in `/shared/ai_client/factory.py`
+4. Update environment templates with new provider config
+
+## Docker Compose Profiles
+
+- `local-storage`: PostgreSQL + MinIO + Ollama (default for dev)
+- `cloud-storage`: Uses GCP Cloud SQL + Cloud Storage (for dev-cloud)
+
+Services are duplicated with `-cloud` suffix for cloud profile (e.g., `app-server` vs `app-server-cloud`).
+
+## File Structure Notes
+
+- Client uses Next.js 14 App Router (routes in `/client/src/app/`)
+- Shared Python code mounted as volume in `/shared` (accessible to both servers)
+- Database migrations in `/sql/migrations/versions/` (auto-generated, review before applying)
+- Electron app in `/electron-app` packages entire stack as macOS `.dmg` (runs natively, no Docker)
+- Environment templates in root: `env.dev.template`, `env.gcp.template`, `env.electron.template`, etc.
+
+## Deployment-Specific Files
+
+- `docker-compose.yaml` - Base dev configuration (both profiles)
+- `docker-compose.base.yaml` - Shared production services
+- `docker-compose.prod-local.yaml` - Local production variant
+- `docker-compose.slim.yaml` - Slim overlay on base: no Ollama, API-based chat/embeddings, size-optimized images (for K8s/EKS and other footprint-sensitive deployments; see "Image size" below)
+- `docker-compose.prod-proxy.yaml` - Production behind proxy
+- `docker-compose.cloud.yaml` - Full cloud deployment (GCP)
+- `nginx/example.host.conf` - Reference host proxy for a `prod-proxy` deployment
+- `nginx/example.mirror.conf` + `nginx/snippets/latentlab-proxy.conf` -
+  The same, tuned for a Mirror deployment. Mirror's whole product is
+  a multipart POST of raw platform exports, so it needs
+  `client_max_body_size` well above nginx's 1 MB default (a real YouTube
+  `watch-history.json` is 50-500 MB; the app server parses it wholly in
+  memory, so budget ~1-2 GB of RAM at a 256 MB cap) and a long
+  `proxy_read_timeout` on `/ws` (the client has no heartbeat, so the idle
+  progress socket dies at nginx's default 60s). Both configs put the shared
+  upstream headers in an included snippet rather than at server level:
+  `proxy_set_header` is an nginx array directive, inherited only by a
+  location that defines NONE of its own, so any location setting a single
+  header of its own (`Upgrade`, for one) silently drops every server-level
+  header.
+
+### Image size
+
+The app-server and processing-server Dockerfiles (both prod and `.local`)
+default to **CPU-only PyTorch wheels** (`--index-url
+https://download.pytorch.org/whl/cpu`, ~200MB) instead of the default PyPI
+wheels that bundle CUDA/cuDNN (~2.5GB); pass `--build-arg TORCH_VARIANT=cuda`
+to restore GPU wheels. The prod Dockerfiles are multi-stage (compilers and
+the uv cache stay in the builder stage), the processing-server installs only
+the chromium playwright browser (the only engine the code launches), and the
+app-server ships no browsers at all (it imports playwright but never launches
+one). `docker-compose.slim.yaml` composes these into a deployment without the
+Ollama container for API-provider setups: `make run slim`. Expect roughly
+1.5–2GB per server image instead of ~7GB.
+
+### Memory limits
+
+processing-server and generate-worker carry `mem_limit` / `memswap_limit`
+/ `oom_score_adj: 500` in every compose stack (`PROCESSING_MEM_LIMIT`
+12g, `PROCESSING_MEMSWAP_LIMIT` 36g; `GENERATE_WORKER_*` 3g/6g) so a large
+ingest spills to host swap or dies in its own cgroup instead of a global
+OOM taking the host down (a 109k-row ingest can).
+`scripts/host-setup-swap.sh` provisions the swap; boot recovery re-queues
+a crashed legacy dataset at most `LATENTLAB_MAX_CRASH_RECOVERIES` (3)
+times (Mirror builds are `processing` from enrichment on, so they count; a
+build that fails rather than crashes goes to `error`, never back to
+`pending`). `LATENTLAB_MAX_CONCURRENT_DATASETS` (default 0 = unlimited)
+caps how many pending datasets the poller starts at once. When the main
+loop gives up (10 consecutive errors) the server cancels in-flight builds
+after 60 s and exits non-zero so Docker restarts it
+(`processing_server/process_exit.py`; not under Electron, which never
+respawns it) — it used to wait on a wedged build forever with the
+container still "Up". Tests:
+`tests/test_processing_server_recovery.py`. UMAP/clustering load vectors through
+`get_object_embedding_matrix` (streamed float32) — never back into
+DataFrames of Python-float lists. Every whole-dataset read of `object` /
+`centroid_embedding` pages through `_iter_object_pages` (keyset, 2000
+rows): pg8000 has no real server-side cursor, so one `.all()`/`yield_per`
+over 100k JSON embeddings is one statement and hits the 10-min
+`statement_timeout`. See `docs/deployment-runbook.md` §6.5a.
+
+## Electron App (Native macOS, No Docker)
+
+The Electron app (`/electron-app`) runs all services natively on macOS without Docker. It uses the **exact same application code paths** as Docker deployments — only the process orchestration layer differs.
+
+### Architecture
+
+Instead of Docker Compose, Electron manages native processes:
+- **PostgreSQL**: System-installed (Postgres.app or Homebrew), private data dir on port 5433
+- **MinIO**: Bundled binary, private data dir on port 9000
+- **App Server**: uvicorn in a managed Python venv
+- **Processing Server**: Python in the same managed venv
+- **Client**: Pre-built Next.js standalone server
+- **OCR Parser**: Native macOS with MPS/MLX (unchanged)
+
+**Key principle**: `OBJECT_STORAGE_TYPE=minio` and `DB_LOCAL=true` are used in both Docker and Electron deployments. No separate storage or database code paths exist.
+
+### Key Files
+
+- `/electron-app/main.js` - Electron main process, orchestrates native services
+- `/electron-app/native/` - Service manager modules:
+  - `service-manager.js` - Top-level orchestrator (startup/shutdown order)
+  - `postgres-manager.js` - PostgreSQL pg_ctl wrapper
+  - `minio-manager.js` - MinIO binary lifecycle
+  - `python-manager.js` - Venv creation, app-server and processing-server spawning
+  - `client-manager.js` - Next.js standalone server
+  - `port-registry.js` - Dynamic port allocation (scans upward from preferred defaults if a port is busy)
+  - `orphan-cleanup.js` - Pre-startup + post-shutdown sweep that identifies leftover Latent Lab services from a crashed run (via the inherited `LATENTLAB_INSTANCE=<dataRoot>` tag, with path fingerprint fallback) and kills them. Conservative — third-party processes on the same default ports are left alone. See ADR-024.
+  - `setup.js` - First-run setup (venv, DB init, migrations)
+  - `paths.js` - Centralized path resolution
+  - `brand.js` - What the launcher's own windows show per packaged brand (ADR-074): `presentationFor(brand)` → wordmark, icon, theme; `pageQuery` hands it to `static/splash.html` / `static/setup.html` through `loadFile`'s query string, so a filescape.app never flashes the Latent Lab name or logo while starting. Dev runs (no `brand` in package.json) keep the Latent Lab look.
+  - `process-utils.js` - Shared process management utilities
+- `/electron-app/test/` - Node `node:test` unit tests (`npm test`). No new deps — uses the built-in runner.
+
+### Development
+
+```bash
+# Run the Electron app in dev mode (native, no Docker)
+make run electron-dev
+
+# Or directly:
+cd electron-app && npm start
+```
+
+### Building the .dmg
+
+```bash
+cd electron-app
+
+# 1. Download MinIO binary
+./scripts/download-binaries.sh minio
+./scripts/download-binaries.sh ollama
+
+# 2. Build the Next.js client (runs automatically via prebuild:mac)
+# ./scripts/build-client.sh
+
+# 3. Build the DMG
+npm run build:mac
+
+# Branded DMG (ADR-074): filescape.app — own appId/productName/icon/data root,
+# installs beside Latent Lab.app. The prebuild bakes NEXT_PUBLIC_LATENTLAB_APP
+# into the client, renders build/icons/filescape.icns from the committed SVGs
+# (scripts/build-icons.js, sharp + iconutil), and electron-builder writes
+# `brand: "filescape"` into the packaged package.json, which the launcher
+# reads to pin LATENTLAB_APP (and LATENTLAB_LOCAL_FOLDER_ROOTS=$HOME so
+# "Choose Folder…" may point anywhere under home) and to brand its own
+# splash / first-run setup windows (native/brand.js).
+npm run build:mac:filescape
+```
+
+### Signing & notarization
+
+`build:mac` signs with whatever Developer ID Application certificate is
+in the build machine's keychain (electron-builder auto-discovery; with no
+certificate it skips signing and `scripts/ensure-signed.js` ad-hoc seals
+the bundle — see "Never ship a broken seal" below). Notarization is enabled (`mac.notarize: true`)
+and runs when Apple credentials are present in the environment;
+otherwise electron-builder logs a warning and skips it, so cert-less dev
+builds still work.
+
+```bash
+# Required for a notarized, Gatekeeper-clean distributable:
+export APPLE_ID="you@example.com"                 # Apple Developer account
+export APPLE_APP_SPECIFIC_PASSWORD="xxxx-xxxx-xxxx-xxxx"  # appleid.apple.com → App-Specific Passwords
+export APPLE_TEAM_ID="XXXXXXXXXX"                 # developer.apple.com → Membership
+npm run build:mac
+
+# Verify the result:
+codesign -dv --verbose=2 "dist/mac-arm64/Latent Lab.app"   # Authority=Developer ID Application: …
+xcrun stapler validate "dist/mac-arm64/Latent Lab.app"     # The validate action worked!
+spctl -a -vv "dist/mac-arm64/Latent Lab.app"               # accepted, source=Notarized Developer ID
+```
+
+Notarization uploads the app to Apple and waits (typically 1–10 min).
+The bundled binaries (PostgreSQL, MinIO, Ollama, uv) are re-signed with
+the discovered identity during the build; if Apple rejects a submission,
+`xcrun notarytool log <submission-id>` names the offending file.
+
+**Never ship a broken seal.** When electron-builder finds no identity it
+skips signing entirely, and the Electron it packaged arrives ad-hoc signed
+— renaming the bundle and adding our resources breaks that seal. A bundle
+with a broken seal plus the browser's quarantine flag is what Gatekeeper
+reports as *"filescape.app" is damaged and can't be opened* (no "Open
+Anyway"; Move to Trash is the only button). `scripts/ensure-signed.js`
+(electron-builder `afterPack` — `afterSign` is skipped when no signing
+occurred) re-signs the bundle ad-hoc whenever the packed bundle fails
+`codesign --verify --deep --strict`, so an
+unsigned build gets the softer "Apple could not verify…" dialog that
+Privacy & Security → Open Anyway clears; a Developer-ID-signed bundle
+verifies and is left untouched. Both CI workflows assert
+`codesign --verify --deep --strict` on the packaged app, and
+`release-filescape.yml` puts only NOTARIZED builds behind the stable
+download URL (unnotarized builds go to `releases/` only, unless the repo
+variable `FILESCAPE_PUBLISH_UNNOTARIZED=true`), retires the legacy
+`Filescape.dmg` spelling on every publishing run, and the landing HEADs
+the stable URL before linking it (`publishedDmgUrl`, 60 s revalidate) so
+a not-yet-published object renders "Download coming soon", never a 404. Unit test:
+`electron-app/test/ensure-signed.test.js`.
+
+### Environment
+
+Uses `env.electron.template`. Key differences from Docker templates:
+- `DB_PORT=5433` (private port to avoid conflicts)
+- `DB_HOST=localhost` (not `postgres` Docker service name)
+- `STORAGE_HOST=localhost:9000` (not `minio` Docker service name)
+- `OLLAMA_BASE_URL=http://localhost:11434` (not `ollama` Docker service name)
+
+### Why No Docker?
+
+The packaged desktop app targets end users who may not have Docker installed. Running services natively avoids the Docker Desktop dependency while the OCR parser already runs natively for MPS/MLX acceleration. All other deployment modes (dev, dev-cloud, prod, local-prod, cloud) continue to use Docker.
+
+## Testing and Development
+
+- Python test suite in `/tests` (pytest). Run `pytest` from the repo root:
+  `pip install pytest aiohttp requests python-dateutil && pytest`. Live
+  integration tests are marked `live` and skip unless the relevant API key
+  (e.g. `COHERE_API_KEY`) is exported. See `tests/README.md` for details.
+- Use `make run dev` for hot-reloading backend with Docker (volumes mounted)
+- Use `make run electron-dev` for native macOS development (no Docker)
+- Use `make run client-dev` for Next.js hot-reloading frontend
+- Check logs with `make logs dev` or `docker-compose logs -f <service-name>`
+- Monitor Ollama: `curl http://localhost:11434/api/health`
+- CI (`.github/workflows/`): `tests.yml` runs the Python suites (plain +
+  pgvector-Postgres-backed, one pytest process per file);
+  `mirror-upload.yml` runs `tests/test_mirror_upload.py` with
+  `LATENTLAB_REQUIRE_MIRROR_TESTS=1`, so a missing dependency fails the job
+  instead of skipping the suite; `build-surfaces.yml` — the README **Build**
+  badge — production-builds the client for every (brand, surface) pair and
+  smoke-tests each standalone server (`client/scripts/smoke-surface.sh`:
+  landing carries the brand, filescape/web bounces app paths to `/`, every
+  other target opens `/app`), builds the client Docker image per web brand
+  and the backend images, runs the electron-app unit tests, and packages
+  the DMGs (`build:mac`, `build:mac:filescape`) on a macOS runner. DMG jobs
+  run on pushes to the default branch and, on PRs, only when
+  `electron-app/**` changed or the PR carries the `build-dmg` label (repo
+  variable `DMG_BUILDS=off` disables them); the `changes` job plans the
+  matrix. Locally: `pnpm build` then
+  `scripts/smoke-surface.sh <app> <surface>` from `client/`.
+  `release-filescape.yml` is an optional filescape release channel and is
+  **opt-in in this repository**: it stays off until a release bucket is
+  provisioned and the channel is switched on with the `FILESCAPE_RELEASES`
+  repository variable (the one-time setup is in the workflow header). When
+  enabled, a push to the default branch whose paths intersect what the DMG
+  contains (mirrors the `files` filter in `electron-app/package.json`)
+  packages `filescape.app` on `macos-15`, signs + notarizes when the
+  `CSC_LINK` / `CSC_KEY_PASSWORD` / `APPLE_*` secrets exist (and asserts the
+  result with `codesign`, `stapler validate`, `spctl`), and uploads to the
+  public GCS URL it reads from `env.filescape.template`'s
+  `FILESCAPE_DMG_URL` — the same value the landing page bakes in, so there
+  is one place to change. Beside the stable `filescape.dmg` it writes
+  `.sha256`, `latest.json` (version, commit, signing status) and immutable
+  `releases/filescape-<v>-<utc>-<sha>.dmg` copies (newest 5 kept), then
+  confirms the public URL serves the exact byte count anonymously.
+  Credentials: secret `FILESCAPE_RELEASE_GCP_SA_KEY` or Workload Identity
+  Federation via the `FILESCAPE_RELEASE_WIF_PROVIDER` +
+  `FILESCAPE_RELEASE_GCP_SA` variables; `FILESCAPE_RELEASE_URL` overrides
+  the upload target when the public URL is fronted by another host.

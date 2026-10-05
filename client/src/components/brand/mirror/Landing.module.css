@@ -1,0 +1,248 @@
+/* Algorithmic Mirror — landing (fluid port of the 1280×820 comp) */
+
+.page {
+    position: relative;
+    /* The app shell keeps `body { overflow: hidden }` (globals.css), so the
+       landing must scroll itself: a fixed viewport height makes this the
+       scroll container. With `min-height` it grows to its content instead
+       and the body clips everything past the first screen. */
+    height: 100vh;
+    height: 100dvh;
+    box-sizing: border-box;
+    overflow-x: hidden;
+    overflow-y: auto;
+    background: var(--am-bg);
+    color: var(--am-ink);
+    font-family: var(--am-sans);
+}
+
+/* The product itself is the hero image */
+.heroMap {
+    position: absolute;
+    inset: 0;
+    height: 100vh;
+    opacity: 0.62;
+    pointer-events: none;
+}
+
+.cloud {
+    width: 100%;
+    height: 100%;
+}
+
+.scrim {
+    position: absolute;
+    inset: 0;
+    height: 100vh;
+    pointer-events: none;
+    background: radial-gradient(60% 46% at 50% 44%, rgba(18, 15, 38, 0.95) 0%, rgba(18, 15, 38, 0.84) 45%, transparent 78%);
+}
+
+.nav {
+    position: relative;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 26px 44px;
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 14px;
+    letter-spacing: 0.2px;
+    color: inherit;
+    text-decoration: none;
+}
+
+.links {
+    display: flex;
+    align-items: center;
+    gap: 26px;
+    font-size: 13px;
+    color: var(--am-ink-dim);
+}
+
+.links a {
+    color: inherit;
+    text-decoration: none;
+}
+
+.links a:hover {
+    color: var(--am-ink);
+}
+
+.hero {
+    position: relative;
+    z-index: 4;
+    min-height: calc(100vh - 68px - 92px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 0 clamp(24px, 6vw, 80px);
+}
+
+.eyebrow {
+    letter-spacing: 2.6px;
+    margin-bottom: 32px;
+    animation: am-rise 0.9s ease-out both;
+}
+
+.h1 {
+    margin: 0;
+    max-width: 940px;
+    font-size: clamp(46px, 7.3vw, 94px);
+    line-height: 1.02;
+    letter-spacing: -1.2px;
+    text-wrap: balance;
+    animation: am-rise 1.1s 0.15s ease-out both;
+}
+
+.lede {
+    margin: 32px 0 0;
+    max-width: 660px;
+    font-size: 18px;
+    line-height: 1.55;
+    color: var(--am-ink-dim);
+    text-wrap: pretty;
+    animation: am-rise 1.1s 0.35s ease-out both;
+}
+
+.ctas {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    margin-top: 46px;
+    animation: am-rise 1.1s 0.55s ease-out both;
+}
+
+.primary svg {
+    color: var(--am-bg-deep);
+}
+
+.sample {
+    font-size: 14px;
+    color: var(--am-ink-dim);
+    text-decoration: none;
+    border-bottom: 1px solid var(--am-fog-2);
+    padding-bottom: 2px;
+}
+
+.sample:hover {
+    color: var(--am-ink);
+}
+
+.hint {
+    margin-top: 26px;
+    font-size: 10px;
+    letter-spacing: 1px;
+    color: var(--am-ink-ghost);
+}
+
+/* Base band */
+.band {
+    position: relative;
+    z-index: 5;
+    height: 68px;
+    padding: 0 44px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    border-top: 1px solid var(--am-fog-1);
+    background: rgba(14, 11, 32, 0.55);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+}
+
+.bandLeft {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.bandLabel {
+    font-size: 9.5px;
+    letter-spacing: 1.2px;
+    color: var(--am-ink-ghost);
+}
+
+.platforms {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.platform {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    color: var(--am-ink-dim);
+}
+
+/* Below the fold */
+.section {
+    position: relative;
+    z-index: 4;
+    width: min(680px, calc(100% - 88px));
+    margin: 84px auto 0;
+    scroll-margin-top: 40px;
+}
+
+.section:last-child {
+    padding-bottom: 96px;
+}
+
+.h2 {
+    margin: 0 0 16px;
+    font-size: clamp(30px, 3.6vw, 46px);
+    line-height: 1.05;
+    letter-spacing: -0.5px;
+    text-wrap: pretty;
+}
+
+.body {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--am-ink-dim);
+    text-wrap: pretty;
+}
+
+.steps {
+    margin: 0;
+    padding-left: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-size: 15px;
+    line-height: 1.55;
+    color: var(--am-ink-dim);
+}
+
+.steps strong {
+    color: var(--am-ink);
+    font-weight: 500;
+}
+
+.inlineLink {
+    color: var(--am-ink);
+    text-decoration: none;
+    border-bottom: 1px solid var(--am-fog-2);
+}
+
+@media (max-width: 860px) {
+    .band {
+        height: auto;
+        padding: 14px 24px;
+        flex-wrap: wrap;
+    }
+    .links a:not(:last-child) {
+        display: none;
+    }
+}

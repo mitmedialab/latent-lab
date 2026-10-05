@@ -1,0 +1,13 @@
+diff --git a/node_modules/@deck.gl/core/src/controllers/controller.ts b/node_modules/@deck.gl/core/src/controllers/controller.ts
+index 3ff4c79..a8ef921 100644
+--- a/node_modules/@deck.gl/core/src/controllers/controller.ts
++++ b/node_modules/@deck.gl/core/src/controllers/controller.ts
+@@ -127,7 +127,7 @@ export default abstract class Controller<ControllerState extends IViewState<Cont
+   abstract get ControllerState(): ConstructorOf<ControllerState>;
+   abstract get transition(): TransitionProps;
+ 
+-  // @ts-expect-error (2564) - not assigned in the constructor
++  // @ts-ignore (2564) - not assigned in the constructor
+   protected props: ControllerProps;
+   protected state: Record<string, any> = {};
+ 

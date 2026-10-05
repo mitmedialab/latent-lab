@@ -1,0 +1,832 @@
+.outerContainer {
+	position: absolute;
+	right: 12px;
+	z-index: var(--z-index-overlay);
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	width: 300px;
+	margin-bottom: 12px;
+}
+
+.wrapper {
+	display: flex;
+	border-radius: 5px;
+	border: 1px solid var(--color-border-medium);
+	background-color: var(--color-surface-transparent-light);
+	backdrop-filter: blur(10px);
+	overflow-y: auto;
+	overflow-x: hidden;
+	max-height: 200px;
+	width: 300px;
+
+	word-wrap: break-word;
+	-ms-overflow-style: none; /* IE and Edge */
+	scrollbar-width: none; /* Firefox */
+}
+  /* Hide scrollbar for Chrome, Safari and Opera */
+.wrapper::-webkit-scrollbar {
+	display: none;
+}
+
+.innerContent {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.element {
+	color: var(--color-text);
+	padding: 0.25rem;
+	margin: 0.25rem;
+	text-wrap: nowrap;
+	overflow-x: hidden;
+}
+
+.datasetHeader {
+	color: var(--color-text);
+	padding: 0.25rem;
+	margin: 0.25rem;
+	text-wrap: nowrap;
+	overflow-x: hidden;
+	font-weight: bold;
+}
+
+.categoryEntry {
+	color: var(--color-text);
+	padding: 0.25rem;
+	margin: 0.25rem;
+	margin-left: 20px;
+	text-wrap: nowrap;
+	overflow-x: hidden;
+	font-size: 0.9em;
+}
+
+.circle {
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	display: inline-block;
+	margin-right: 10px;
+	margin-left: 5px;
+	vertical-align: middle;
+}
+
+/* Drag-to-reorder rows: flex layout keeps the grip handle pinned to the
+   right edge while the label keeps its ellipsis truncation. */
+.reorderable {
+	display: flex;
+	align-items: center;
+}
+
+.reorderable .truncatedText {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.reorderable .circle {
+	flex-shrink: 0;
+}
+
+.dragHandle {
+	display: inline-flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 2px;
+	padding: 4px 5px;
+	margin-left: auto;
+	cursor: grab;
+	opacity: 0.35;
+	flex-shrink: 0;
+}
+
+.element:hover .dragHandle {
+	opacity: 0.85;
+}
+
+.dragHandle:active {
+	cursor: grabbing;
+}
+
+.dragHandleBar {
+	display: block;
+	width: 12px;
+	height: 2px;
+	border-radius: 1px;
+	background-color: var(--color-text-muted);
+}
+
+/* Row being dragged */
+.dragSource {
+	opacity: 0.4;
+}
+
+/* Row the dragged entry will take the slot of */
+.dragOverRow {
+	box-shadow: 0 -2px 0 0 var(--color-text);
+}
+
+.selectAll {
+	width: 100%;
+	display: flex;
+	align-items: stretch;
+	justify-content: flex-start;
+	padding: 10px 10px 10px 10px;
+	gap: 5px;
+	box-sizing: border-box;
+}
+
+.selectButton {
+	background-color: var(--color-surface-transparent-light);
+	color: var(--color-text);
+	padding: 2px 6px;
+	border: none;
+	border-radius: 3px;
+	font-size: 12px;
+	cursor: pointer;
+	white-space: nowrap;
+}
+
+.removeButton {
+    font-size: 10px;
+    margin-right: 5px;
+	margin-left: 5px;
+	padding: 2px 4px;
+	vertical-align: middle;
+	display: inline-block;
+	position: relative;
+	top: -1px;
+}
+
+.addTopicContainer {
+    margin-left: 7px;
+	width: 100%;
+}
+
+.refreshButton {
+
+    margin-left: 10px;
+}
+
+
+.addTopicBar {
+    position: sticky;
+    bottom: 0;
+    width: 100%;
+    background-color: var(--color-surface-transparent);
+    padding: 7px;
+    z-index: 2;
+    display: flex;
+	justify-content: space-between;
+	align-items: center;
+}
+
+
+.pendingText {
+    margin-left: 0px;
+    font-size: 10px;
+    color: rgb(255, 255, 255);
+	vertical-align: middle;
+}
+
+
+.tabBar {
+    display: flex;
+    justify-content: space-evenly;
+    background-color: var(--color-surface-transparent);
+    border-bottom: 1px solid var(--color-divider);
+    padding: 5px 0;
+    width: 100%;
+    flex-grow: 1; /* Ensures it expands fully */
+	position: relative;
+	min-width: 100%;
+}
+
+.tab {
+    flex-grow: 1;
+    flex-basis: 0; /* Ensures equal spacing */
+    text-align: center;
+    padding: 5px 10px;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    width: auto; /* Ensures full width */
+    max-width: auto;
+	white-space: nowrap;
+	color: var(--color-text);
+}
+
+.tab.active {
+    /* border-bottom: 2px solid #007bff; */
+    font-weight: bold;
+	background-color: var(--color-surface-active);
+	width: 100%;
+}
+
+.truncatedText {
+    max-width: 250px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    display: inline-block;
+    vertical-align: middle;
+}
+
+/* Search bar */
+.searchContainer {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    padding: 0 6px;
+    background-color: var(--color-surface-transparent-light);
+    border-radius: 3px;
+    gap: 5px;
+    min-width: 0;
+}
+
+.searchIcon {
+    color: var(--color-text-muted);
+    font-size: 10px;
+    flex-shrink: 0;
+}
+
+.searchInput {
+    flex: 1;
+    border: none;
+    background: transparent;
+    font-size: 12px;
+    color: var(--color-text);
+    outline: none;
+    min-width: 0;
+    padding: 0;
+}
+
+.searchInput::placeholder {
+    color: var(--color-text-placeholder);
+}
+
+.searchClear {
+    color: var(--color-text-muted);
+    font-size: 12px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.searchClear:hover {
+    color: var(--color-text-secondary);
+}
+
+/* Color By dropdown */
+.colorByRow {
+    display: flex;
+    align-items: center;
+    padding: 4px 10px 6px 10px;
+    gap: 8px;
+}
+
+.colorByLabel {
+    color: var(--color-text-muted);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.colorBySelect {
+    flex: 1;
+    background-color: var(--color-surface-transparent-light);
+    color: var(--color-text);
+    border: 1px solid var(--color-border-medium);
+    border-radius: 3px;
+    font-size: 11px;
+    padding: 2px 4px;
+    outline: none;
+    min-width: 0;
+    cursor: pointer;
+}
+
+.colorBySelect:focus {
+    border-color: var(--color-text-muted);
+}
+
+/* Gradient bar for continuous fields */
+.gradientContainer {
+    padding: 6px 10px 8px 10px;
+}
+
+.gradientBarWrapper {
+    position: relative;
+    width: 100%;
+    height: 18px;
+}
+
+.gradientBar {
+    position: absolute;
+    top: 3px;
+    left: 0;
+    right: 0;
+    height: 12px;
+    border-radius: 3px;
+}
+
+.gradientLabels {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    font-size: 10px;
+    color: var(--color-text-muted);
+    margin-top: 2px;
+}
+
+.gradientLabels > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 45%;
+}
+
+.rangeResetButton {
+    background: transparent;
+    color: var(--color-text-muted);
+    border: 1px solid var(--color-border-medium);
+    border-radius: 3px;
+    font-size: 9px;
+    padding: 0 5px;
+    line-height: 14px;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.rangeResetButton:hover {
+    color: var(--color-text);
+    border-color: var(--color-text-muted);
+}
+
+/* Dual-handle slider overlaid on the gradient bar.
+   Two stacked range inputs share the same track; only their thumbs are
+   visible/interactive so the gradient underneath remains the visual reference. */
+.rangeSlider {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 18px;
+    pointer-events: none;
+}
+
+.rangeInput {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 18px;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    pointer-events: none;
+    -webkit-appearance: none;
+    appearance: none;
+    outline: none;
+}
+
+.rangeInput::-webkit-slider-runnable-track {
+    background: transparent;
+    border: none;
+    height: 18px;
+}
+
+.rangeInput::-moz-range-track {
+    background: transparent;
+    border: none;
+    height: 18px;
+}
+
+.rangeInput::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    pointer-events: auto;
+    width: 10px;
+    height: 18px;
+    background-color: var(--color-surface, #fff);
+    border: 2px solid var(--color-text, #222);
+    border-radius: 2px;
+    cursor: ew-resize;
+    box-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
+}
+
+.rangeInput::-moz-range-thumb {
+    pointer-events: auto;
+    width: 10px;
+    height: 18px;
+    background-color: var(--color-surface, #fff);
+    border: 2px solid var(--color-text, #222);
+    border-radius: 2px;
+    cursor: ew-resize;
+    box-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
+}
+
+.rangeInput:focus::-webkit-slider-thumb {
+    border-color: var(--color-text, #fff);
+    box-shadow: 0 0 0 2px var(--color-surface-active, rgba(255, 255, 255, 0.3));
+}
+
+.rangeInput:focus::-moz-range-thumb {
+    border-color: var(--color-text, #fff);
+    box-shadow: 0 0 0 2px var(--color-surface-active, rgba(255, 255, 255, 0.3));
+}
+
+/* Size By panel */
+.sizeByWrapper {
+    display: flex;
+    border-radius: 5px;
+    border: 1px solid var(--color-border-medium);
+    background-color: var(--color-surface-transparent-light);
+    backdrop-filter: blur(10px);
+    width: 300px;
+    word-wrap: break-word;
+}
+
+.sizeIndicator {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-around;
+    padding: 6px 10px 8px 10px;
+    gap: 4px;
+}
+
+.sizeIndicatorItem {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+    flex: 1;
+}
+
+.sizeCircle {
+    border-radius: 50%;
+    background-color: var(--color-text-muted);
+    flex-shrink: 0;
+}
+
+.sizeLabel {
+    font-size: 9px;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 60px;
+    text-align: center;
+}
+
+/* Collapsible header styles for mobile */
+.collapsibleHeader {
+    cursor: pointer;
+    user-select: none;
+}
+
+.collapseIcon {
+    display: flex;
+    align-items: center;
+    color: var(--color-text-muted);
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+/* Mobile landscape responsive styles */
+@media (max-width: 1024px) and (hover: none) and (orientation: landscape) {
+    .outerContainer {
+        width: 220px;
+        right: 8px;
+        gap: 6px;
+    }
+
+    .wrapper {
+        width: 220px;
+        max-height: 120px;
+    }
+
+    .sizeByWrapper {
+        width: 220px;
+    }
+
+    .element {
+        font-size: 10px;
+        padding: 0.1rem 0.2rem;
+        margin: 0.1rem 0.2rem;
+    }
+
+    .datasetHeader {
+        font-size: 10px;
+        padding: 0.1rem 0.2rem;
+        margin: 0.1rem 0.2rem;
+    }
+
+    .categoryEntry {
+        font-size: 9px;
+        padding: 0.1rem 0.2rem;
+        margin: 0.1rem 0.2rem;
+        margin-left: 12px;
+    }
+
+    .truncatedText {
+        max-width: 140px;
+        font-size: 10px;
+    }
+
+    .circle {
+        width: 10px;
+        height: 10px;
+        margin-right: 4px;
+        margin-left: 2px;
+    }
+
+    .selectAll {
+        padding: 5px 6px;
+        gap: 4px;
+    }
+
+    .selectButton {
+        font-size: 10px;
+        padding: 1px 4px;
+    }
+
+    .tab {
+        font-size: 11px;
+        padding: 3px 6px;
+    }
+
+    .colorByRow {
+        padding: 3px 6px 4px 6px;
+        gap: 5px;
+    }
+
+    .colorByLabel {
+        font-size: 10px;
+    }
+
+    .colorBySelect {
+        font-size: 10px;
+        padding: 1px 3px;
+    }
+
+    .sizeLabel {
+        font-size: 8px;
+    }
+
+    .searchInput {
+        font-size: 10px;
+    }
+
+    .searchIcon {
+        font-size: 9px;
+    }
+
+    .gradientLabels {
+        font-size: 9px;
+    }
+}
+
+/* The brand glyph beside a platform row (Algorithmic Mirror only). */
+.platformGlyph {
+	display: inline-flex;
+	align-items: center;
+	flex-shrink: 0;
+	margin-right: 6px;
+	vertical-align: middle;
+}
+
+/* Caption above the platform rows (Algorithmic Mirror only). */
+.legendCaption {
+	padding: 0 12px 4px;
+	font-size: 10px;
+	color: var(--color-text-muted);
+}
+
+/* =====================================================
+   Algorithmic Mirror (ADR-074): the handoff's legend card — glass, a mono
+   eyebrow for "colour by", pill controls, 8px swatches glowing in their own
+   hue (`--dot`, set inline per row), platform glyphs beside the platform
+   rows, and the `dot colour = platform` caption.
+   ===================================================== */
+:global(html[data-brand='mirror']) .wrapper,
+:global(html[data-brand='mirror']) .sizeByWrapper {
+	background-color: rgba(14, 11, 32, 0.7);
+	-webkit-backdrop-filter: blur(10px);
+	backdrop-filter: blur(10px);
+	border: 1px solid var(--am-fog-1);
+	border-radius: 9px;
+	font-family: var(--am-sans);
+}
+
+:global(html[data-brand='mirror']) .colorByRow {
+	padding: 10px 12px 4px;
+	gap: 10px;
+}
+
+:global(html[data-brand='mirror']) .colorByLabel {
+	font-family: var(--am-mono);
+	font-size: 9px;
+	letter-spacing: 1px;
+	text-transform: uppercase;
+	color: var(--am-ink-ghost);
+}
+
+:global(html[data-brand='mirror']) .colorBySelect {
+	padding: 3px 8px;
+	background-color: transparent;
+	border: 1px solid var(--am-fog-1);
+	border-radius: 999px;
+	font-family: var(--am-sans);
+	font-size: 11.5px;
+	color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .colorBySelect:focus {
+	border-color: var(--am-fog-2);
+}
+
+:global(html[data-brand='mirror']) .selectAll {
+	padding: 6px 12px 8px;
+}
+
+:global(html[data-brand='mirror']) .selectButton {
+	padding: 3px 9px;
+	background-color: transparent;
+	border: 1px solid var(--am-fog-1);
+	border-radius: 999px;
+	font-family: var(--am-mono);
+	font-size: 9px;
+	letter-spacing: 0.8px;
+	text-transform: uppercase;
+	color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .selectButton:hover {
+	background-color: transparent;
+	border-color: var(--am-fog-2);
+	border-radius: 999px;
+	color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .searchContainer {
+	padding: 0 9px;
+	background-color: transparent;
+	border: 1px solid var(--am-fog-1);
+	border-radius: 999px;
+}
+
+:global(html[data-brand='mirror']) .searchIcon {
+	color: var(--am-ink-ghost);
+}
+
+:global(html[data-brand='mirror']) .searchInput {
+	font-family: var(--am-sans);
+	font-size: 11.5px;
+	color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .searchInput::placeholder {
+	color: var(--am-ink-ghost);
+}
+
+:global(html[data-brand='mirror']) .legendCaption {
+	padding: 0 12px 6px;
+	font-family: var(--am-mono);
+	font-size: 8.5px;
+	letter-spacing: 1px;
+	text-transform: uppercase;
+	color: var(--am-ink-ghost);
+}
+
+:global(html[data-brand='mirror']) .element,
+:global(html[data-brand='mirror']) .categoryEntry {
+	display: flex;
+	align-items: center;
+	padding: 3px 0;
+	margin: 0 12px;
+	font-size: 12px;
+	color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .categoryEntry {
+	margin-left: 24px;
+	font-size: 11.5px;
+}
+
+:global(html[data-brand='mirror']) .element:hover,
+:global(html[data-brand='mirror']) .categoryEntry:hover {
+	color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .datasetHeader {
+	margin: 4px 12px 0;
+	padding: 3px 0;
+	font-family: var(--am-mono);
+	font-size: 9.5px;
+	font-weight: 400;
+	letter-spacing: 1.2px;
+	text-transform: uppercase;
+	color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .circle {
+	width: 8px;
+	height: 8px;
+	margin: 0 9px 0 1px;
+	flex-shrink: 0;
+	box-shadow: 0 0 6px var(--dot, transparent);
+}
+
+:global(html[data-brand='mirror']) .truncatedText {
+	max-width: 210px;
+}
+
+:global(html[data-brand='mirror']) .dragHandleBar {
+	background-color: var(--am-fog-2);
+}
+
+:global(html[data-brand='mirror']) .dragOverRow {
+	box-shadow: 0 -1px 0 0 var(--am-fog-3);
+}
+
+:global(html[data-brand='mirror']) .removeButton {
+	background-color: transparent;
+	border: 1px solid var(--am-fog-1);
+	border-radius: 999px;
+	color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .removeButton:hover {
+	background-color: transparent;
+	border-color: var(--am-fog-2);
+	color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .pendingText {
+	font-family: var(--am-mono);
+	font-size: 9px;
+	letter-spacing: 0.6px;
+	color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .addTopicBar {
+	background-color: rgba(14, 11, 32, 0.85);
+}
+
+:global(html[data-brand='mirror']) .tabBar {
+	background-color: transparent;
+	border-bottom: 1px solid var(--am-fog-1);
+}
+
+:global(html[data-brand='mirror']) .tab {
+	font-family: var(--am-mono);
+	font-size: 9.5px;
+	letter-spacing: 1px;
+	text-transform: uppercase;
+	color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .tab.active {
+	background-color: transparent;
+	border-bottom: 1px solid var(--am-ink);
+	font-weight: 400;
+	color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .gradientLabels,
+:global(html[data-brand='mirror']) .sizeLabel {
+	font-family: var(--am-mono);
+	font-size: 9px;
+	letter-spacing: 0.5px;
+	color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .rangeResetButton {
+	border: 1px solid var(--am-fog-1);
+	border-radius: 999px;
+	font-family: var(--am-mono);
+	font-size: 8.5px;
+	letter-spacing: 0.6px;
+	text-transform: uppercase;
+	color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .rangeResetButton:hover {
+	border-color: var(--am-fog-2);
+	color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .rangeInput::-webkit-slider-thumb {
+	background-color: var(--am-ink);
+	border: 1px solid var(--am-bg-deep);
+	box-shadow: 0 0 6px var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .rangeInput::-moz-range-thumb {
+	background-color: var(--am-ink);
+	border: 1px solid var(--am-bg-deep);
+	box-shadow: 0 0 6px var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .sizeCircle {
+	background-color: var(--am-ink-faint);
+}

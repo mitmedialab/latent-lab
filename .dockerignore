@@ -1,0 +1,17 @@
+# Most services build with `context: .`, so these patterns are recursive.
+.git
+.vscode
+.DS_Store
+**/node_modules
+**/__pycache__
+**/venv
+**/.venv
+**/.env
+**/.env.*
+_env
+**/credentials.json
+app_server/thumbnails/*
+app_server/reducers/*
+processing_server/tmp/*
+tmp
+client/.next

@@ -1,0 +1,724 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Latent Lab — Architecture</title>
+</head>
+<body>
+<style>
+  :root {
+    --bg: #f6f6fa;
+    --canvas-bg: #fbfbfd;
+    --grid: #e4e4ee;
+    --surface: #ffffff;
+    --surface2: #f2f2f7;
+    --ink: #1d1e27;
+    --muted: #5d5f70;
+    --faint: #8f92a3;
+    --line: #e0e1ea;
+    --accent: #6c5bd4;
+
+    --edge-rest: #7a7d90;
+    --edge-ws: #3e6fd0;
+    --edge-int: #a8abbb;
+    --vol-outer: #b9bcc9;
+
+    --r-client: #3e9e62;
+    --r-app: #d09324;
+    --r-proc: #d0523c;
+    --r-parser: #cf58b4;
+    --r-db: #7c5ce8;
+    --r-bucket: #5f7086;
+    --r-vol: #6d7482;
+    --r-ai: #4a5568;
+    --r-out: #8a8fa0;
+    --r-door: #2aa39b; --r-v2: #147fc2;
+
+    --badge-bg: #1d1e27;
+    --badge-ink: #ffffff;
+
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "Noto Sans Mono", "DejaVu Sans Mono", monospace;
+    --sans: "Avenir Next", "Segoe UI Variable Text", "Segoe UI", "Noto Sans", system-ui, -apple-system, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #131419; --canvas-bg: #17181f; --grid: #23242e;
+      --surface: #1e2029; --surface2: #262834;
+      --ink: #e9e9f0; --muted: #a6a8b8; --faint: #6e7182; --line: #30323e;
+      --accent: #9d8ff2;
+      --edge-rest: #8e91a4; --edge-ws: #6f96e8; --edge-int: #5c5f6e; --vol-outer: #4c4f5c;
+      --r-client: #4fbe7c; --r-app: #e0a93e; --r-proc: #e06a52; --r-parser: #e070c8;
+      --r-db: #9d82f4; --r-bucket: #8296ad; --r-vol: #8b93a3; --r-ai: #93a2b8; --r-out: #7d8294;
+      --r-door: #3cbcb3; --r-v2: #55aee8;
+      --badge-bg: #e9e9f0; --badge-ink: #17181f;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #131419; --canvas-bg: #17181f; --grid: #23242e;
+    --surface: #1e2029; --surface2: #262834;
+    --ink: #e9e9f0; --muted: #a6a8b8; --faint: #6e7182; --line: #30323e;
+    --accent: #9d8ff2;
+    --edge-rest: #8e91a4; --edge-ws: #6f96e8; --edge-int: #5c5f6e; --vol-outer: #4c4f5c;
+    --r-client: #4fbe7c; --r-app: #e0a93e; --r-proc: #e06a52; --r-parser: #e070c8;
+    --r-db: #9d82f4; --r-bucket: #8296ad; --r-vol: #8b93a3; --r-ai: #93a2b8; --r-out: #7d8294;
+    --r-door: #3cbcb3; --r-v2: #55aee8;
+    --badge-bg: #e9e9f0; --badge-ink: #17181f;
+  }
+  :root[data-theme="light"] {
+    --bg: #f6f6fa; --canvas-bg: #fbfbfd; --grid: #e4e4ee;
+    --surface: #ffffff; --surface2: #f2f2f7;
+    --ink: #1d1e27; --muted: #5d5f70; --faint: #8f92a3; --line: #e0e1ea;
+    --accent: #6c5bd4;
+    --edge-rest: #7a7d90; --edge-ws: #3e6fd0; --edge-int: #a8abbb; --vol-outer: #b9bcc9;
+    --r-client: #3e9e62; --r-app: #d09324; --r-proc: #d0523c; --r-parser: #cf58b4;
+    --r-db: #7c5ce8; --r-bucket: #5f7086; --r-vol: #6d7482; --r-ai: #4a5568; --r-out: #8a8fa0;
+    --r-door: #2aa39b; --r-v2: #147fc2;
+    --badge-bg: #1d1e27; --badge-ink: #ffffff;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: var(--sans); font-size: 14px; line-height: 1.45;
+    padding: 0 0 80px;
+  }
+
+  header.masthead {
+    max-width: 1560px; margin: 0 auto; padding: 30px 24px 16px;
+    display: flex; flex-wrap: wrap; align-items: flex-end; gap: 18px 40px; justify-content: space-between;
+  }
+  .title-block .eyebrow {
+    font-size: 11px; letter-spacing: .16em; text-transform: uppercase;
+    color: var(--accent); font-weight: 650; margin-bottom: 6px;
+  }
+  h1 { font-size: 26px; font-weight: 650; letter-spacing: -.02em; margin: 0 0 4px; }
+  .subtitle { color: var(--muted); font-size: 14px; margin: 0; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; padding-bottom: 4px; }
+  .legend span { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .lsw { width: 30px; flex: none; }
+  .lsw svg { display: block; }
+
+  .canvas-wrap { overflow-x: auto; padding: 0 24px; }
+  .canvas {
+    position: relative; width: 1540px; margin: 0 auto;
+    background: var(--canvas-bg);
+    background-image: radial-gradient(circle, var(--grid) 1px, transparent 1.2px);
+    background-size: 24px 24px;
+    border: 1px solid var(--line); border-radius: 16px;
+    padding: 22px 24px 30px;
+  }
+  #wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+
+  .band { position: relative; z-index: 2; }
+  .band-label {
+    font-size: 10.5px; letter-spacing: .17em; text-transform: uppercase; font-weight: 700;
+    color: var(--faint); margin: 0 0 10px 2px;
+  }
+  .band-row { display: flex; gap: 20px; align-items: flex-start; }
+
+  .gap-doors { height: 66px; }
+  .gap-state { height: 140px; }
+
+  /* ---------- nodes ---------- */
+  .node {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 11px;
+    border-top: 3px solid var(--rc, var(--faint));
+    box-shadow: 0 1px 2px rgba(20,21,32,.05);
+    transition: opacity .15s ease;
+    position: relative;
+  }
+  .node-head { padding: 9px 13px 7px; }
+  .node-head h2 { font-size: 14.5px; font-weight: 650; letter-spacing: -.01em; margin: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .node-head .port { font-family: var(--mono); font-size: 10.5px; color: var(--faint); font-weight: 400; }
+  .node-head .tag { font-size: 10.5px; color: var(--muted); }
+  .node-body { padding: 2px 13px 11px; }
+
+  .grp { padding: 6px 0 2px; }
+  .grp + .grp { border-top: 1px solid var(--line); }
+  .grp-label {
+    font-size: 9.5px; letter-spacing: .13em; text-transform: uppercase; font-weight: 700;
+    color: var(--rc, var(--faint)); margin-bottom: 3px; display: flex; align-items: center; gap: 6px;
+  }
+  .grp p { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+  .grp p b { color: var(--ink); font-weight: 600; }
+  .m { font-family: var(--mono); font-size: 10.5px; color: var(--ink); background: var(--surface2); border-radius: 3px; padding: 0 4px; white-space: nowrap; }
+  .dim-m { color: var(--muted); background: none; padding: 0; }
+  .fn { font-size: 10px; color: var(--faint); margin-top: 4px; }
+
+  /* doors */
+  .door { flex: 1 1 0; border-radius: 10px; border-top-width: 3px; --rc: var(--r-door); }
+  .door .node-head { padding: 8px 12px 5px; }
+  .door .node-head h2 { font-size: 12.5px; }
+  .door .node-body { padding: 0 12px 9px; }
+  .door p { margin: 0; font-size: 10.5px; color: var(--muted); line-height: 1.45; }
+  .authchip {
+    display: inline-block; margin-top: 6px;
+    font-family: var(--mono); font-size: 9.5px; color: var(--r-door);
+    border: 1px solid color-mix(in srgb, var(--r-door) 45%, transparent);
+    background: color-mix(in srgb, var(--r-door) 8%, transparent);
+    border-radius: 999px; padding: 1.5px 8px;
+  }
+
+  /* pipeline steps */
+  ol.steps { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; }
+  ol.steps li {
+    display: flex; align-items: center; gap: 7px;
+    font-size: 10.8px; color: var(--ink);
+    background: var(--surface2); border: 1px solid var(--line); border-radius: 6px;
+    padding: 3px 8px;
+  }
+  ol.steps li .n { font-family: var(--mono); font-size: 9.5px; color: var(--faint); width: 14px; text-align: right; flex: none; }
+  ol.steps li.dashed { border-style: dashed; border-color: color-mix(in srgb, var(--r-proc) 55%, transparent); background: transparent; }
+  ol.steps li.dashed .n { color: var(--r-proc); }
+
+  .engine {
+    border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--surface2) 55%, transparent);
+    padding: 7px 10px 9px; margin-top: 8px;
+  }
+  .engine:first-child { margin-top: 2px; }
+  .engine .grp-label { margin-bottom: 4px; }
+  .engine p { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.5; }
+  .engine { transition: opacity .15s ease; }
+  .engine.v2 {
+    border-color: color-mix(in srgb, var(--r-v2) 50%, transparent);
+    background: color-mix(in srgb, var(--r-v2) 6%, transparent);
+  }
+  .engine.v2 ol.steps li { border-color: color-mix(in srgb, var(--r-v2) 40%, transparent); }
+  .engine.v2 ol.steps li .n { color: var(--r-v2); }
+  .v2pill {
+    display: inline-block;
+    font-family: var(--mono); font-size: 9.5px; font-weight: 400; color: var(--r-v2);
+    border: 1px solid color-mix(in srgb, var(--r-v2) 45%, transparent);
+    background: color-mix(in srgb, var(--r-v2) 8%, transparent);
+    border-radius: 999px; padding: 1.5px 8px;
+    text-transform: none; letter-spacing: 0;
+  }
+  ol.steps.dag { grid-template-columns: repeat(4, 1fr); }
+  ol.steps.dag li .n { width: 8px; }
+
+  .badge-inline {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 15px; height: 15px; border-radius: 50%;
+    background: var(--badge-bg); color: var(--badge-ink);
+    font-size: 9.5px; font-weight: 700; font-family: var(--mono);
+    vertical-align: -2px;
+  }
+
+  /* ---------- edges ---------- */
+  .edge path.core { fill: none; stroke-linecap: round; }
+  .edge.rest path.core  { stroke: var(--edge-rest); stroke-width: 1.6; }
+  .edge.rest.thick path.core { stroke-width: 2.4; }
+  .edge.rest.thin path.core { stroke-width: 1.2; }
+  .edge.ws path.core    { stroke: var(--edge-ws); stroke-width: 2.2; stroke-dasharray: 7 5; }
+  .edge.int path.core   { stroke: var(--edge-int); stroke-width: 1.8; stroke-dasharray: 2 5; }
+  .edge.vol path.under  { fill: none; stroke: var(--vol-outer); stroke-width: 6; stroke-linecap: round; }
+  .edge.vol path.core   { stroke: var(--canvas-bg); stroke-width: 2.6; }
+  .edge text {
+    font-family: var(--mono); font-size: 10px; fill: var(--muted);
+    paint-order: stroke; stroke: var(--canvas-bg); stroke-width: 4px; stroke-linejoin: round;
+  }
+  .edge.ws text { fill: var(--edge-ws); font-weight: 600; }
+  .edge { transition: opacity .15s ease; }
+  .canvas.focused .edge { opacity: .1; }
+  .canvas.focused .edge.hot { opacity: 1; }
+  .canvas.focused .node { opacity: .3; }
+  .canvas.focused .node.hot { opacity: 1; }
+  /* nested [data-node] cards (the v2 engine): keep the parent node legible and
+     dim sibling cards instead — a spotlight on the lane */
+  .canvas.focused .node:not(.hot):has(.engine.hot) { opacity: 1; }
+  .canvas.focused .node:not(.hot):has(.engine.hot) .engine:not(.hot) { opacity: .35; }
+  .ebadge circle { fill: var(--badge-bg); }
+  .ebadge text { fill: var(--badge-ink); stroke: none; font: 700 10px var(--mono); text-anchor: middle; }
+  @media (prefers-reduced-motion: reduce) {
+    .edge, .node { transition: none; }
+  }
+
+  /* ---------- below canvas ---------- */
+  .below { max-width: 1560px; margin: 0 auto; padding: 0 24px; }
+
+  .flowstrip {
+    display: flex; flex-wrap: wrap; gap: 6px 4px; align-items: center;
+    margin: 18px auto 0; font-size: 12px; color: var(--muted);
+  }
+  .flowstrip .fstep { display: inline-flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 3px 11px 3px 5px; white-space: nowrap; }
+  .flowstrip .fsep { color: var(--faint); padding: 0 2px; }
+  .fstep .badge-inline { width: 16px; height: 16px; }
+  .flowstrip.v2flow { margin-top: 8px; }
+  .flowstrip.v2flow .fstep { border-color: color-mix(in srgb, var(--r-v2) 40%, transparent); padding: 3px 11px; }
+
+  section.matrix { margin-top: 34px; }
+  section.matrix h3 { font-size: 16px; font-weight: 650; letter-spacing: -.01em; margin: 0 0 4px; }
+  section.matrix .punch { color: var(--muted); font-size: 13px; margin: 0 0 12px; max-width: 90ch; }
+  section.matrix .punch b { color: var(--ink); }
+  .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; min-width: 980px; }
+  th, td { text-align: left; padding: 6px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--faint); background: var(--surface2); font-weight: 700; }
+  th.em, td.em { border-left: 2px solid var(--line); }
+  tr:last-child td { border-bottom: none; }
+  td { color: var(--muted); }
+  td b { color: var(--ink); font-weight: 600; }
+  td.rowlabel { font-weight: 600; color: var(--ink); }
+
+  footer { max-width: 1560px; margin: 26px auto 0; padding: 0 24px; font-size: 11.5px; color: var(--faint); }
+</style>
+
+<header class="masthead">
+  <div class="title-block">
+    <div class="eyebrow">verified against source</div>
+    <h1>Latent Lab — System Architecture</h1>
+    <p class="subtitle">One codebase, two embodiments, six ways in — two engines: the legacy 12-step pipeline by default, v2 opt-in per dataset. Hover any service to isolate its connections.</p>
+  </div>
+  <div class="legend">
+    <span><span class="lsw"><svg width="30" height="6"><line x1="0" y1="3" x2="30" y2="3" stroke="var(--edge-rest)" stroke-width="1.8"/></svg></span>REST / HTTP</span>
+    <span><span class="lsw"><svg width="30" height="6"><line x1="0" y1="3" x2="30" y2="3" stroke="var(--edge-ws)" stroke-width="2.2" stroke-dasharray="7 5"/></svg></span>WebSocket :8765</span>
+    <span><span class="lsw"><svg width="30" height="6"><line x1="0" y1="3" x2="30" y2="3" stroke="var(--edge-int)" stroke-width="2" stroke-dasharray="2 5"/></svg></span>internal HTTP :8766</span>
+    <span><span class="lsw"><svg width="30" height="8"><line x1="0" y1="4" x2="30" y2="4" stroke="var(--vol-outer)" stroke-width="6" stroke-linecap="round"/><line x1="2" y1="4" x2="28" y2="4" stroke="var(--canvas-bg)" stroke-width="2.6"/></svg></span>shared disk volume</span>
+    <span><span class="badge-inline">1</span>&nbsp;hero flow: upload → map</span>
+    <span><span class="v2pill">v2</span>&nbsp;opt-in engine plane</span>
+  </div>
+</header>
+
+<div class="canvas-wrap">
+<div class="canvas" id="canvas">
+  <svg id="wires"></svg>
+
+  <!-- ============ BAND 1 · SURFACES ============ -->
+  <div class="band">
+    <div class="band-label">Surfaces — every way in, labeled with its credential</div>
+    <div class="band-row">
+      <div class="node door" data-node="s-browser">
+        <div class="node-head"><h2>Browser</h2></div>
+        <div class="node-body"><p>Humans on the web app — upload, explore, administer.</p>
+          <span class="authchip">NextAuth cookie</span></div>
+      </div>
+      <div class="node door" data-node="s-embed">
+        <div class="node-head"><h2>Partner iframe</h2></div>
+        <div class="node-body"><p>SaaS partners embed the map; CSP <span class="m dim-m">frame-ancestors</span> per route.</p>
+          <span class="authchip">RS256 JWT → tenant-exchange</span></div>
+      </div>
+      <div class="node door" data-node="s-agents">
+        <div class="node-head"><h2>Agents &amp; scripts</h2></div>
+        <div class="node-body"><p>MCP server (19 tools), REST SDK, <span class="m dim-m">GET /</span> discovery manifest.</p>
+          <span class="authchip">Bearer lk_live_ · device-code</span></div>
+      </div>
+      <div class="node door" data-node="s-push">
+        <div class="node-head"><h2>Partner push</h2></div>
+        <div class="node-body"><p>Tenant backends ship JSONL batches — may carry their own embeddings.</p>
+          <span class="authchip">HMAC X-Tenant-Signature-256</span></div>
+      </div>
+      <div class="node door" data-node="s-webhooks">
+        <div class="node-head"><h2>Source webhooks</h2></div>
+        <div class="node-body"><p>GitHub push events trigger sync; verified even while paused.</p>
+          <span class="authchip">HMAC X-Hub-Signature-256</span></div>
+      </div>
+      <div class="node door" data-node="s-datasrc">
+        <div class="node-head"><h2>External data</h2></div>
+        <div class="node-body"><p>Git repos, Google Drive (OAuth popup), Sheets, watched local folders.</p>
+          <span class="authchip">pulled on sync by adapters</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="gap-doors"></div>
+
+  <!-- ============ BAND 2 · CORE RUNTIME ============ -->
+  <div class="band" id="band-core">
+    <div class="band-label">Core runtime</div>
+    <div class="band-row">
+
+      <div class="node" data-node="client" style="--rc: var(--r-client); width: 296px; flex: none;">
+        <div class="node-head"><h2>Client <span class="port">Next.js · :3000</span></h2></div>
+        <div class="node-body">
+          <div class="grp"><div class="grp-label">Explore <span class="badge-inline">8</span></div>
+            <p>Map (deck.gl) · Search · Metadata filters · Summarize · Timeline* · Selection*</p></div>
+          <div class="grp"><div class="grp-label">Transform</div>
+            <p>Projection Transform (axes · grid · concepts) · Add Comparative Dataset · re-run UMAP <b>via WS</b></p></div>
+          <div class="grp"><div class="grp-label">Create &amp; ask</div>
+            <p>Upload (CSV / Sheet / folder / live) · Synthesis Workbench · Qa chat (SSE)</p></div>
+          <div class="grp"><div class="grp-label">Account &amp; embed</div>
+            <p><span class="m">/account</span> API keys · <span class="m">/device</span> approve · <span class="m">/embed</span> iframe SSO · session telemetry</p></div>
+          <p class="fn">* pure client-side — GPU filter &amp; stores, no server call</p>
+          <p class="fn">zero v2 code — v2 datasets arrive through the same wire shapes, ids offset +10¹²</p>
+        </div>
+      </div>
+
+      <div class="node" data-node="appserver" style="--rc: var(--r-app); width: 356px; flex: none;">
+        <div class="node-head"><h2>App Server <span class="port">FastAPI · :8000</span></h2></div>
+        <div class="node-body">
+          <div class="grp"><div class="grp-label">Auth · the only versioned tree</div>
+            <p><span class="m">/v1/auth/*</span> login · me · api-keys · device/* · gdrive/* · tenant-exchange</p></div>
+          <div class="grp"><div class="grp-label">The dataset resource — ~40 nested routes</div>
+            <p><span class="m">/dataset/{id}/…</span> data · topics · metadata · settings · search · keyword-search · summarize · <b>qa-agent(-stream)</b> · <b>generate</b> · concepts* · lapjv · grid-topic-assignment · source · sync-now · reprocess · append · cluster-labels · progress</p></div>
+          <div class="grp"><div class="grp-label" style="--rc: var(--r-v2)">v2 — same doors, new engine</div>
+            <p><span class="m">/v2/dataset/{id}/search</span> pgvector ANN · <span class="m">/v2/…/projections</span> + <span class="m">/promote</span> · <span class="m">/v2/…/topics/tree</span> · <span class="m">/v2/topics/search</span> · <b>serving_v2</b> — reroutes ~10 legacy reads to v2 tables · wire id = item.id + 10¹²</p></div>
+          <div class="grp"><div class="grp-label">Ingest &amp; sources</div>
+            <p><span class="m">/upload/*</span> · <span class="m">/create-live(-url)-dataset</span> · <span class="m">/tenants/{slug}/sources/*</span> · <span class="m">/webhooks/source/{id}</span></p></div>
+          <div class="grp"><div class="grp-label">Platform</div>
+            <p><span class="m">/manipulate/{id}</span> · <span class="m">/timeseries/{id}</span> · <span class="m">/system-settings</span> · model catalogs · <span class="m">GET /</span> manifest · <span class="m">/telemetry-events</span></p></div>
+        </div>
+      </div>
+
+      <div class="node" data-node="processing" style="--rc: var(--r-proc); width: 470px; flex: none;">
+        <div class="node-head"><h2>Processing Server <span class="port">python · :8765 ws · :8766 http</span><span class="tag">three legacy engines · one opt-in</span></h2></div>
+        <div class="node-body">
+          <div class="engine"><div class="grp-label" style="--rc: var(--r-proc)">Realtime &amp; control</div>
+            <p>WebSocket server <span class="m">:8765</span> · HTTP <span class="m">:8766</span> (progress · sync-now · stop-watching) · <b>ParallelDatasetProcessor</b> queue <span class="badge-inline">3</span> · concept-projection jobs · <b>v2 event watcher</b> — polls <span class="m">dataset_event_seq</span> → <span class="m dim-m">data_updated</span></p></div>
+          <div class="engine"><div class="grp-label" style="--rc: var(--r-proc)">Pipeline — 12 steps · default <span class="badge-inline">4</span></div>
+            <ol class="steps">
+              <li><span class="n">1</span>Initializing</li>
+              <li class="dashed"><span class="n">7</span>Process Topics †</li>
+              <li><span class="n">2</span>Downloading Data</li>
+              <li><span class="n">8</span>Storing Data</li>
+              <li><span class="n">3</span>Creating Date Parser</li>
+              <li><span class="n">9</span>Generating Thumbnails</li>
+              <li><span class="n">4</span>Converting Data</li>
+              <li><span class="n">10</span>Creating Reducer (UMAP)</li>
+              <li><span class="n">5</span>Generating Embeddings</li>
+              <li><span class="n">11</span>Clustering</li>
+
+              <li class="dashed"><span class="n">6</span>Extract Topics †</li>
+              <li><span class="n">12</span>Finalizing</li>
+            </ol>
+            <p class="fn">† depends on topic mode (default <span class="m dim-m">top_down + hdbscan</span>): bottom-up extracts <i>inside</i> step 5 then runs 7; top-down skips 7 and runs 6 <i>after</i> Clustering. Incremental runs reuse the reducer &amp; assign to existing clusters. The pending poller skips <span class="m dim-m">engine="v2"</span> datasets.</p></div>
+          <div class="engine v2" data-node="v2"><div class="grp-label" style="--rc: var(--r-v2)">v2 engine — opt-in <span class="v2pill">settings.engine="v2"</span></div>
+            <p><b>Job queue in Postgres</b> — <span class="m">job</span> table · claim <span class="m dim-m">FOR UPDATE SKIP LOCKED</span> · content-key dedupe · <span class="m dim-m">depends_on</span> gating · backoff + heartbeat leases · <b>WorkerPool</b> spawns OS worker processes (<span class="m dim-m">LATENTLAB_JOB_WORKERS</span> — 1 in every Docker stack) · 17 job kinds</p>
+            <ol class="steps dag">
+              <li><span class="n">1</span>parse</li>
+              <li><span class="n">2</span>chunk</li>
+              <li><span class="n">3</span>embed</li>
+              <li><span class="n">4</span>item_embed</li>
+            </ol>
+            <p class="fn">per-item ingest DAG · content-keyed checkpoints · vector reuse by chunk hash · provided-vector "whole" lane (push + migration) · five doors behind the flag: CSV/Sheet · git · Drive · push · local folder</p>
+            <p><b>Projections</b> — generational: pca default · umap → <span class="m dim-m">model.pkl</span> · drift ≥ 0.5 → refit build (Procrustes-aligned) · explicit promote · retention 2 gens / 90 d · <b>Topics P5</b> — one schema, three producers (bottom-up H1–H4 · top-down mid-dim k-means · user) + persisted depth tree</p>
+            <p class="fn"><span class="m dim-m">make migrate-v2</span>: migrate_dataset → migrate_finalize (atomic cutover · rollback = unset flag) · refuses: /append · convergence · no Docling / author-chunk lanes yet · ADR-068..072</p>
+          </div>
+          <div class="engine"><div class="grp-label" style="--rc: var(--r-proc)">Live sync</div>
+            <p><b>MultiWatcher</b> (local folders, 30s reconcile) · <b>LiveSourceWatcher</b> (ticks · webhook nudges · honors <span class="m dim-m">sync_paused</span>) — adapters: <b>git</b> (blame author-chunking) · <b>gdrive</b> (Drive mirror) · <b>push</b> (partner push drain)</p></div>
+        </div>
+      </div>
+
+      <div class="node" data-node="parser" style="--rc: var(--r-parser); width: 296px; flex: none;">
+        <div class="node-head"><h2>File Parser <span class="port">:8085 · optional</span></h2></div>
+        <div class="node-body">
+          <div class="grp"><div class="grp-label">Endpoints</div>
+            <p><span class="m">/parse-batch(-stream)</span> · <span class="m">/parse-and-embed</span> · <span class="m">/embed-image(-batch)</span> · <span class="m">/images/*</span></p></div>
+          <div class="grp"><div class="grp-label">Engines</div>
+            <p>Docling (custom fork) for PDF/DOCX/PPTX · <b>MLX SmolVLM</b> captioning (macOS only) · <b>nomic-embed-vision</b> (PyTorch MPS / CUDA / CPU)</p></div>
+          <div class="grp"><div class="grp-label">Runs as</div>
+            <p>native macOS (MPS/MLX) · Docker CPU · Cloud Run GPU (OIDC) — gated by <span class="m dim-m">OCR_PARSING</span>; called <b>only</b> by the processing server</p></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="gap-state"></div>
+
+  <!-- ============ BAND 3 · STATE & MODELS ============ -->
+  <div class="band">
+    <div class="band-label">State &amp; models</div>
+    <div class="band-row">
+
+      <div class="node" data-node="db" style="--rc: var(--r-db); width: 330px; flex: none;">
+        <div class="node-head"><h2>PostgreSQL <span class="tag">pgvector/pgvector:pg15 · any hosted PG via host/port · Cloud SQL connector</span></h2></div>
+        <div class="node-body">
+          <div class="grp"><div class="grp-label">Map data</div>
+            <p><span class="m">dataset</span> (settings JSON) · <span class="m">object</span> (embedding JSON) · <b><span class="m">reduced_object</span></b> · <span class="m">topic</span> + assoc · <span class="m">reduced_topic</span> · <span class="m">reducer</span> + assoc · <span class="m">cluster_label</span> · <span class="m">concept_projection</span> (+variant)</p></div>
+          <div class="grp"><div class="grp-label">Dynamic</div>
+            <p><span class="m">metadata-table-{id}</span> — one table per dataset, created at runtime</p></div>
+          <div class="grp"><div class="grp-label">Auth &amp; platform</div>
+            <p><span class="m">users</span> · <span class="m">api_keys</span> · <span class="m">device_codes</span> · <span class="m">sessions</span> · <span class="m">tenant</span> · <span class="m">system_settings</span></p></div>
+          <div class="grp"><div class="grp-label" style="--rc: var(--r-v2)">v2 planes — own base, no FKs into legacy</div>
+            <p><span class="m">source</span> · <span class="m">item</span>(+version) · <span class="m">chunk</span>(+set) · <span class="m">metadata_field</span> · <span class="m">embedding_space</span> (frozen dims) · <b><span class="m">chunk/item_embedding</span></b> <span class="m dim-m">vector</span> + per-space HNSW · <span class="m">job</span> (the queue) · <span class="m">dataset_event</span>(+seq) · <span class="m">projection</span>(+point) · <span class="m">topic_set/node/member</span></p></div>
+          <p class="fn">legacy tables: embeddings JSON, similarity in Python (ADR-012) — v2 tables: pgvector, ANN in SQL</p>
+        </div>
+      </div>
+
+      <div class="node" data-node="bucket" style="--rc: var(--r-bucket); width: 292px; flex: none;">
+        <div class="node-head"><h2>Object Storage <span class="tag">any cloud bucket — S3-compatible (AWS, R2, MinIO, …) or GCS</span></h2></div>
+        <div class="node-body">
+          <div class="grp"><div class="grp-label">one bucket · latent-lab-dataset-bucket</div>
+            <p><span class="m">data/{slug}/content/*</span> (60-ext allowlist)<br>
+               <span class="m">data/{slug}/converted_data.csv</span><br>
+               <span class="m">reducers/reducer_{id}.pkl</span><br>
+               <span class="m">thumbnails/{slug}/{object_id}.png</span><br>
+               <span class="m">thumbnails/{slug}/atlas_*.png</span> + metadata<br>
+               <span class="m">v2/raw/{dataset_id}/batch-NNNN.json</span><br>
+               <span class="m">v2/projections/{ds}/{pid}/model.pkl</span></p></div>
+          <p class="fn">embeddings are <b>not</b> here — JSON (legacy) and pgvector (v2) both live in Postgres</p>
+        </div>
+      </div>
+
+      <div class="node" data-node="volumes" style="--rc: var(--r-vol); width: 208px; flex: none;">
+        <div class="node-head"><h2>Disk Volumes <span class="tag">not the bucket</span></h2></div>
+        <div class="node-body">
+          <div class="grp">
+            <p><span class="m">git_repos_data</span> → processing only<br>
+               <span class="m">live_sources_data</span> → app writes <span class="m dim-m">pending/</span>, processing drains<br>
+               <span class="m">telemetry_events_data</span> → JSONL telemetry</p></div>
+        </div>
+      </div>
+
+      <div class="node" data-node="ai" style="--rc: var(--r-ai); width: 372px; flex: none;">
+        <div class="node-head"><h2>AI Providers <span class="tag">/shared client layers — no model server in repo</span></h2></div>
+        <div class="node-body">
+          <div class="grp"><div class="grp-label">Four roles, resolved independently</div>
+            <p>chat · embedding · vision · image-gen — settings → role env → model-inference → autodetect; whole pipeline config <b>snapshotted per dataset</b></p></div>
+          <div class="grp"><div class="grp-label">Hosted</div>
+            <p>OpenAI (+ any <span class="m dim-m">OPENAI_BASE_URL</span> gateway) · Azure · <b>Anthropic</b> (chat-only, tools → Qa agent) · Gemini · Cohere (embed-only) · HF Inference (embed-only)</p></div>
+          <div class="grp"><div class="grp-label">Local</div>
+            <p><b>Ollama :11434</b> (the one real model server) · CLIP / SigLIP2 in-process · parser MLX VLM</p></div>
+        </div>
+      </div>
+
+      <div class="node" data-node="outbound" style="--rc: var(--r-out); width: 210px; flex: none;">
+        <div class="node-head"><h2>Outbound</h2></div>
+        <div class="node-body">
+          <div class="grp">
+            <p>GitHub clone / fetch · Google Drive &amp; Sheets APIs · SendGrid (completion email) · Notion (email-to-notion) · TMDB / YouTube</p></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+</div>
+
+<div class="below">
+  <div class="flowstrip">
+    <span class="fstep"><span class="badge-inline">1</span>upload</span><span class="fsep">→</span>
+    <span class="fstep"><span class="badge-inline">2</span>raw files → bucket</span><span class="fsep">→</span>
+    <span class="fstep"><span class="badge-inline">3</span>queued</span><span class="fsep">→</span>
+    <span class="fstep"><span class="badge-inline">4</span>12-step pipeline</span><span class="fsep">→</span>
+    <span class="fstep"><span class="badge-inline">5</span>objects + reduced coords → Postgres</span><span class="fsep">→</span>
+    <span class="fstep"><span class="badge-inline">6</span>progress over WS</span><span class="fsep">→</span>
+    <span class="fstep"><span class="badge-inline">7</span>map fetches data/topics/metadata</span><span class="fsep">→</span>
+    <span class="fstep"><span class="badge-inline">8</span>explore · project · ask</span>
+  </div>
+  <div class="flowstrip v2flow">
+    <span class="v2pill">v2 · opt-in</span><span class="fsep">·</span>
+    <span class="fstep">any of the five doors</span><span class="fsep">→</span>
+    <span class="fstep">jobs enqueued</span><span class="fsep">→</span>
+    <span class="fstep">parse → chunk → embed → item_embed</span><span class="fsep">→</span>
+    <span class="fstep">project fit / transform</span><span class="fsep">→</span>
+    <span class="fstep">topics</span><span class="fsep">→</span>
+    <span class="fstep">promote</span><span class="fsep">→</span>
+    <span class="fstep">event feed → data_updated</span><span class="fsep">→</span>
+    <span class="fstep">same map · ids +10¹²</span>
+  </div>
+
+  <section class="matrix">
+    <h3>Two embodiments, six run modes</h3>
+    <p class="punch"><b>Docker and Electron run the exact same application code</b> — only the orchestration layer swaps: Compose profiles on one side; native child processes with a port registry (scans upward when busy) and <span style="font-family:var(--mono); font-size:11px">LATENTLAB_INSTANCE</span> orphan cleanup on the other. Ollama runs in <i>both</i> dev profiles; only cloud drops it. The dev profiles run no client container (it's <span style="font-family:var(--mono); font-size:11px">pnpm dev</span> on the host), and nginx is never a compose service — prod assumes an external host proxy. The cloud tier isn't GCP-locked either: GCS and Cloud SQL are just the shipped cloud-compose defaults — the MinIO client talks to any S3-compatible bucket (AWS S3, R2, …) and the Postgres engine to any managed instance via host/port; only Cloud SQL uses a dedicated IAM connector. The v2 job workers are OS processes spawned <i>inside</i> the processing server — never a compose service — and every stack that runs its own Postgres ships <span style="font-family:var(--mono); font-size:11px">pgvector/pgvector:pg15</span>; managed instances just need the <span style="font-family:var(--mono); font-size:11px">vector</span> extension, which the migration creates.</p>
+    <div class="tablewrap"><table>
+      <tr><th>Service</th><th>dev</th><th>dev-cloud</th><th>local-prod</th><th>prod (proxy)</th><th>cloud</th><th class="em">Electron .dmg</th></tr>
+      <tr><td class="rowlabel">PostgreSQL</td><td><b>container</b> :5432</td><td>managed PG</td><td><b>container</b></td><td><b>container</b></td><td>managed PG</td><td class="em"><b>native</b> :5433 · bundled-first</td></tr>
+      <tr><td class="rowlabel">Object storage</td><td>MinIO :9000</td><td>cloud bucket</td><td>MinIO</td><td>MinIO</td><td>cloud bucket</td><td class="em"><b>native</b> MinIO · bundled</td></tr>
+      <tr><td class="rowlabel">Ollama</td><td>container :11434</td><td><b>container — still in</b></td><td>container</td><td>container</td><td>— external URL only</td><td class="em">native · if provider=ollama</td></tr>
+      <tr><td class="rowlabel">App server</td><td>container :8000</td><td>container</td><td>container</td><td>container</td><td>container</td><td class="em">uvicorn · managed venv</td></tr>
+      <tr><td class="rowlabel">Processing server</td><td>container :8765/:8766</td><td>container</td><td>container</td><td>container</td><td>container</td><td class="em">python · same venv</td></tr>
+      <tr><td class="rowlabel">v2 job workers</td><td><b>1</b> · spawned</td><td><b>1</b></td><td><b>1</b></td><td><b>1</b></td><td><b>1</b></td><td class="em">— off unless env set</td></tr>
+      <tr><td class="rowlabel">Client</td><td><b>host</b> pnpm dev :3000</td><td><b>host</b> pnpm dev</td><td>container</td><td>container</td><td>container</td><td class="em">Next standalone · native</td></tr>
+      <tr><td class="rowlabel">File parser</td><td>opt · docker-parser / native</td><td>opt</td><td>opt</td><td>opt</td><td>local-parser / Cloud Run GPU</td><td class="em">native run_native.sh :8085</td></tr>
+      <tr><td class="rowlabel">Proxy</td><td>—</td><td>—</td><td>—</td><td><b>external host nginx</b></td><td>external LB</td><td class="em">—</td></tr>
+    </table></div>
+  </section>
+</div>
+
+<footer>Every box, route, port, and edge verified against the working tree (August 2026). Line styles are load-bearing: the client drives re-clustering over the WebSocket, bypassing the app server entirely; the app and processing servers also share plain-disk volumes that never touch HTTP. Cerulean accents mark the opt-in v2 engine plane — its job queue and event log are Postgres tables, not a broker.</footer>
+
+<script>
+(function () {
+  const NS = 'http://www.w3.org/2000/svg';
+  const canvas = document.getElementById('canvas');
+  const svg = document.getElementById('wires');
+
+  // from/to: node ids · fa/ta: side (t,b,l,r) · ff/tf: fraction along side
+  // type: rest | ws | int | vol · mid: px past source into the gap before turning
+  // label + labelAt (0-1 along horizontal run) · badge: hero-flow number · both: arrowheads both ends
+  const EDGES = [
+    // surfaces -> core
+    { from: 's-browser',  fa: 'b', ff: 0.5,  to: 'client',     ta: 't', tf: 0.35, type: 'rest', mid: 26, badge: '1' },
+    { from: 's-embed',    fa: 'b', ff: 0.5,  to: 'client',     ta: 't', tf: 0.75, type: 'rest', mid: 38 },
+    { from: 's-agents',   fa: 'b', ff: 0.5,  to: 'appserver',  ta: 't', tf: 0.28, type: 'rest', mid: 26 },
+    { from: 's-push',     fa: 'b', ff: 0.5,  to: 'appserver',  ta: 't', tf: 0.58, type: 'rest', mid: 38 },
+    { from: 's-webhooks', fa: 'b', ff: 0.5,  to: 'appserver',  ta: 't', tf: 0.85, type: 'rest', mid: 50 },
+    { from: 's-datasrc',  fa: 'b', ff: 0.5,  to: 'processing', ta: 't', tf: 0.78, type: 'rest', mid: 30 },
+    // core internal — f values > 1 are pixel offsets, giving dead-straight short edges
+    { from: 'client',     fa: 'r', ff: 88,  to: 'appserver',  ta: 'l', tf: 88,  type: 'rest', thick: true, badge: '7' },
+    { from: 'appserver',  fa: 'r', ff: 150, to: 'processing', ta: 'l', tf: 150, type: 'int' },
+    { from: 'client',     fa: 'b', ff: 0.50, to: 'processing', ta: 'b', tf: 0.22, type: 'ws', both: true,
+      corridor: 56, label: 'WS :8765 — progress ↓ · rerunUMAP / kmeans / clusters ↑', labelAt: 0.42, badge: '6' },
+    { from: 'processing', fa: 'r', ff: 84,  to: 'parser',     ta: 'l', tf: 84,  type: 'rest' },
+    // core -> state
+    { from: 'appserver',  fa: 'b', ff: 0.16, to: 'db',         ta: 't', tf: 0.62, type: 'rest', mid: 22,
+      label: 'SQL · v2: pgvector <=>', labelAt: 0.5 },
+    { from: 'appserver',  fa: 'b', ff: 0.44, to: 'bucket',     ta: 't', tf: 0.30, type: 'rest', mid: 34, badge: '2' },
+    { from: 'appserver',  fa: 'b', ff: 0.92, to: 'ai',         ta: 't', tf: 0.14, type: 'rest', thin: true,
+      below: 'processing', mid: 22, label: 'qa · generate · manipulate', labelAt: 0.86 },
+    { from: 'processing', fa: 'b', ff: 0.06, to: 'db',         ta: 't', tf: 0.88, type: 'rest', mid: 10, badge: '5' },
+    { from: 'processing', fa: 'b', ff: 0.34, to: 'bucket',     ta: 't', tf: 0.72, type: 'rest', mid: 24 },
+    { from: 'processing', fa: 'b', ff: 0.62, to: 'ai',         ta: 't', tf: 0.55, type: 'rest', mid: 38,
+      label: 'embeddings · topics · captions', labelAt: 0.6 },
+    { from: 'processing', fa: 'b', ff: 0.90, to: 'outbound',   ta: 't', tf: 0.40, type: 'rest', thin: true, mid: 70,
+      label: 'git clone · drive · sendgrid', labelAt: 0.55 },
+    { from: 'parser',     fa: 'b', ff: 0.55, to: 'ai',         ta: 't', tf: 0.92, type: 'rest', thin: true, mid: 52,
+      label: 'ollama embed', labelAt: 0.5 },
+    // shared disk volumes
+    { from: 'appserver',  fa: 'b', ff: 0.70, to: 'volumes',    ta: 't', tf: 0.25, type: 'vol', mid: 56 },
+    { from: 'processing', fa: 'b', ff: 0.20, to: 'volumes',    ta: 't', tf: 0.75, type: 'vol', mid: 44 },
+    // v2 engine plane — anchors sit on the nested engine card; the in-node
+    // segment hides under the node (wires are z-index 1), emerging below the band
+    { from: 'v2',         fa: 'b', ff: 0.10, to: 'db',         ta: 't', tf: 0.45, type: 'rest', mid: 196,
+      label: 'job claim · v2 tables · event feed', labelAt: 0.45 },
+    { from: 'v2',         fa: 'b', ff: 0.55, to: 'bucket',     ta: 't', tf: 0.90, type: 'rest', thin: true, mid: 218,
+      label: 'model.pkl · raw batches', labelAt: 0.5 },
+  ];
+
+  function rectOf(id) {
+    const el = document.querySelector('[data-node="' + id + '"]');
+    const r = el.getBoundingClientRect();
+    const c = canvas.getBoundingClientRect();
+    return { x: r.left - c.left, y: r.top - c.top, w: r.width, h: r.height };
+  }
+  function anchor(id, side, f) {
+    const r = rectOf(id);
+    const along = (len) => (f > 1 ? f : len * f); // f > 1 means pixels from the side's origin
+    if (side === 't') return { x: r.x + along(r.w), y: r.y };
+    if (side === 'b') return { x: r.x + along(r.w), y: r.y + r.h };
+    if (side === 'l') return { x: r.x, y: r.y + along(r.h) };
+    return { x: r.x + r.w, y: r.y + along(r.h) };
+  }
+  function rounded(pts, rad) {
+    let d = 'M' + pts[0].x + ' ' + pts[0].y;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const p = pts[i - 1], c = pts[i], n = pts[i + 1];
+      const v1 = { x: c.x - p.x, y: c.y - p.y }, v2 = { x: n.x - c.x, y: n.y - c.y };
+      const l1 = Math.hypot(v1.x, v1.y), l2 = Math.hypot(v2.x, v2.y);
+      const r = Math.min(rad, l1 / 2, l2 / 2);
+      if (l1 === 0 || l2 === 0 || r < 1) { d += ' L' + c.x + ' ' + c.y; continue; }
+      const a = { x: c.x - (v1.x / l1) * r, y: c.y - (v1.y / l1) * r };
+      const b = { x: c.x + (v2.x / l2) * r, y: c.y + (v2.y / l2) * r };
+      d += ' L' + a.x + ' ' + a.y + ' Q' + c.x + ' ' + c.y + ' ' + b.x + ' ' + b.y;
+    }
+    const last = pts[pts.length - 1];
+    d += ' L' + last.x + ' ' + last.y;
+    return d;
+  }
+  function el(name, attrs, parent) {
+    const e = document.createElementNS(NS, name);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+
+  function draw() {
+    svg.innerHTML = '';
+    const W = canvas.scrollWidth, H = canvas.scrollHeight;
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+
+    const defs = el('defs', {}, svg);
+    [['arr-rest', 'var(--edge-rest)'], ['arr-ws', 'var(--edge-ws)'], ['arr-int', 'var(--edge-int)']].forEach(([id, color]) => {
+      const m = el('marker', { id: id, viewBox: '0 0 10 10', refX: 8.5, refY: 5, markerWidth: 7.5, markerHeight: 7.5, orient: 'auto-start-reverse' }, defs);
+      el('path', { d: 'M0.5 0.8 L9 5 L0.5 9.2', fill: 'none', stroke: color, 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, m);
+    });
+
+    EDGES.forEach(e => {
+      const S = anchor(e.from, e.fa, e.ff);
+      const T = anchor(e.to, e.ta, e.tf);
+      let pts;
+      if (e.corridor !== undefined) {
+        // both anchors are bottoms: drop into the shared corridor, run across, rise into target
+        const fromBottom = rectOf(e.from), toBottom = rectOf(e.to);
+        const cy = Math.max(fromBottom.y + fromBottom.h, toBottom.y + toBottom.h) + e.corridor;
+        pts = [S, { x: S.x, y: cy }, { x: T.x, y: cy }, T];
+      } else if (e.fa === 'b' && e.ta === 't') {
+        // `below: nodeId` routes the turn beneath that node's bottom edge, so long
+        // horizontal runs clear tall boxes instead of hiding behind them
+        const base = e.below ? (rectOf(e.below).y + rectOf(e.below).h) : S.y;
+        const my = base + (e.mid !== undefined ? e.mid : (T.y - S.y) / 2);
+        pts = (Math.abs(S.x - T.x) < 2) ? [S, T] : [S, { x: S.x, y: my }, { x: T.x, y: my }, T];
+      } else { // horizontal l/r
+        const mx = S.x + (T.x - S.x) / 2;
+        pts = (Math.abs(S.y - T.y) < 2) ? [S, T] : [S, { x: mx, y: S.y }, { x: mx, y: T.y }, T];
+      }
+      const d = rounded(pts, 9);
+
+      const g = el('g', { class: 'edge ' + e.type + (e.thick ? ' thick' : '') + (e.thin ? ' thin' : '') }, svg);
+      g.dataset.from = e.from; g.dataset.to = e.to;
+      if (e.type === 'vol') {
+        el('path', { d: d, class: 'under' }, g);
+        el('path', { d: d, class: 'core' }, g);
+      } else {
+        const marker = e.type === 'ws' ? 'arr-ws' : (e.type === 'int' ? 'arr-int' : 'arr-rest');
+        const p = el('path', { d: d, class: 'core', 'marker-end': 'url(#' + marker + ')' }, g);
+        if (e.both) p.setAttribute('marker-start', 'url(#' + marker + ')');
+      }
+      // label rides the longest horizontal run
+      if (e.label) {
+        let hx1 = pts[0].x, hx2 = pts[pts.length - 1].x, hy = (pts[0].y + pts[pts.length - 1].y) / 2;
+        let best = -1;
+        for (let i = 0; i < pts.length - 1; i++) {
+          if (Math.abs(pts[i].y - pts[i + 1].y) < 2) {
+            const len = Math.abs(pts[i].x - pts[i + 1].x);
+            if (len > best) { best = len; hx1 = pts[i].x; hx2 = pts[i + 1].x; hy = pts[i].y; }
+          }
+        }
+        const t = e.labelAt !== undefined ? e.labelAt : 0.5;
+        const lx = hx1 + (hx2 - hx1) * t;
+        el('text', { x: lx, y: hy - 6, 'text-anchor': 'middle' }, g).textContent = e.label;
+      }
+      if (e.badge) {
+        let bx, by;
+        if (pts.length >= 4) { bx = (pts[1].x + pts[2].x) / 2; by = pts[1].y; }
+        else { bx = (S.x + T.x) / 2; by = (S.y + T.y) / 2; }
+        if (e.badge === '6') bx = pts[1].x + (pts[2].x - pts[1].x) * 0.75;
+        const bg = el('g', { class: 'ebadge' }, g);
+        el('circle', { cx: bx, cy: by, r: 8.5 }, bg);
+        el('text', { x: bx, y: by + 3.4 }, bg).textContent = e.badge;
+      }
+    });
+  }
+
+  // hover isolation — nested [data-node] cards (the v2 engine) get their own
+  // spotlight: the parent node stays legible via the :has() CSS rules, and
+  // leaving a nested card refocuses its parent instead of dropping focus
+  function focusNode(node) {
+    const id = node.dataset.node;
+    canvas.classList.add('focused');
+    document.querySelectorAll('[data-node]').forEach(n => n.classList.toggle('hot', n === node));
+    const seed = new Set([id]);
+    node.querySelectorAll('[data-node]').forEach(n => seed.add(n.dataset.node));
+    const connected = new Set(seed);
+    svg.querySelectorAll('.edge').forEach(g => {
+      const hot = seed.has(g.dataset.from) || seed.has(g.dataset.to);
+      g.classList.toggle('hot', hot);
+      if (hot) { connected.add(g.dataset.from); connected.add(g.dataset.to); }
+    });
+    document.querySelectorAll('[data-node]').forEach(n => {
+      if (connected.has(n.dataset.node)) n.classList.add('hot');
+    });
+  }
+  document.querySelectorAll('[data-node]').forEach(node => {
+    node.addEventListener('mouseenter', () => focusNode(node));
+    node.addEventListener('mouseleave', () => {
+      const parent = node.parentElement && node.parentElement.closest('[data-node]');
+      if (parent) { focusNode(parent); return; }
+      canvas.classList.remove('focused');
+      document.querySelectorAll('[data-node]').forEach(n => n.classList.remove('hot'));
+      svg.querySelectorAll('.edge').forEach(g => g.classList.remove('hot'));
+    });
+  });
+
+  draw();
+  window.addEventListener('resize', draw);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(draw);
+  window.addEventListener('load', draw);
+})();
+</script>
+
+</body>
+</html>

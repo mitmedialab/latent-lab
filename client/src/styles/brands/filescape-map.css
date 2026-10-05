@@ -1,0 +1,86 @@
+/*
+ * Filescape map chrome (ADR-074) — the glass material applied to the
+ * existing map panels via stable data-* hooks (CSS-module class names are
+ * hashed, so a global sheet cannot target them by name).
+ *
+ * Per the handoff: glass for the navigation layer (toolbar, top nav, the
+ * search pill); grounded edge-to-edge material for the inspector and the
+ * legend; never glass on glass; the canvas carries a gradient wash.
+ * Colours already flow from the brand tokens; this file adds only
+ * material — blur, highlight, rim, depth.
+ */
+
+/* Canvas ground behind the map */
+html[data-brand='filescape'] body {
+    background: var(--fs-bg-canvas);
+}
+
+/* Left tool rail → floating glass capsule */
+html[data-brand='filescape'] [data-fs-surface='toolbar'] {
+    background: linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.8) 0%,
+        rgba(255, 255, 255, 0.58) 46%,
+        rgba(255, 255, 255, 0.68) 100%
+    );
+    -webkit-backdrop-filter: blur(32px) saturate(200%);
+    backdrop-filter: blur(32px) saturate(200%);
+    box-shadow:
+        0 2px 6px rgba(16, 24, 40, 0.08),
+        0 18px 48px rgba(16, 24, 40, 0.14),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.9),
+        inset 0 -0.5px 0 rgba(255, 255, 255, 0.5),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.42);
+    border-radius: 12px;
+}
+
+/* Top nav (dataset title, counts) → raised glass bar */
+html[data-brand='filescape'] [data-fs-surface='topnav'] {
+    background: linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.8) 0%,
+        rgba(255, 255, 255, 0.58) 46%,
+        rgba(255, 255, 255, 0.68) 100%
+    );
+    -webkit-backdrop-filter: blur(32px) saturate(200%);
+    backdrop-filter: blur(32px) saturate(200%);
+    box-shadow:
+        0 1px 2px rgba(16, 24, 40, 0.07),
+        0 8px 24px rgba(16, 24, 40, 0.09),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.9),
+        inset 0 -0.5px 0 rgba(255, 255, 255, 0.5),
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.42);
+}
+
+/* Search → a control inside the glass layer: plain translucent fill with an
+   inset hairline, pill radius, no second blur. */
+html[data-brand='filescape'] [data-fs-surface='search'] {
+    background: rgba(255, 255, 255, 0.74);
+    box-shadow:
+        inset 0 0 0 0.5px var(--fs-hairline),
+        0 1px 2px rgba(16, 24, 40, 0.06);
+    border-radius: 999px;
+}
+html[data-brand='filescape'] [data-fs-surface='search'] input {
+    background: transparent;
+}
+
+/* Inspector (selection panel) and legend → grounded material, edge-to-edge */
+html[data-brand='filescape'] [data-selection-panel],
+html[data-brand='filescape'] [data-fs-surface='legend'] {
+    background: linear-gradient(180deg, rgba(247, 248, 250, 0.88) 0%, rgba(241, 243, 247, 0.92) 100%);
+    -webkit-backdrop-filter: blur(34px) saturate(180%);
+    backdrop-filter: blur(34px) saturate(180%);
+    box-shadow:
+        inset 0.5px 0 0 rgba(16, 24, 40, 0.09),
+        inset -0.5px 0 0 rgba(255, 255, 255, 0.6);
+}
+
+/* Map labels: ink with a white halo so they read over dots (handoff) */
+html[data-brand='filescape'] .fs-map-label {
+    fill: var(--fs-label-ink);
+    paint-order: stroke;
+    stroke: #fff;
+    stroke-width: 4px;
+    stroke-linejoin: round;
+}

@@ -1,0 +1,144 @@
+.initLoading {
+  position: absolute;
+  top: 0px;
+  left: 0px;
+
+  width: 100vw;
+  height: 100vh;
+
+  background-color: rgba(14, 14, 14, 0.5);
+  backdrop-filter: blur(20px);
+
+  z-index: var(--z-index-cover);
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.header {
+  font-size: 3.5em;
+  margin-bottom: 24px;
+}
+
+.loadingContainer {
+  color: white;
+  width: 700px;
+  padding: 40px;
+  font-size: 1.3em;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.go {
+  color: rgb(255, 255, 255);
+  margin: auto;
+  margin-top: 36px;
+  text-align: center;
+  width: fit-content;
+  padding: 12px 24px;
+  border: 2px solid #bbbbbb;
+  border-radius: 5px;
+}
+.go:hover {
+  color: white;
+  border: 2px solid white;
+  background-color: transparent;
+  cursor: pointer;
+}
+.loading {
+  color: rgb(175, 175, 175);
+  display: flex;
+  align-items: center; /* Center-aligns items vertically within the flex container */
+  justify-content: center; /* Centers the content horizontally */
+  margin: auto;
+  margin-top: 36px;
+  text-align: center;
+  width: fit-content;
+  padding: 12px 24px;
+  /* border: 2px solid #bbbbbb;
+  border-radius: 5px; */
+}
+
+.spinner {
+  display: inline-block;
+  margin-left: 8px; /* Add some space between the text and the spinner */
+  width: 20px;
+  height: 20px;
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  border-top: 3px solid #fff;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+
+
+/* =====================================================
+   Algorithmic Mirror (ADR-074): the first-paint veil in the landing's
+   voice — the serif wordmark with its violet italic word, the tagline in
+   dim ink, the status as a mono readout.
+   ===================================================== */
+:global(html[data-brand='mirror']) .initLoading {
+  background-color: rgba(10, 8, 24, 0.72);
+}
+
+:global(html[data-brand='mirror']) .loadingContainer {
+  font-family: var(--am-sans);
+  font-size: 15px;
+  color: var(--am-ink-dim);
+}
+
+/* Serif here (not only via the am-serif class) so the dataset error page,
+   which reuses this header, sets the wordmark the same way. */
+:global(html[data-brand='mirror']) .header {
+  margin-bottom: 14px;
+  font-family: var(--am-serif);
+  font-size: 46px;
+  font-weight: 400;
+  line-height: 1.05;
+  letter-spacing: -0.5px;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .header em {
+  font-style: italic;
+  color: var(--am-violet);
+}
+
+:global(html[data-brand='mirror']) .loading {
+  font-family: var(--am-mono);
+  font-size: 10.5px;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: var(--am-ink-faint);
+}
+
+/* Fog-rimmed pill. The global `button` rule fills buttons with ink on
+   this brand, which would hide ink text — so the fill is cleared here. */
+:global(html[data-brand='mirror']) .go {
+  padding: 10px 20px;
+  background-color: transparent;
+  border: 1px solid var(--am-fog-2);
+  border-radius: 999px;
+  font-family: var(--am-sans);
+  font-size: 13px;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .go:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--am-fog-3);
+  border-radius: 999px;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .spinner {
+  border-color: var(--am-fog-1);
+  border-top-color: var(--am-ink);
+}

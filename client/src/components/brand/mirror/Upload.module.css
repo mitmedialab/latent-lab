@@ -1,0 +1,419 @@
+/* Algorithmic Mirror — upload (fluid port of the 1280×820 comp)
+
+   Vertical rhythm scales with the viewport height (the vh terms below):
+   the comp's spacing at 1000px tall and up, proportionally tighter below,
+   so a laptop screen fits the whole step without scrolling. */
+
+.screen {
+    position: relative;
+    /* The app shell keeps `body { overflow: hidden }` (globals.css), so this
+       screen must never grow past the viewport: a fixed viewport height pins
+       the header and the footer's "Explore the map" in view and lets the
+       middle (.grid) scroll when it doesn't fit. With `min-height` it grew
+       to its content instead, and the body clipped the footer off any
+       screen shorter than that content. */
+    height: 100vh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    background: var(--am-bg);
+    color: var(--am-ink);
+    font-family: var(--am-sans);
+    overflow: hidden;
+}
+
+.top {
+    position: relative;
+    z-index: 5;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: clamp(12px, 2vh, 20px) 40px;
+    border-bottom: 1px solid var(--am-fog-1);
+}
+
+.crumb {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+}
+
+.crumbDim {
+    color: var(--am-ink-dim);
+}
+
+.crumbSep {
+    color: var(--am-ink-ghost);
+    margin: 0 4px;
+}
+
+.rail {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    font-family: var(--am-mono);
+    font-size: 11px;
+    letter-spacing: 0.6px;
+    color: var(--am-ink-faint);
+}
+
+.rail i {
+    width: 22px;
+    height: 1px;
+    background: var(--am-fog-1);
+}
+
+.railActive {
+    color: var(--am-ink);
+}
+
+.grid {
+    position: relative;
+    z-index: 4;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: grid;
+    grid-template-columns: minmax(0, 620px) minmax(0, 1fr);
+}
+
+.left {
+    padding: clamp(20px, 4vh, 40px) 34px clamp(14px, 2.4vh, 24px) 56px;
+    display: flex;
+    flex-direction: column;
+    gap: clamp(12px, 2.2vh, 22px);
+}
+
+.eyebrow {
+    margin-bottom: clamp(8px, 1.2vh, 12px);
+}
+
+.h2 {
+    margin: 0;
+    font-size: clamp(30px, min(3.6vw, 5vh), 46px);
+    line-height: 1.05;
+    letter-spacing: -0.5px;
+    text-wrap: pretty;
+}
+
+.body {
+    margin: 12px 0 0;
+    max-width: 490px;
+    font-size: 14.5px;
+    line-height: 1.6;
+    color: var(--am-ink-dim);
+    text-wrap: pretty;
+}
+
+.dropzone {
+    border: 1.5px dashed var(--am-fog-2);
+    border-radius: 12px;
+    padding: clamp(14px, 2.6vh, 26px) 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    background: rgba(255, 255, 255, 0.02);
+    transition:
+        border-color 160ms ease,
+        background 160ms ease;
+}
+
+.dropzoneActive {
+    border-style: solid;
+    border-color: var(--am-cyan);
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.dropTitle {
+    font-size: 15px;
+    margin-top: 2px;
+}
+
+.dropHint {
+    font-size: 10px;
+    letter-spacing: 0.8px;
+    color: var(--am-ink-ghost);
+}
+
+.notice {
+    font-size: 12.5px;
+    color: var(--am-amber);
+}
+
+.rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.row {
+    display: grid;
+    grid-template-columns: 24px 1fr auto;
+    gap: 16px;
+    align-items: center;
+    padding: clamp(8px, 1.3vh, 13px) 2px;
+    border-bottom: 1px solid var(--am-fog-1);
+}
+
+.rowEmpty {
+    opacity: 0.62;
+}
+
+.rowMain {
+    min-width: 0;
+}
+
+.rowHead {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+}
+
+.rowName {
+    font-size: 14.5px;
+}
+
+.rowFile {
+    font-size: 10.5px;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--am-ink-ghost);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.rowMeta {
+    margin-top: 3px;
+    font-size: 10.5px;
+    letter-spacing: 0.4px;
+    text-transform: none;
+    color: var(--am-ink-ghost);
+}
+
+.rowMetaReady {
+    color: var(--am-ink-faint);
+}
+
+.ready {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    font-size: 10.5px;
+    letter-spacing: 0.6px;
+    color: var(--am-cyan);
+    cursor: pointer;
+}
+
+.ready:hover {
+    background: transparent;
+    color: var(--am-ink);
+}
+
+.addFile {
+    padding: 5px 13px;
+    font-size: 12px;
+}
+
+.help {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-top: auto;
+}
+
+.helpLink {
+    padding: 0 0 2px;
+    border: none;
+    border-bottom: 1px solid var(--am-fog-2);
+    border-radius: 0;
+    background: transparent;
+    font-size: 13px;
+    color: var(--am-ink-dim);
+    cursor: pointer;
+}
+
+.helpLink:hover {
+    background: transparent;
+    color: var(--am-ink);
+}
+
+.helpEta {
+    font-size: 9.5px;
+    letter-spacing: 0.6px;
+    text-transform: none;
+    color: var(--am-ink-ghost);
+}
+
+.helpBody {
+    margin: 0;
+    display: grid;
+    grid-template-columns: 72px 1fr;
+    gap: 8px 14px;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--am-ink-dim);
+}
+
+.helpBody dt {
+    color: var(--am-ink);
+}
+
+.helpBody dd {
+    margin: 0;
+}
+
+.helpBody code {
+    font-family: var(--am-mono);
+    font-size: 11.5px;
+    color: var(--am-ink);
+}
+
+.right {
+    position: relative;
+    border-left: 1px solid var(--am-fog-1);
+    padding: clamp(18px, 2.6vh, 26px) 40px 24px 34px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.stagesTitle {
+    letter-spacing: 1.6px;
+}
+
+.stages {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.stages li {
+    display: grid;
+    grid-template-columns: 18px 1fr;
+    gap: 12px;
+    align-items: start;
+    padding: 7px 0;
+    border-top: 1px solid var(--am-fog-1);
+}
+
+.stages li:first-child {
+    border-top: none;
+}
+
+.stageDot {
+    display: block;
+    width: 7px;
+    height: 7px;
+    margin-top: 5px;
+    border-radius: 50%;
+    border: 1px solid var(--am-fog-2);
+}
+
+.stageName {
+    font-size: 14px;
+    color: var(--am-ink-dim);
+}
+
+.stageDesc {
+    margin-top: 3px;
+    max-width: 400px;
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--am-ink-ghost);
+    text-wrap: pretty;
+}
+
+.stagesNote {
+    margin: 4px 0 0;
+    font-size: 9.5px;
+    letter-spacing: 0.6px;
+    text-transform: none;
+    color: var(--am-ink-ghost);
+}
+
+.foot {
+    position: relative;
+    z-index: 5;
+    flex: none;
+    min-height: clamp(60px, 7.6vh, 76px);
+    padding: clamp(8px, 1.2vh, 12px) 40px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    border-top: 1px solid var(--am-fog-1);
+    background: var(--am-bg-deep);
+}
+
+.privacy {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 12.5px;
+    color: var(--am-ink-dim);
+}
+
+.footRight {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.footCount {
+    font-size: 10.5px;
+    letter-spacing: 0.6px;
+    text-transform: none;
+    color: var(--am-ink-faint);
+}
+
+.explore {
+    padding: 12px 22px;
+    font-size: 14px;
+}
+
+.explore:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.back {
+    font-size: 12.5px;
+    color: var(--am-ink-faint);
+    text-decoration: none;
+}
+
+.back:hover {
+    color: var(--am-ink);
+}
+
+@media (max-width: 900px) {
+    .grid {
+        grid-template-columns: 1fr;
+    }
+    .left {
+        padding: 28px 24px 8px;
+    }
+    .right {
+        border-left: none;
+        border-top: 1px solid var(--am-fog-1);
+        padding: 24px;
+    }
+    .foot {
+        flex-wrap: wrap;
+    }
+}

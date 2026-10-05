@@ -1,0 +1,61 @@
+.page {
+    /* The app shell keeps `body { overflow: hidden }` (globals.css), so the
+       landing must scroll itself: a fixed viewport height makes this the
+       scroll container. */
+    height: 100vh;
+    height: 100dvh;
+    box-sizing: border-box;
+    overflow-x: hidden;
+    overflow-y: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 48px 24px;
+    background: var(--color-surface);
+    color: var(--color-text);
+}
+
+.hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+    max-width: 640px;
+    text-align: center;
+}
+
+.title {
+    margin: 0;
+    font-size: clamp(40px, 8vw, 72px);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.05;
+}
+
+.tagline {
+    margin: 0;
+    font-size: clamp(16px, 2.4vw, 20px);
+    line-height: 1.5;
+    color: var(--color-text-secondary);
+}
+
+.cta {
+    margin-top: 12px;
+    padding: 12px 28px;
+    border-radius: 999px;
+    background: var(--color-primary);
+    color: var(--color-text-on-dark);
+    font-size: 16px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 120ms ease;
+}
+
+.cta:hover {
+    background: var(--color-primary-hover);
+}
+
+.cta:focus-visible {
+    outline: 2px solid var(--color-primary-hover);
+    outline-offset: 3px;
+}

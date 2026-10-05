@@ -1,0 +1,58 @@
+# docker-compose.prod-local.yaml
+# Extends the base configuration for local testing via http://localhost:3000.
+# Exposes ports and sets client environment variables for direct connections.
+
+services:
+  app-server:
+    extends:
+      file: docker-compose.base.yaml
+      service: app-server
+    # Run multiple workers to prevent single-worker deadlocks from blocking MinIO calls
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "3"]
+    ports:
+      - "8000:8000"
+
+  processing-server:
+    extends:
+      file: docker-compose.base.yaml
+      service: processing-server
+    ports:
+      - "8765:8765"
+
+  client:
+    extends:
+      file: docker-compose.base.yaml
+      service: client
+    build:
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+        NEXT_PUBLIC_WEBSOCKET_URL: ws://localhost:8765
+        NEXT_PUBLIC_MAX_UPLOAD_ROWS: ${NEXT_PUBLIC_MAX_UPLOAD_ROWS:-5000}
+        NEXT_PUBLIC_MIN_UPLOAD_ROWS: ${NEXT_PUBLIC_MIN_UPLOAD_ROWS:-75}
+    ports:
+      - "3000:3000"
+    environment:
+      # Provide absolute URLs for direct browser access to other services
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_WEBSOCKET_URL: ws://localhost:8765
+      # NEXTAUTH_URL should be correct in the base file for localhost:3000 access
+
+  postgres:
+    extends:
+      file: docker-compose.base.yaml
+      service: postgres
+    ports: 
+       - "5432:5432" 
+
+  minio:
+    extends:
+      file: docker-compose.base.yaml
+      service: minio
+    ports: 
+       - "9000:9000"
+       - "9001:9001"
+
+  createbuckets:
+    extends:
+      file: docker-compose.base.yaml
+      service: createbuckets 

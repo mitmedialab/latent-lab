@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Latent Lab Setup</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    :root {
+      /* Dark palette (Latent Lab). The launcher hands the page its brand
+         through the query string; a light brand swaps these tokens. */
+      --bg: #0b0e14;
+      --text: #c8ccd4;
+      --heading: #e6e8ec;
+      --muted: #6b7280;
+      --status: #9ca3af;
+      --track: #1a1f2e;
+      --bar: linear-gradient(90deg, #6366f1, #8b5cf6);
+      --panel: #111827;
+      --panel-border: #1f2937;
+      --panel-text: #e6e8ec;
+      --error-bg: #1c1016;
+      --error-border: #7f1d1d;
+      --error-heading: #fca5a5;
+      --error-text: #d4d4d8;
+      --ok-border: #065f46;
+      --ok-bg: #0c1a16;
+      --ok-text: #6ee7b7;
+      --missing-text: #fca5a5;
+    }
+    /* filescape: theme-locked light (client/src/styles/brands/filescape.css). */
+    html.theme-light {
+      --bg: #f6f8fb;
+      --text: #454c58;
+      --heading: #1d1d1f;
+      --muted: #79808c;
+      --status: #5f6672;
+      --track: rgba(16, 24, 40, 0.055);
+      --bar: linear-gradient(90deg, #3d93f5, #0a78e6);
+      --panel: #ffffff;
+      --panel-border: rgba(16, 24, 40, 0.09);
+      --panel-text: #1d1d1f;
+      --error-bg: #fff5f5;
+      --error-border: #f3b4b4;
+      --error-heading: #b42318;
+      --error-text: #454c58;
+      --ok-border: #a7d9bf;
+      --ok-bg: #f1faf5;
+      --ok-text: #1f7a4d;
+      --missing-text: #b42318;
+    }
+    .logo {
+      width: 56px;
+      height: 56px;
+      margin: 0 auto 16px;
+      border-radius: 12px;
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      -webkit-app-region: drag;
+      user-select: none;
+      overflow: hidden;
+    }
+    .container {
+      width: 480px;
+      padding: 40px;
+      text-align: center;
+    }
+    h1 {
+      font-size: 22px;
+      font-weight: 600;
+      color: var(--heading);
+      margin-bottom: 8px;
+    }
+    .subtitle {
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 32px;
+    }
+    .progress-container {
+      width: 100%;
+      height: 6px;
+      background: var(--track);
+      border-radius: 3px;
+      overflow: hidden;
+      margin-bottom: 16px;
+    }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: var(--bar);
+      border-radius: 3px;
+      transition: width 0.4s ease;
+    }
+    .status {
+      font-size: 13px;
+      color: var(--status);
+      min-height: 20px;
+    }
+    .error-box {
+      display: none;
+      margin-top: 24px;
+      padding: 16px;
+      background: var(--error-bg);
+      border: 1px solid var(--error-border);
+      border-radius: 8px;
+      text-align: left;
+    }
+    .error-box h3 {
+      font-size: 14px;
+      color: var(--error-heading);
+      margin-bottom: 8px;
+    }
+    .error-box p {
+      font-size: 12px;
+      color: var(--error-text);
+      white-space: pre-wrap;
+      font-family: 'SF Mono', Monaco, monospace;
+      line-height: 1.5;
+    }
+    .prereq-list {
+      display: none;
+      margin-top: 24px;
+      text-align: left;
+    }
+    .prereq-item {
+      padding: 12px 16px;
+      margin-bottom: 8px;
+      background: var(--panel);
+      border-radius: 8px;
+      border: 1px solid var(--panel-border);
+    }
+    .prereq-item.missing {
+      border-color: var(--error-border);
+      background: var(--error-bg);
+    }
+    .prereq-item.ok {
+      border-color: var(--ok-border);
+      background: var(--ok-bg);
+    }
+    .prereq-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--panel-text);
+      margin-bottom: 4px;
+    }
+    .prereq-status {
+      font-size: 11px;
+      font-family: 'SF Mono', Monaco, monospace;
+    }
+    .prereq-status.ok { color: var(--ok-text); }
+    .prereq-status.missing { color: var(--missing-text); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div id="logo" class="logo" style="background-image: url('../build/icons/icon_white.png')"></div>
+    <h1 id="title">Setting up Latent Lab</h1>
+    <div class="subtitle">First-time setup — this may take a few minutes</div>
+    <div class="progress-container">
+      <div class="progress-bar" id="progress"></div>
+    </div>
+    <div class="status" id="status">Initializing...</div>
+    <div class="prereq-list" id="prereqs"></div>
+    <div class="error-box" id="error">
+      <h3>Setup Failed</h3>
+      <p id="error-msg"></p>
+    </div>
+  </div>
+  <script>
+    // Brand handed over by the launcher (native/brand.js → loadFile query).
+    // Runs synchronously here, so the first paint already carries the right
+    // wordmark, icon and palette. No query = Latent Lab.
+    (function applyBrand() {
+      const q = new URLSearchParams(window.location.search);
+      const title = q.get('title');
+      const icon = q.get('icon');
+      const name = q.get('name');
+      if (q.get('theme') === 'light') document.documentElement.classList.add('theme-light');
+      if (title) document.getElementById('title').textContent = title;
+      if (icon) document.getElementById('logo').style.backgroundImage = 'url(' + JSON.stringify(icon) + ')';
+      if (name) document.title = name + ' Setup';
+    })();
+    window.updateProgress = function(percent, message) {
+      document.getElementById('progress').style.width = percent + '%';
+      if (message) {
+        document.getElementById('status').textContent = message;
+      }
+    };
+    window.updateStatus = function(text) {
+      document.getElementById('status').textContent = text;
+    };
+    window.showError = function(message) {
+      document.getElementById('error').style.display = 'block';
+      document.getElementById('error-msg').textContent = message;
+      document.getElementById('status').textContent = 'Setup failed';
+    };
+    window.showPrereqs = function(items) {
+      const container = document.getElementById('prereqs');
+      container.style.display = 'block';
+      container.innerHTML = items.map(item => `
+        <div class="prereq-item ${item.ok ? 'ok' : 'missing'}">
+          <div class="prereq-name">${item.name}</div>
+          <div class="prereq-status ${item.ok ? 'ok' : 'missing'}">${item.message}</div>
+        </div>
+      `).join('');
+    };
+  </script>
+</body>
+</html>

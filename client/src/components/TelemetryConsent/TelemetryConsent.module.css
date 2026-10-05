@@ -1,0 +1,88 @@
+.overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    padding: 24px;
+}
+
+.panel {
+    background: var(--color-surface);
+    color: var(--color-text);
+    border-radius: 12px;
+    max-width: 560px;
+    width: 100%;
+    padding: 28px 28px 20px 28px;
+    box-shadow: 0 12px 48px rgba(0, 0, 0, 0.35);
+    box-sizing: border-box;
+    border: 1px solid var(--color-border-medium);
+}
+
+.title {
+    margin: 0 0 12px 0;
+    font-size: 18px;
+    font-weight: 700;
+}
+
+.body {
+    margin: 0 0 12px 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--color-text);
+}
+
+.options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.optionButton,
+.optionMuted {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    text-align: left;
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--color-border-medium);
+    background: var(--color-surface-secondary);
+    color: var(--color-text);
+    cursor: pointer;
+    font: inherit;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.optionButton:hover,
+.optionMuted:hover {
+    border-color: var(--color-primary);
+}
+
+.optionButton strong,
+.optionMuted strong {
+    font-size: 14px;
+}
+
+.optionButton span,
+.optionMuted span {
+    font-size: 12px;
+    color: var(--color-text-secondary);
+    line-height: 1.4;
+}
+
+.optionMuted {
+    background: transparent;
+}
+
+.footnote {
+    margin: 16px 0 0 0;
+    font-size: 11px;
+    color: var(--color-text-muted);
+    text-align: center;
+}

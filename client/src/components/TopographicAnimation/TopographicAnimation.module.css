@@ -1,0 +1,21 @@
+.svgBox {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+  background-color: #000;
+}
+
+.svgBoxContent {
+  width: 768px;
+  height: 768px;
+}
+
+.b {
+  stroke-width: 1;
+  transition: stroke 0.3s ease;
+}
+
+.b.alt {
+  stroke: white;
+}

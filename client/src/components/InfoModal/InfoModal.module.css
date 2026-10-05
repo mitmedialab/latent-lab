@@ -1,0 +1,103 @@
+.infoBackground {
+  position: absolute;
+  top: 0px;
+  left: 0px;
+
+  width: 100vw;
+  height: 100vh;
+
+  background-color: rgba(14, 14, 14, 0.75);
+  backdrop-filter: blur(20px);
+
+ z-index: var(--z-index-modal);
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.infoModal {
+  color: white;
+  background-color: rgb(18, 18, 18);
+  border: 2px solid rgb(24, 24, 24);
+
+  width: 500px;
+  padding: 60px 60px;
+  border-radius: 8px;
+
+  font-size: 1.2em;
+  display: flex;
+  flex-direction: column;
+  align-items: left;
+}
+
+.infoModal p {
+  line-height: 1.3em;
+  margin: 0.8em 0;
+}
+
+.link {
+  color: white;
+}
+
+.close {
+  color: rgb(255, 255, 255);
+  margin: auto;
+  margin-top: 36px;
+  text-align: center;
+  width: fit-content;
+  padding: 8px 16px;
+  border: 2px solid #bbbbbb;
+  border-radius: 5px;
+}
+.close:hover {
+  color: white;
+  border: 2px solid white;
+  background-color: transparent;
+  cursor: pointer;
+}
+
+/* =====================================================
+   Algorithmic Mirror (ADR-074): the about sheet on the deep surface —
+   fog hairline, no shadow, Instrument Sans body, underlined-in-fog links,
+   and the close as a fog-rimmed pill.
+   ===================================================== */
+:global(html[data-brand='mirror']) .infoBackground {
+  background-color: rgba(10, 8, 24, 0.72);
+}
+
+:global(html[data-brand='mirror']) .infoModal {
+  padding: 44px 48px;
+  background-color: var(--am-bg);
+  border: 1px solid var(--am-fog-1);
+  border-radius: 12px;
+  font-family: var(--am-sans);
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .link {
+  color: var(--am-ink);
+  text-decoration: none;
+  border-bottom: 1px solid var(--am-fog-2);
+}
+
+/* The global `button` rule fills buttons with ink on this brand, which
+   would hide ink text — so the pill's fill is cleared here. */
+:global(html[data-brand='mirror']) .close {
+  padding: 9px 18px;
+  background-color: transparent;
+  border: 1px solid var(--am-fog-2);
+  border-radius: 999px;
+  font-family: var(--am-sans);
+  font-size: 12.5px;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .close:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--am-fog-3);
+  border-radius: 999px;
+  color: var(--am-ink);
+}

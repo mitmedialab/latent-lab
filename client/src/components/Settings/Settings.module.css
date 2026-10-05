@@ -1,0 +1,422 @@
+/* =====================================================
+   SETTINGS PANEL - Component-Specific Styles
+   Shared styles are in ../ToolbarPanel/ToolbarPanel.module.css
+   ===================================================== */
+
+/* COMMENTED OUT - Now using shared ToolbarPanel styles
+.settingsContainer {
+  width: 308px;
+  height: 100%;
+  padding-top: 64px;
+  top: 0px;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0.45));
+  backdrop-filter: blur(10px);
+  position: absolute;
+  z-index: calc(var(--z-index-overlay) - var(--z-index-mod-sm));
+  transition: left 0.5s ease-in-out;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+.headingContainer {
+  height: 41px;
+  width: 292px;
+  background-color: #F2F2F2;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  margin: 12px 0px 0px 0px;
+  position: relative;
+  font-weight: 700;
+}
+
+.divisor {
+  height: 1px;
+  width: 100%;
+  background-color: #BBBBBB;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+
+.settingsIcon {
+  width: 24px;
+  height: 24px;
+  font-size: 24px;
+  margin: 4px 4px 4px 4px;
+}
+
+.infoIcon {
+  width: 15px;
+  height: 15px;
+  font-size: 15px;
+  margin: 4px 4px 4px 4px;
+  position: absolute;
+  right: 4px;
+}
+
+.settingsOpen {
+  left: 64px;
+}
+
+.settingsClosed {
+  left: -309px;
+}
+
+.settingsSectionContainer {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  padding: 0px 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+
+.settingsSectionTitle {
+  color: var(--Medium-Grey, #606060);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: normal;
+}
+
+
+.applyButton {
+  padding: 4px;
+  align-items: center;
+  border-radius: 5px;
+  background: #7499F0;
+  align-self: flex-end;
+}
+
+.applyButton:hover {
+  background: #5382f0;
+  color: white
+}
+
+.toggleContainer {
+  display: flex;
+  flex-direction: column;
+  align-self: flex-start;
+  margin-left: 12px;
+}
+
+.checkboxContainer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  margin-left: 12px;
+}
+
+.dropdownSelector {
+  width: 100%;
+  display: flex;
+  padding: 4px;
+  margin: 0px;
+  border-radius: 4px;
+  border: 1px solid #D9D9D9;
+  background: #FFF;
+  color: #1E1E1E;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dropdownTitleContainer {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  width: 100%;
+  align-items: center;
+}
+*/
+
+/* =====================================================
+   Component-Specific Styles
+   ===================================================== */
+
+.semanticAxesBox {
+  width: 100%;
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+}
+
+.dropdownTitleContainer {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  width: 100%;
+  align-items: center;
+}
+
+.intervalInputContainer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  width: 100%;
+}
+
+/* Thumbnail Size slider (Map Options) */
+.thumbFillContainer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.thumbFillLabelRow {
+  display: flex;
+  align-items: center;
+  color: var(--color-text);
+}
+
+.thumbFillLabel {
+  font-size: 13px;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.thumbFillSlider {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.thumbFillSlider:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.intervalLabel {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.intervalInput {
+  width: 80px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-input-border);
+  border-radius: 4px;
+  font-size: 13px;
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.intervalInput:focus {
+  outline: none;
+  border-color: var(--color-primary);
+}
+
+.buttonRow {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.rerunButton {
+  padding: 6px 12px;
+  border-radius: 4px;
+  border: 1px solid var(--color-input-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13px;
+  cursor: pointer;
+  flex: 1;
+}
+
+.rerunButton:hover:not(:disabled) {
+  background: var(--color-primary);
+  color: white;
+  border-color: var(--color-primary);
+}
+
+.rerunButton:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.sourceFields {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: 10px;
+  row-gap: 4px;
+  margin: 6px 0;
+  padding: 0;
+  font-size: 12px;
+}
+
+.sourceFields dt {
+  color: var(--color-text-secondary);
+  font-weight: 600;
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  align-self: center;
+}
+
+.sourceFields dd {
+  margin: 0;
+  color: var(--color-text);
+  word-break: break-all;
+  min-width: 0;
+}
+
+.sourceMono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.sourceError {
+  margin: 4px 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(231, 78, 78, 0.12);
+  color: #ff7373;
+  font-size: 12px;
+}
+
+.sourceFeedback {
+  margin: 4px 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: rgba(98, 168, 255, 0.12);
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.sourceEditForm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px dashed var(--color-input-border);
+  border-radius: 4px;
+}
+
+.sourceField {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--color-text);
+}
+
+.sourceField span {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.sourceField input {
+  padding: 4px 8px;
+  border: 1px solid var(--color-input-border);
+  border-radius: 4px;
+  font-size: 12px;
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.rotatedSecret {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid #ffb347;
+  border-radius: 4px;
+  background: rgba(255, 179, 71, 0.08);
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.rotatedSecret code {
+  display: block;
+  margin: 6px 0;
+  padding: 6px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.35);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  word-break: break-all;
+  color: #ffd28a;
+}
+
+.rotatedSecret p {
+  margin: 6px 0;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+/* =====================================================
+   Algorithmic Mirror (ADR-074): inputs and secondary actions inside the
+   Settings panel follow the panel's glass vocabulary — fog-rimmed fields
+   and pills, mono captions, no accent-filled surfaces.
+   ===================================================== */
+:global(html[data-brand='mirror']) .thumbFillLabel,
+:global(html[data-brand='mirror']) .intervalLabel {
+  font-family: var(--am-sans);
+  font-size: 12.5px;
+  color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .intervalInput,
+:global(html[data-brand='mirror']) .sourceField input {
+  background: transparent;
+  border: 1px solid var(--am-fog-1);
+  border-radius: 8px;
+  font-family: var(--am-sans);
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .intervalInput:focus,
+:global(html[data-brand='mirror']) .sourceField input:focus {
+  border-color: var(--am-fog-2);
+}
+
+:global(html[data-brand='mirror']) .rerunButton {
+  background: transparent;
+  border: 1px solid var(--am-fog-2);
+  border-radius: 999px;
+  font-family: var(--am-sans);
+  font-size: 12.5px;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .rerunButton:hover:not(:disabled) {
+  background: var(--am-ink);
+  border-color: var(--am-ink);
+  border-radius: 999px;
+  color: var(--am-bg-deep);
+}
+
+:global(html[data-brand='mirror']) .sourceFields dt,
+:global(html[data-brand='mirror']) .sourceField span {
+  font-family: var(--am-mono);
+  font-size: 9.5px;
+  font-weight: 400;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .sourceMono,
+:global(html[data-brand='mirror']) .rotatedSecret code {
+  font-family: var(--am-mono);
+}
+
+:global(html[data-brand='mirror']) .sourceEditForm {
+  border-color: var(--am-fog-2);
+  border-radius: 8px;
+}
+
+:global(html[data-brand='mirror']) .sourceFeedback {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--am-fog-1);
+  color: var(--am-ink-dim);
+}

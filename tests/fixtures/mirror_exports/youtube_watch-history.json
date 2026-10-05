@@ -1,0 +1,66 @@
+[
+  {
+    "header": "YouTube",
+    "title": "Watched How Lighthouses Were Built",
+    "titleUrl": "https://www.youtube.com/watch?v=aaaaaaaaaa1",
+    "subtitles": [
+      {
+        "name": "Coastal Engineering Explained",
+        "url": "https://www.youtube.com/channel/UCchannel0000000000000001"
+      }
+    ],
+    "time": "2024-11-05T14:12:44.000Z",
+    "products": [
+      "YouTube"
+    ],
+    "activityControls": [
+      "YouTube watch history"
+    ]
+  },
+  {
+    "header": "YouTube",
+    "title": "手作りラジオの作り方 を視聴しました",
+    "titleUrl": "https://www.youtube.com/watch?v=aaaaaaaaaa4",
+    "subtitles": [
+      {
+        "name": "週末工作ラボ",
+        "url": "https://www.youtube.com/channel/UCchannel0000000000000004"
+      }
+    ],
+    "time": "2024-12-21T06:45:12.000Z",
+    "products": [
+      "YouTube"
+    ],
+    "activityControls": [
+      "YouTube の再生履歴"
+    ]
+  },
+  {
+    "header": "YouTube",
+    "title": "Watched Some Product Advert",
+    "titleUrl": "https://www.youtube.com/watch?v=adadadadad1",
+    "details": [
+      {
+        "name": "From Google Ads"
+      }
+    ],
+    "time": "2024-06-01T10:00:00.000Z",
+    "products": [
+      "YouTube"
+    ],
+    "activityControls": [
+      "YouTube watch history"
+    ]
+  },
+  {
+    "header": "YouTube",
+    "title": "Watched a video that has been removed",
+    "time": "2024-04-01T10:00:00.000Z",
+    "products": [
+      "YouTube"
+    ],
+    "activityControls": [
+      "YouTube watch history"
+    ]
+  }
+]

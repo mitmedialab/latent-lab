@@ -1,0 +1,139 @@
+.bubble {
+    margin: 0 8px 8px 8px;
+    background-color: #212121;
+    color: #999999;
+    border-radius: 5px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+/* Title row - color dot, title text, X button */
+.titleRow {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.colorIndicator {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    flex-shrink: 0;
+    margin-top: 3px;
+}
+
+.title {
+    flex: 1;
+    color: white;
+    font-size: 13px;
+    line-height: 1.4;
+    cursor: pointer;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
+}
+
+.title:hover {
+    text-decoration: underline;
+}
+
+.removeButton {
+    width: 20px;
+    height: 20px;
+    font-size: 11px;
+    text-align: center;
+    color: rgb(191, 191, 191);
+    border: 1px solid #5c5c5c;
+    background-color: transparent;
+    border-radius: 3px;
+    flex-shrink: 0;
+    padding: 0;
+    line-height: 18px;
+}
+
+.removeButton:hover {
+    color: white;
+    border-color: white;
+    background-color: transparent;
+}
+
+/* Controls row - "Consider the" + dropdown */
+.controlsRow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.considerLabel {
+    font-size: 12px;
+    color: #777;
+}
+
+.select {
+    flex: 1;
+    background-color: transparent;
+    outline: none;
+    border: 1px solid #535353;
+    border-radius: 3px;
+    color: white;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.select:hover {
+    border-color: #999;
+}
+
+/* COMMENTED OUT - Old single-row layout styles
+.leftContainer {
+    display: flex;
+    align-items: center;
+    max-width: calc(100% - 2em - 16px);
+}
+
+.fixedWidth {
+    min-width: fit-content;
+}
+
+.customSelect select {
+    background-color: transparent;
+    outline: none;
+    border: none;
+    color: white;
+    width: fit-content;
+    border: 1px solid #535353;
+    margin-right: 8px;
+}
+
+.customSelect select:hover {
+    border: 1px solid #999;
+    cursor: pointer;
+}
+
+.itemBubble {
+    border-radius: 5px;
+    padding: 0px 8px;
+    line-height: 2em;
+    height: 2em;
+    margin: 0px 10px;
+    margin-right: 0px;
+    white-space: nowrap;
+    color: white;
+    overflow-x: scroll;
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+    flex: 1;
+}
+.itemBubble::-webkit-scrollbar {
+    display: none;
+}
+.itemBubble:hover {
+    cursor: pointer;
+    background: linear-gradient(
+        rgba(255, 255, 255, 0.1),
+        rgba(255, 255, 255, 0.1)
+    );
+}
+*/

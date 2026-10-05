@@ -1,0 +1,347 @@
+/* MetadataFilters.module.css */
+
+.filtersScrollContainer {
+    max-height: calc(100vh - 200px);
+    overflow-y: auto;
+    padding-right: 4px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.filtersScrollContainer::-webkit-scrollbar {
+    width: 6px;
+}
+
+.filtersScrollContainer::-webkit-scrollbar-track {
+    background: var(--color-scrollbar-track);
+    border-radius: 3px;
+}
+
+.filtersScrollContainer::-webkit-scrollbar-thumb {
+    background: var(--color-scrollbar-thumb);
+    border-radius: 3px;
+}
+
+.filtersScrollContainer::-webkit-scrollbar-thumb:hover {
+    background: var(--color-scrollbar-thumb-hover);
+}
+
+.filterField {
+    background: var(--color-filter-field-bg);
+    border: 1px solid var(--color-border-light);
+    border-radius: 8px;
+    padding: 12px;
+    margin-bottom: 12px;
+}
+
+.filterHeader {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.filterCheckbox {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+}
+
+.filterCheckbox input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+}
+
+.filterLabel {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-text);
+    text-transform: capitalize;
+}
+
+.filterCount {
+    font-size: 11px;
+    color: var(--color-text-muted);
+}
+
+.histogramContainer {
+    display: flex;
+    align-items: flex-end;
+    height: 40px;
+    gap: 1px;
+    margin-bottom: 4px;
+    background: var(--color-histogram-bg);
+    border-radius: 4px;
+    padding: 4px;
+}
+
+.histogramBar {
+    flex: 1;
+    min-width: 2px;
+    border-radius: 2px 2px 0 0;
+    transition: background-color 0.15s ease;
+}
+
+.rangeSliderContainer {
+    position: relative;
+    height: 20px;
+    margin: 8px 0;
+}
+
+.rangeTrack {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    right: 0;
+    height: 4px;
+    background: var(--color-border-light);
+    border-radius: 2px;
+    transform: translateY(-50%);
+}
+
+.rangeHighlight {
+    position: absolute;
+    height: 100%;
+    background: var(--color-primary);
+    border-radius: 2px;
+}
+
+.rangeInput {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+    pointer-events: none;
+    margin: 0;
+}
+
+.rangeInput::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    background: var(--color-primary);
+    border: 2px solid var(--color-surface);
+    border-radius: 50%;
+    cursor: pointer;
+    pointer-events: auto;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.rangeInput::-moz-range-thumb {
+    width: 16px;
+    height: 16px;
+    background: var(--color-primary);
+    border: 2px solid var(--color-surface);
+    border-radius: 50%;
+    cursor: pointer;
+    pointer-events: auto;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.rangeLabels {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--color-text-secondary);
+}
+
+.noFilters {
+    color: var(--color-text-secondary);
+    font-size: 13px;
+    font-style: italic;
+    text-align: center;
+    padding: 20px 0;
+}
+
+.clearButton {
+    width: 100%;
+    padding: 8px 12px;
+    background: var(--color-clear-button-bg);
+    border: 1px solid var(--color-clear-button-border);
+    border-radius: 5px;
+    font-size: 13px;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    transition: all 0.2s ease;
+    margin-top: 8px;
+}
+
+.clearButton:hover {
+    background: var(--color-clear-button-hover-bg);
+    color: var(--color-text);
+}
+
+.clearButton:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.activeFilterCount {
+    background: var(--color-primary);
+    color: white;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+/* Categorical filter styles */
+.categoryContainer {
+    margin-top: 8px;
+}
+
+.categoryActions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.categoryActionButton {
+    padding: 4px 10px;
+    font-size: 11px;
+    background: var(--color-category-action-bg);
+    border: 1px solid var(--color-divider);
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    color: var(--color-text);
+}
+
+.categoryActionButton:hover:not(:disabled) {
+    background: var(--color-category-action-hover-bg);
+}
+
+.categoryActionButton:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.categorySelectedCount {
+    font-size: 11px;
+    color: var(--color-text-secondary);
+    margin-left: auto;
+}
+
+.categoryList {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 150px;
+    overflow-y: auto;
+    padding: 4px;
+    background: var(--color-category-list-bg);
+    border-radius: 4px;
+}
+
+.categoryList::-webkit-scrollbar {
+    width: 4px;
+}
+
+.categoryList::-webkit-scrollbar-track {
+    background: var(--color-scrollbar-track);
+    border-radius: 2px;
+}
+
+.categoryList::-webkit-scrollbar-thumb {
+    background: var(--color-scrollbar-thumb);
+    border-radius: 2px;
+}
+
+.categoryItem {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    cursor: pointer;
+    border-radius: 3px;
+    transition: background-color 0.1s ease;
+}
+
+.categoryItem:hover {
+    background: var(--color-category-item-hover);
+}
+
+.categoryItem input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    cursor: pointer;
+}
+
+.categoryLabel {
+    font-size: 12px;
+    color: var(--color-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.categorySearch {
+    width: 100%;
+    box-sizing: border-box;
+    margin-bottom: 6px;
+    padding: 4px 6px;
+    font-size: 12px;
+    border-radius: 3px;
+    border: 1px solid var(--color-border, rgba(128, 128, 128, 0.4));
+    background: transparent;
+    color: inherit;
+}
+
+.categoryNote {
+    margin: 6px 0 0;
+    font-size: 11px;
+    opacity: 0.7;
+}
+
+/* Algorithmic Mirror (ADR-074): filter cards are fog-rimmed glass, their
+   labels Instrument Sans, counts mono; the range handles are ink. */
+:global(html[data-brand='mirror']) .filterField {
+    background: rgba(255, 255, 255, 0.02);
+    border: 1px solid var(--am-fog-1);
+    border-radius: 9px;
+}
+
+:global(html[data-brand='mirror']) .filterLabel {
+    font-family: var(--am-sans);
+    font-weight: 500;
+    color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .filterCount {
+    font-family: var(--am-mono);
+    font-size: 9.5px;
+    letter-spacing: 0.5px;
+    color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .histogramContainer {
+    background: var(--am-bg-deep);
+}
+
+:global(html[data-brand='mirror']) .rangeTrack {
+    background: var(--am-fog-1);
+}
+
+:global(html[data-brand='mirror']) .rangeHighlight {
+    background: var(--am-fog-3);
+}
+
+:global(html[data-brand='mirror']) .rangeInput::-webkit-slider-thumb {
+    background: var(--am-ink);
+    border: 1px solid var(--am-bg-deep);
+    box-shadow: 0 0 6px var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .rangeInput::-moz-range-thumb {
+    background: var(--am-ink);
+    border: 1px solid var(--am-bg-deep);
+    box-shadow: 0 0 6px var(--am-ink);
+}

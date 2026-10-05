@@ -1,0 +1,58 @@
+# =====================================================================
+# filescape web landing (ADR-074) — the WHOLE deployment.
+# =====================================================================
+#   make run filescape        (or: docker compose -f docker-compose.filescape.yaml up -d --build)
+#
+# Filescape on the web is a landing page with a download button and
+# nothing else: shared/app_registry.py gives its web surface no upload
+# methods and the middleware sends every other path back to `/`. So this
+# stack is ONE container — no app server, and therefore no database, no
+# object storage and no credentials on a public marketing box.
+#
+# The client is deliberately defined in full here rather than `extends:`
+# the base file, because base's client carries a depends_on for
+# app-server and processing-server; inheriting that would drag the entire
+# backend up and defeat the point.
+#
+# Every NEXT_PUBLIC_* value is inlined at `next build`, so changing one
+# needs `--build`, not a restart.
+# =====================================================================
+
+services:
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+      args:
+        # Empty: with no API on this host the browser keeps the relative
+        # `/api` default, which simply has nothing behind it. The landing's
+        # /v1/app fetch failing is the expected path (page.tsx catches it).
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+        NEXT_PUBLIC_WEBSOCKET_URL: ${NEXT_PUBLIC_WEBSOCKET_URL:-}
+        # The brand. Anything but `filescape` here opens app routes this
+        # deployment has no backend to serve.
+        NEXT_PUBLIC_LATENTLAB_APP: ${LATENTLAB_APP:-filescape}
+        NEXT_PUBLIC_LATENTLAB_SURFACE: web
+        # The download button. Normally published by the app server via
+        # GET /v1/app; with none running, this baked value is the only
+        # carrier (client/src/lib/brand/dmg.ts). Empty = "coming soon".
+        NEXT_PUBLIC_FILESCAPE_DMG_URL: ${FILESCAPE_DMG_URL:-}
+        # Where the filescape landing's "Latent Lab" credits link (a Latent
+        # Lab deployment). Empty = the credits render as plain text.
+        NEXT_PUBLIC_LATENTLAB_ENGINE_URL: ${NEXT_PUBLIC_LATENTLAB_ENGINE_URL:-}
+    container_name: filescape_client
+    restart: always
+    ports:
+      - "${CLIENT_PORT:-3000}:3000"
+    environment:
+      # No app server to reach: leave the SSR base empty so the landing's
+      # fetch fails fast and locally instead of resolving a Docker service
+      # name that does not exist in this stack.
+      - INTERNAL_API_URL=
+      # The landing renders no session and the middleware redirects every
+      # authenticated path before it reads a token, so NextAuth never runs
+      # here. Set AUTH_SECRET only if you later add an app server.
+      - NEXTAUTH_URL=${NEXTAUTH_URL:-}
+      # Framing stays denied: the middleware sets frame-ancestors 'none'
+      # for every path on this surface.
+      - EMBED_FRAME_ANCESTORS=

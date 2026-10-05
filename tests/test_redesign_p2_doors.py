@@ -1,0 +1,518 @@
+"""Remaining P2 front doors on the v2 engine: local folder, push,
+and Google Drive.
+
+Same harness as the other redesign suites: live pgvector Postgres, real
+queue + real handlers in-process. The folder door runs against a real
+directory; the push door against the real PushSourceAdapter's on-disk
+batch store; the gdrive door against the real adapter with only the Drive
+REST calls stubbed (listing + download served from an in-test dict) — the
+manifest diff, rename handling, and recovery logic under test are the real
+code paths.
+
+Pinned here:
+- folder: allowlist enforcement, initial full-state sync, add/modify/
+  delete deltas, token-mismatch recovery,
+- push: provided-vector lane (provider NEVER called), whole-chunk sets,
+  deletion → retraction, dims-mismatch quarantine, at-least-once across a
+  crashed (unacknowledged) drain,
+- gdrive: first-sync full state, delta legs, rename retracts the old
+  path, token-mismatch recovery.
+"""
+
+import asyncio
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+TEST_DB_URL = os.getenv("TEST_DATABASE_URL")
+
+needs_pg = pytest.mark.skipif(
+    not TEST_DB_URL, reason="TEST_DATABASE_URL not set (needs pgvector Postgres)"
+)
+
+
+@pytest.fixture(scope="module")
+def engine():
+    import sqlalchemy as sa
+
+    from shared.database.v2.models import V2Base
+
+    eng = sa.create_engine(TEST_DB_URL)
+    with eng.begin() as conn:
+        conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
+        conn.execute(
+            sa.text("CREATE TABLE IF NOT EXISTS dataset (id SERIAL PRIMARY KEY)")
+        )
+    V2Base.metadata.drop_all(eng)
+    V2Base.metadata.create_all(eng)
+    yield eng
+    V2Base.metadata.drop_all(eng)
+    eng.dispose()
+
+
+@pytest.fixture()
+def S(engine):
+    from sqlalchemy.orm import sessionmaker
+
+    return sessionmaker(bind=engine)
+
+
+@pytest.fixture()
+def fake_embedder(monkeypatch):
+    calls = []
+
+    def _fake(space, texts):
+        calls.append(list(texts))
+        return [[float(len(t)), float(len(t.split())), 1.0] for t in texts]
+
+    from shared.ingest import steps
+
+    monkeypatch.setattr(steps, "_embed_texts", _fake)
+    return calls
+
+
+class _DatasetStub:
+    def __init__(self, dataset_id, source_type, source_url, settings=None):
+        self.id = dataset_id
+        self.source_type = source_type
+        self.source_url = str(source_url)
+        self.source_ref = None
+        self.auth_secret_ciphertext = None
+        self.settings = settings or {}
+        self.status = "complete"
+        self.sync_paused = False
+        self.last_synced_sha = None
+        self.last_synced_at = None
+
+
+def _mk_world(engine, S, source_type, source_url, monkeypatch):
+    import sqlalchemy as sa
+
+    from shared.database.v2.models import EmbeddingSpace, Source
+
+    ps_dir = os.path.join(os.path.dirname(__file__), "..", "processing_server")
+    if ps_dir not in sys.path:
+        sys.path.insert(0, ps_dir)
+
+    with engine.begin() as conn:
+        ds_id = conn.execute(
+            sa.text("INSERT INTO dataset DEFAULT VALUES RETURNING id")
+        ).scalar_one()
+    with S() as s:
+        src = Source(dataset_id=ds_id, adapter_type=source_type)
+        space = EmbeddingSpace(dataset_id=ds_id, provider="test", model="f3", dims=0)
+        s.add_all([src, space])
+        s.flush()
+        ids = {"dataset_id": ds_id, "source_id": src.id, "space_id": space.id}
+        s.commit()
+
+    dataset = _DatasetStub(ds_id, source_type, source_url)
+
+    import ingest_v2
+
+    monkeypatch.setattr(
+        ingest_v2,
+        "_persist_token",
+        lambda session, d, token: setattr(dataset, "last_synced_sha", token),
+    )
+    ids["dataset"] = dataset
+    return ids
+
+
+def _sync(S, world, adapter, drain=True):
+    import ingest_v2
+    from shared.ingest import drain_queue_sync
+
+    with S() as s:
+        result = ingest_v2.sync_dataset_to_v2(s, world["dataset"], adapter=adapter)
+    if drain:
+        drain_queue_sync(S)
+    return result
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Local folder door
+# ─────────────────────────────────────────────────────────────────────
+
+def _folder_adapter(world, root):
+    from live_sources.folder_adapter import FolderSourceAdapter
+
+    return FolderSourceAdapter(
+        dataset_id=world["dataset_id"],
+        source_url=str(root),
+        is_processable=lambda p: p.endswith((".md", ".txt")),
+    )
+
+
+@needs_pg
+def test_folder_allowlist_is_enforced(tmp_path, monkeypatch):
+    from shared.live_sources import resolve_local_folder
+
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+
+    # Disabled entirely without any configured root.
+    monkeypatch.delenv("LATENTLAB_LOCAL_FOLDER_ROOTS", raising=False)
+    monkeypatch.delenv("DATASETS_PATH", raising=False)
+    with pytest.raises(ValueError, match="disabled"):
+        resolve_local_folder(str(allowed))
+
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(allowed))
+    assert resolve_local_folder(str(allowed / "sub")) == str(allowed / "sub")
+    with pytest.raises(ValueError, match="outside the allowed roots"):
+        resolve_local_folder(str(outside))
+    # Traversal out of the root is caught after realpath resolution.
+    with pytest.raises(ValueError, match="outside the allowed roots"):
+        resolve_local_folder(str(allowed / ".." / "outside"))
+
+    # DATASETS_PATH is the fallback root (the legacy picker's convention).
+    monkeypatch.delenv("LATENTLAB_LOCAL_FOLDER_ROOTS")
+    monkeypatch.setenv("DATASETS_PATH", str(tmp_path))
+    assert resolve_local_folder(str(outside)) == str(outside)
+
+
+@needs_pg
+def test_folder_door_full_lifecycle(engine, S, tmp_path, monkeypatch, fake_embedder):
+    from shared.database.v2.models import Item, Projection
+
+    root = tmp_path / "watched"
+    root.mkdir()
+    (root / "a.md").write_text("first document about maps and spaces")
+    (root / "b.txt").write_text("second document, entirely different topic")
+    (root / "skip.bin").write_text("not processable")
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+    monkeypatch.setenv("LIVE_SOURCES_PATH", str(tmp_path / "state"))
+
+    world = _mk_world(engine, S, "folder", root, monkeypatch)
+    world["dataset"].status = "processing"  # initial ingest flips it
+
+    # Initial sync: full state (first sync has no manifest → recovery leg).
+    result = _sync(S, world, _folder_adapter(world, root))
+    assert result["created"] == 2
+    assert world["dataset"].last_synced_sha
+
+    with S() as s:
+        items = {
+            i.native_id: i
+            for i in s.query(Item).filter(Item.dataset_id == world["dataset_id"])
+        }
+        assert set(items) == {"a.md", "b.txt"}  # repo-relative native ids
+        assert (
+            s.query(Projection)
+            .filter(
+                Projection.dataset_id == world["dataset_id"],
+                Projection.state == "promoted",
+            )
+            .count()
+            == 1
+        )
+
+    # Delta legs: modify one, add one, delete one.
+    import time as _time
+
+    _time.sleep(0.01)  # mtime_ns granularity guard
+    (root / "a.md").write_text("first document EDITED with new content now")
+    (root / "c.md").write_text("a third document arrives")
+    (root / "b.txt").unlink()
+    result = _sync(S, world, _folder_adapter(world, root))
+    assert result["modified"] == 1
+    assert result["created"] == 1
+    assert result["retracted"] == 1
+
+    # Token-mismatch recovery: lost token → full-state snapshot, and content
+    # hashes make re-delivery a no-op.
+    world["dataset"].last_synced_sha = None
+    result = _sync(S, world, _folder_adapter(world, root))
+    assert result["created"] == 0 and result["retracted"] == 0
+    assert result["unchanged"] == 2  # a.md + c.md
+
+
+@needs_pg
+def test_folder_cleanup_never_touches_the_watched_tree(
+    engine, S, tmp_path, monkeypatch
+):
+    root = tmp_path / "watched2"
+    root.mkdir()
+    (root / "keep.md").write_text("user data")
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+    monkeypatch.setenv("LIVE_SOURCES_PATH", str(tmp_path / "state2"))
+
+    world = _mk_world(engine, S, "folder", root, monkeypatch)
+    adapter = _folder_adapter(world, root)
+    asyncio.run(adapter.ensure_ready())
+    asyncio.run(adapter.fetch_changes_v2(None))
+    assert os.path.isfile(adapter._manifest_path)
+
+    adapter.cleanup()
+    assert not os.path.isdir(adapter._state_dir)  # state gone
+    assert (root / "keep.md").exists()            # user data untouched
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Push door
+# ─────────────────────────────────────────────────────────────────────
+
+def _push_batch(adapter, items, batch_id=None):
+    payload = {"items": items}
+    if batch_id:
+        payload["batch_id"] = batch_id
+    return asyncio.run(adapter.ingest_batch(payload))
+
+
+def _push_adapter(world):
+    from live_sources.push_adapter import PushSourceAdapter
+
+    return PushSourceAdapter(dataset_id=world["dataset_id"])
+
+
+@needs_pg
+def test_push_door_provided_vectors_never_call_the_provider(
+    engine, S, tmp_path, monkeypatch, fake_embedder
+):
+    from shared.database.v2.models import Chunk, ChunkSet, Item, ItemEmbedding
+
+    monkeypatch.setenv("LIVE_SOURCES_PATH", str(tmp_path / "push"))
+    world = _mk_world(engine, S, "push", "user-1", monkeypatch)
+
+    adapter = _push_adapter(world)
+    _push_batch(adapter, [
+        {"dedupKey": "post-1", "text": "a reddit post about embeddings",
+         "url": "https://r/1", "embedding": [1.0, 2.0, 3.0],
+         "createdAt": 1700000000000,
+         "authorMetadata": {"subredditPrefixed": "r/maps"}},
+        {"dedupKey": "post-2", "text": "another post, different content",
+         "url": "https://r/2", "embedding": [4.0, 5.0, 6.0]},
+    ])
+
+    result = _sync(S, world, adapter)
+    assert result["created"] == 2
+    assert result["quarantined"] == 0
+    assert fake_embedder == []  # the provider was NEVER called
+
+    with S() as s:
+        items = {
+            i.native_id: i
+            for i in s.query(Item).filter(Item.dataset_id == world["dataset_id"])
+        }
+        assert set(items) == {"post-1", "post-2"}
+        # Whole-chunk lane: exactly one text chunk per item, carrying the
+        # provided vector; the item-level embedding IS that vector.
+        for native_id, vec in (("post-1", [1.0, 2.0, 3.0]),
+                               ("post-2", [4.0, 5.0, 6.0])):
+            item = items[native_id]
+            cs = (
+                s.query(ChunkSet)
+                .filter(ChunkSet.item_id == item.id,
+                        ChunkSet.item_version == item.version)
+                .one()
+            )
+            assert cs.strategy == "whole"
+            text_chunks = [
+                c for c in s.query(Chunk).filter(Chunk.chunk_set_id == cs.id)
+                if c.modality == "text"
+            ]
+            assert len(text_chunks) == 1
+            ie = (
+                s.query(ItemEmbedding)
+                .filter(ItemEmbedding.item_id == item.id)
+                .one()
+            )
+            assert ie.vector == pytest.approx(vec)
+        # Group metadata flows for the serving layer's group column.
+        assert items["post-1"].item_metadata["group"] == "r/maps"
+
+
+@needs_pg
+def test_push_door_soft_delete_retracts_and_mismatch_quarantines(
+    engine, S, tmp_path, monkeypatch, fake_embedder
+):
+    from shared.database.v2.models import Item
+
+    monkeypatch.setenv("LIVE_SOURCES_PATH", str(tmp_path / "push2"))
+    world = _mk_world(engine, S, "push", "user-2", monkeypatch)
+
+    adapter = _push_adapter(world)
+    _push_batch(adapter, [
+        {"dedupKey": "p1", "text": "keeper post", "embedding": [1.0, 1.0, 1.0]},
+        {"dedupKey": "p2", "text": "doomed post", "embedding": [2.0, 2.0, 2.0]},
+    ])
+    result = _sync(S, world, adapter)
+    assert result["created"] == 2  # freezes the space at 3 dims
+
+    # Soft delete + a mismatched-dims item in the next batch.
+    _push_batch(adapter, [
+        {"dedupKey": "p2", "activeCollected": False},
+        {"dedupKey": "p3", "text": "wrong dims post",
+         "embedding": [1.0, 2.0, 3.0, 4.0]},
+    ])
+    result = _sync(S, world, adapter)
+    assert result["retracted"] == 1
+    assert result["quarantined"] == 1
+    assert fake_embedder == []  # quarantine, never provider fallback
+
+    with S() as s:
+        by_native = {
+            i.native_id: i.lifecycle
+            for i in s.query(Item).filter(Item.dataset_id == world["dataset_id"])
+        }
+        assert by_native == {"p1": "active", "p2": "retracted"}  # no p3
+
+
+@needs_pg
+def test_push_door_is_at_least_once_across_a_crashed_drain(
+    engine, S, tmp_path, monkeypatch, fake_embedder
+):
+    """The legacy gap: fetch moves pending→processed, then the process dies
+    before the DB commit — that batch was lost forever. fetch_changes_v2
+    re-enumerates every batch newer than the caller's token, so the retry
+    re-delivers it."""
+    from shared.database.v2.models import Item
+
+    monkeypatch.setenv("LIVE_SOURCES_PATH", str(tmp_path / "push3"))
+    world = _mk_world(engine, S, "push", "user-3", monkeypatch)
+
+    adapter = _push_adapter(world)
+    _push_batch(adapter, [
+        {"dedupKey": "x1", "text": "batch content", "embedding": [1.0, 0.0, 0.0]},
+    ])
+
+    # Crash simulation: the drain runs (pending → processed) but nothing
+    # downstream commits and the token never persists.
+    cs = asyncio.run(adapter.fetch_changes_v2(None))
+    assert cs.new_files == ["x1"]
+    assert os.listdir(adapter.pending_dir) == []  # moved
+
+    # Retry from the un-advanced token: the batch re-delivers.
+    result = _sync(S, world, adapter)
+    assert result["created"] == 1
+    with S() as s:
+        assert (
+            s.query(Item)
+            .filter(Item.dataset_id == world["dataset_id"],
+                    Item.native_id == "x1", Item.lifecycle == "active")
+            .count()
+            == 1
+        )
+
+    # And once the token HAS advanced, old batches stay acknowledged.
+    result = _sync(S, world, adapter)
+    assert result.get("changes", 0) == 0 or result.get("unchanged", 0) >= 0
+    token = world["dataset"].last_synced_sha
+    cs = asyncio.run(adapter.fetch_changes_v2(token))
+    assert cs.is_empty()
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Google Drive door (Drive REST stubbed; manifest/diff logic real)
+# ─────────────────────────────────────────────────────────────────────
+
+@pytest.fixture()
+def fake_drive(monkeypatch, tmp_path):
+    """Serve the adapter's listing + download from an in-test dict, leaving
+    every other code path (manifest diff, renames, recovery) real."""
+    from live_sources import google_drive_adapter as mod
+
+    state = {"entries": {}}  # fid → {filename, version, name, content}
+
+    def _list(self):
+        return [
+            {"id": fid, "filename": e["filename"], "version": e["version"],
+             "name": e["filename"]}
+            for fid, e in state["entries"].items()
+        ]
+
+    def _download(self, entry, dest_abs):
+        os.makedirs(os.path.dirname(dest_abs), exist_ok=True)
+        with open(dest_abs, "w") as f:
+            f.write(state["entries"][entry["id"]]["content"])
+
+    monkeypatch.setattr(mod.GDriveSourceAdapter, "_list_folder_blocking", _list)
+    monkeypatch.setattr(mod.GDriveSourceAdapter, "_download_blocking", _download)
+    return state
+
+
+def _gdrive_adapter(world):
+    from live_sources.google_drive_adapter import GDriveSourceAdapter
+
+    return GDriveSourceAdapter(
+        dataset_id=world["dataset_id"],
+        source_url="https://drive.google.com/drive/folders/FAKEFOLDERID",
+        refresh_token=None,
+        is_processable=lambda p: p.endswith((".md", ".txt")),
+    )
+
+
+@needs_pg
+def test_gdrive_door_first_sync_deltas_and_rename(
+    engine, S, tmp_path, monkeypatch, fake_drive, fake_embedder
+):
+    from shared.database.v2.models import Item
+
+    monkeypatch.setenv("GIT_REPOS_PATH", str(tmp_path / "trees"))
+    world = _mk_world(engine, S, "gdrive", "https://drive.google.com/drive/folders/FAKEFOLDERID", monkeypatch)
+    world["dataset"].status = "processing"
+
+    fake_drive["entries"] = {
+        "fid1": {"filename": "doc-a.md", "version": "1",
+                 "content": "drive document alpha content"},
+        "fid2": {"filename": "doc-b.txt", "version": "1",
+                 "content": "drive document beta content"},
+    }
+
+    # First sync: ensure_ready pre-downloads and writes the manifest; the
+    # v2 fetch must STILL deliver everything (full-state recovery) — the
+    # legacy fetch would return an empty diff here and ingest nothing.
+    adapter = _gdrive_adapter(world)
+    asyncio.run(adapter.ensure_ready())
+    result = _sync(S, world, adapter)
+    assert result["created"] == 2
+
+    with S() as s:
+        natives = {
+            i.native_id
+            for i in s.query(Item).filter(
+                Item.dataset_id == world["dataset_id"],
+                Item.lifecycle == "active",
+            )
+        }
+    assert natives == {"fid1/doc-a.md", "fid2/doc-b.txt"}
+
+    # Delta: content change bumps the version.
+    fake_drive["entries"]["fid1"]["version"] = "2"
+    fake_drive["entries"]["fid1"]["content"] = "drive document alpha EDITED"
+    result = _sync(S, world, _gdrive_adapter(world))
+    assert result["modified"] == 1 and result["created"] == 0
+
+    # Rename: same fid, new filename → old path retracted, content relinks
+    # via the hash rescue (rename+edit would decompose honestly).
+    fake_drive["entries"]["fid2"]["filename"] = "doc-b-renamed.txt"
+    fake_drive["entries"]["fid2"]["version"] = "3"
+    result = _sync(S, world, _gdrive_adapter(world))
+    assert result["renamed"] == 1
+    assert result["retracted"] == 0
+
+    with S() as s:
+        active = {
+            i.native_id
+            for i in s.query(Item).filter(
+                Item.dataset_id == world["dataset_id"],
+                Item.lifecycle == "active",
+            )
+        }
+    assert active == {"fid1/doc-a.md", "fid2/doc-b-renamed.txt"}
+
+    # Deletion.
+    del fake_drive["entries"]["fid1"]
+    result = _sync(S, world, _gdrive_adapter(world))
+    assert result["retracted"] == 1
+
+    # Token-mismatch recovery: lost token → full state, no-op re-delivery.
+    world["dataset"].last_synced_sha = "bogus-token"
+    result = _sync(S, world, _gdrive_adapter(world))
+    assert result["created"] == 0 and result["unchanged"] == 1

@@ -1,0 +1,65 @@
+.dropdownTitle {
+    color: var(--color-text-secondary, #606060);
+    /* font-family: "Cera Pro"; */
+    font-size: 12px;
+}
+
+.dropdownContainer {
+    display: flex;
+    padding: 2px 0px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    width: 100%
+}
+
+.dropdownSelector {
+    width: 100%;
+    display: flex;
+    padding: 4px;
+    margin: 0px;
+    border-radius: 4px;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.dropdownTitleContainer {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    width: 100%;
+    align-items: center;
+}
+
+.infoIcon {
+    cursor: pointer;
+    width: 12px;
+    height: 12px;
+}
+/* Algorithmic Mirror (ADR-074): dropdown captions are mono eyebrows and the
+   select is a fog-rimmed field, like every other control on the panel. */
+:global(html[data-brand='mirror']) .dropdownTitle {
+    font-family: var(--am-mono);
+    font-size: 9.5px;
+    letter-spacing: 1.2px;
+    text-transform: uppercase;
+    color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .dropdownSelector {
+    padding: 6px 8px;
+    background: transparent;
+    border: 1px solid var(--am-fog-1);
+    border-radius: 8px;
+    font-family: var(--am-sans);
+    font-size: 12.5px;
+    font-weight: 400;
+    color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .infoIcon {
+    color: var(--am-ink-ghost);
+}

@@ -1,0 +1,87 @@
+.nearby {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--color-divider);
+}
+
+.nearbyTitle {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-text-muted);
+    margin-bottom: 6px;
+}
+
+.nearbyList {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.nearbyRow {
+    margin: 0;
+}
+
+.nearbyButton {
+    width: 100%;
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5px 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--color-text);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.nearbyButton:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-text);
+}
+
+.nearbyLabel {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.nearbyDistance {
+    flex: 0 0 auto;
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-size: 11px;
+    color: var(--color-text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Algorithmic Mirror (ADR-074): mono eyebrow, hairline in fog. */
+:global(html[data-brand='mirror']) .nearby {
+    border-top-color: var(--am-fog-1);
+}
+
+:global(html[data-brand='mirror']) .nearbyTitle {
+    font-family: var(--am-mono);
+    font-size: 9.5px;
+    font-weight: 400;
+    letter-spacing: 1.2px;
+    color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .nearbyButton {
+    color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .nearbyButton:hover {
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--am-ink);
+}

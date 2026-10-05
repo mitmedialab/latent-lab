@@ -1,0 +1,698 @@
+"""V2 ingest engine: batch upsert + diff + DAG fan-out (Phase 2 core).
+
+Every front door (CSV upload, folder, git, gdrive, push) reduces to: *a
+source delivered a batch of items* — this module turns that batch into the
+minimal set of work. The universal diff rule (spec §2.1):
+
+    upsert by native identity → compare content hashes →
+      unchanged → no-op (no jobs, no events)
+      changed   → new item version, targeted invalidation
+      new       → create; but if its hash matches an item the same batch
+                  would retract, it's a RENAME → relink, don't reprocess
+      missing   → (snapshot batches only) retract + clean derived rows
+
+This is where the legacy system's dead "modified files" leg becomes the
+primary path, and where rename+edit decomposes into both operations.
+
+Diffing is two-pass: retraction *candidates* are collected first but not
+touched, so rename detection can rescue them with all derived rows intact
+(a renamed item keeps its chunks and embeddings — zero recompute). Only
+unrescued candidates are actually retracted.
+
+``upsert_batch`` applies the diff and enqueues the per-item DAG
+(parse → chunk → embed → item_embed) on the Phase 1 job queue;
+``drain_queue_sync`` executes it in-process for tests and single-process
+callers that don't run the worker pool.
+"""
+
+import dataclasses
+import datetime
+import logging
+from typing import List, Optional
+
+from sqlalchemy.orm import Session
+
+from shared.database.v2.models import (
+    ChunkSet,
+    Item,
+    ItemEmbedding,
+    ItemVersion,
+    Source,
+)
+from shared.events import append_event
+from shared.jobs import claim, complete, enqueue, fail, get_handler
+from .hashing import content_hash_text
+
+logger = logging.getLogger(__name__)
+
+
+@dataclasses.dataclass
+class ContentPart:
+    """One unstructured field of an item (spec §2.3): a CSV row's
+    description, title, or header-image column each become a part. Text
+    parts carry inline text; media parts carry a ref (URL or object key)."""
+
+    field: str
+    text: Optional[str] = None
+    media_ref: Optional[str] = None
+    modality: str = "text"
+
+    def part_hash(self) -> str:
+        if self.text is not None:
+            return content_hash_text(self.text)
+        if self.media_ref is not None:
+            # Media identity is the ref until the media lane fetches bytes;
+            # a changed URL is a changed part, which is the right default.
+            return content_hash_text(f"{self.modality}:{self.media_ref}")
+        return content_hash_text("")
+
+    def to_payload(self) -> dict:
+        return {
+            "field": self.field,
+            "text": self.text,
+            "media_ref": self.media_ref,
+            "modality": self.modality,
+        }
+
+
+@dataclasses.dataclass
+class ItemDelivery:
+    """One item as delivered by a source adapter.
+
+    Single-content items use ``text`` (shorthand for one part). Multi-field
+    items (tabular rows — spec §2.3) use ``parts``; the item's content hash
+    canonicalizes over all parts in order, so editing any one field marks
+    the item modified while per-part hashes keep re-embedding scoped to the
+    changed field."""
+
+    native_id: str
+    text: Optional[str] = None          # inline text content …
+    parts: Optional[List[ContentPart]] = None  # … or multi-field parts …
+    raw_ref: Optional[str] = None       # … or object-storage ref for binary
+    content_hash: Optional[str] = None  # required when no text/parts
+    title: Optional[str] = None
+    link: Optional[str] = None
+    event_date: Optional[datetime.datetime] = None
+    metadata: Optional[dict] = None
+    mime: Optional[str] = None
+    modality: str = "text"
+    # Pre-computed item-level embedding (provides_embeddings sources —
+    # push streams per ADR-053, and legacy migration per spec §9): the
+    # embed step stores it against the frozen space instead of calling
+    # the provider. Callers pair it with the "whole" chunk strategy so
+    # the one chunk carries exactly this vector.
+    vector: Optional[List[float]] = None
+
+    def resolved_parts(self) -> Optional[List[ContentPart]]:
+        if self.parts:
+            return self.parts
+        if self.text is not None:
+            return [ContentPart(field="text", text=self.text)]
+        return None
+
+    def resolved_hash(self) -> str:
+        if self.content_hash:
+            return self.content_hash
+        parts = self.resolved_parts()
+        if parts is not None:
+            return content_hash_text(
+                "\x1e".join(f"{p.field}\x1f{p.part_hash()}" for p in parts)
+            )
+        raise ValueError(
+            f"delivery {self.native_id!r} has neither content parts nor a "
+            "precomputed content_hash"
+        )
+
+
+@dataclasses.dataclass
+class BatchResult:
+    created: List[int] = dataclasses.field(default_factory=list)    # item ids
+    modified: List[int] = dataclasses.field(default_factory=list)
+    renamed: List[int] = dataclasses.field(default_factory=list)
+    retracted: List[int] = dataclasses.field(default_factory=list)
+    unchanged: List[int] = dataclasses.field(default_factory=list)
+    jobs: List[int] = dataclasses.field(default_factory=list)       # enqueued job ids
+
+    def touched(self) -> List[int]:
+        return self.created + self.modified
+
+
+def _drop_derived_rows(session: Session, item_id: int) -> None:
+    """Chunk sets (chunks + chunk embeddings cascade at the DB level) and
+    the item-level embedding. Used on retraction — a retracted item keeps
+    nothing."""
+    session.query(ChunkSet).filter(ChunkSet.item_id == item_id).delete()
+    session.query(ItemEmbedding).filter(ItemEmbedding.item_id == item_id).delete()
+
+
+def _supersede_derived_rows(session: Session, item_id: int) -> None:
+    """Used on modification: old chunk sets are kept (status='superseded')
+    until the new version's item_embed completes, so the embed step can
+    reuse vectors by chunk content_hash for fields that didn't change
+    (spec §2.3). item_embed GC's superseded sets afterwards."""
+    session.query(ChunkSet).filter(ChunkSet.item_id == item_id).update(
+        {"status": "superseded"}
+    )
+    session.query(ItemEmbedding).filter(ItemEmbedding.item_id == item_id).delete()
+
+
+def _enqueue_item_dag(
+    session: Session,
+    dataset_id: int,
+    item: Item,
+    space_id: int,
+    chunk_params: Optional[dict] = None,
+    content_parts: Optional[List[ContentPart]] = None,
+    force: bool = False,
+    provided_vector: Optional[List[float]] = None,
+) -> List[int]:
+    """parse → chunk → embed → item_embed for one item version. Content keys
+    make re-enqueues of unchanged work no-ops. Content parts ride in the
+    parse/chunk payloads (enqueue-time, so concurrent workers never see a
+    half-built job); binary content flows via item.raw_ref instead.
+
+    ``provided_vector`` (provides_embeddings sources) rides in the embed
+    payload — the embed step stores it verbatim (after the signature check)
+    instead of calling the provider.
+
+    ``force`` bypasses done-key dedupe — required whenever prior OUTPUTS were
+    deleted (reactivation after retraction): a content key only certifies the
+    work while its outputs still exist."""
+    identity = {"item_id": item.id, "content_hash": item.content_hash}
+    parts_payload = (
+        [p.to_payload() for p in content_parts] if content_parts else None
+    )
+    parse_payload = {"item_id": item.id, "version": item.version}
+    if parts_payload is not None:
+        parse_payload["parts"] = parts_payload
+    parse = enqueue(
+        session,
+        "parse",
+        dataset_id=dataset_id,
+        payload=parse_payload,
+        key_inputs=identity,
+        force=force,
+    )
+    chunk_payload = {
+        "item_id": item.id,
+        "version": item.version,
+        "params": chunk_params or {},
+    }
+    if parts_payload is not None:
+        chunk_payload["parts"] = parts_payload
+    chunk = enqueue(
+        session,
+        "chunk",
+        dataset_id=dataset_id,
+        payload=chunk_payload,
+        key_inputs=identity,
+        params=chunk_params or {},
+        depends_on=[parse.id],
+        weight_class="cpu",
+        force=force,
+    )
+    embed_payload = {
+        "item_id": item.id, "version": item.version, "space_id": space_id,
+    }
+    if provided_vector is not None:
+        embed_payload["provided_vector"] = provided_vector
+    embed = enqueue(
+        session,
+        "embed",
+        dataset_id=dataset_id,
+        payload=embed_payload,
+        key_inputs={**identity, "space_id": space_id},
+        params=chunk_params or {},
+        depends_on=[chunk.id],
+        force=force,
+    )
+    item_embed = enqueue(
+        session,
+        "item_embed",
+        dataset_id=dataset_id,
+        payload={"item_id": item.id, "space_id": space_id},
+        key_inputs={**identity, "space_id": space_id, "agg": "mean"},
+        depends_on=[embed.id],
+        force=force,
+    )
+    return [j.id for j in (parse, chunk, embed, item_embed) if j.state == "queued"]
+
+
+def heal_missing_embeddings(
+    session: Session,
+    dataset_id: int,
+    space_id: int,
+    deliveries: List[ItemDelivery],
+    result: "BatchResult",
+) -> int:
+    """Force-re-enqueue the item DAG for every active item that has no
+    item-level embedding in ``space_id`` and that this batch did not
+    already touch.
+
+    Such items exist when an earlier attempt's outputs were lost outside
+    the engine, or when its embed step failed (a provider outage, or a
+    space declared with a provider/model pair that could never work):
+    their content keys read 'done' or 'failed', so a plain re-delivery is
+    a no-op and only a force re-enqueue recomputes — and only the caller's
+    deliveries still hold the content parts. Shared by the reingest job and
+    every Generate collection, so a re-collect after the settings are fixed
+    actually embeds. Healed ids are appended to ``result.modified`` so the
+    projection places them; their job ids join ``result.jobs`` so the
+    follow-ups gate on them. Returns the number of items healed.
+    """
+    from shared.database.v2.models import ItemEmbedding
+
+    by_native = {d.native_id: d for d in deliveries}
+    covered = set(result.touched())
+    missing = (
+        session.query(Item)
+        .outerjoin(
+            ItemEmbedding,
+            (ItemEmbedding.item_id == Item.id) & (ItemEmbedding.space_id == space_id),
+        )
+        .filter(
+            Item.dataset_id == dataset_id,
+            Item.lifecycle == "active",
+            ItemEmbedding.item_id.is_(None),
+        )
+        .all()
+    )
+    healed = 0
+    for item in missing:
+        if item.id in covered:
+            continue  # this batch already re-enqueued it
+        d = by_native.get(item.native_id)
+        if d is None:
+            continue
+        result.jobs += _enqueue_item_dag(
+            session,
+            dataset_id,
+            item,
+            space_id,
+            content_parts=d.resolved_parts(),
+            force=True,
+            provided_vector=d.vector,
+        )
+        # Count healed items as touched so the projection step places them.
+        result.modified.append(item.id)
+        healed += 1
+    if healed:
+        logger.info(
+            f"dataset {dataset_id}: re-enqueued the item DAG for {healed} "
+            "active item(s) with no embedding in the primary space"
+        )
+    return healed
+
+
+def upsert_batch(
+    session: Session,
+    source: Source,
+    deliveries: List[ItemDelivery],
+    space_id: int,
+    snapshot: bool = False,
+    retractions: Optional[List[str]] = None,
+    chunk_params: Optional[dict] = None,
+) -> BatchResult:
+    """Apply the universal diff and enqueue per-item work.
+
+    ``snapshot=True`` means the batch is the source's complete current state:
+    active items absent from it are retracted. Delta sources (push, git
+    change sets) use snapshot=False and pass explicit ``retractions``
+    (native ids). Both feed the same two-pass flow, so rename rescue works
+    for deltas too: a retraction whose content hash matches a new delivery
+    relinks with zero recompute.
+    """
+    result = BatchResult()
+    dataset_id = source.dataset_id
+
+    # Duplicate native_ids within one batch collapse to the FIRST delivery
+    # (matching csv_door's behavior) — without this, the second insert would
+    # violate uq_item_native mid-batch.
+    unique_deliveries: List[ItemDelivery] = []
+    seen_native_ids: set = set()
+    for d in deliveries:
+        if d.native_id in seen_native_ids:
+            logger.warning(
+                f"batch for source {source.id}: duplicate native_id "
+                f"{d.native_id!r}; keeping the first delivery"
+            )
+            continue
+        seen_native_ids.add(d.native_id)
+        unique_deliveries.append(d)
+    deliveries = unique_deliveries
+
+    existing = {
+        it.native_id: it
+        for it in session.query(Item).filter(Item.source_id == source.id).all()
+    }
+    delivered_ids = {d.native_id for d in deliveries}
+
+    # Pass 1 — collect retraction candidates WITHOUT touching them, so
+    # rename detection can rescue them with derived rows intact.
+    retract_candidates: dict = {}
+    candidate_ids: set = set()
+    if snapshot:
+        for native_id, item in existing.items():
+            if native_id not in delivered_ids and item.lifecycle == "active":
+                retract_candidates.setdefault(item.content_hash, []).append(item)
+                candidate_ids.add(item.id)
+    for native_id in retractions or []:
+        item = existing.get(native_id)
+        if (
+            item is not None
+            and item.lifecycle == "active"
+            and native_id not in delivered_ids
+            and item.id not in candidate_ids
+        ):
+            retract_candidates.setdefault(item.content_hash, []).append(item)
+            candidate_ids.add(item.id)
+
+    # Pass 2 — process deliveries.
+    for d in deliveries:
+        new_hash = d.resolved_hash()
+        item = existing.get(d.native_id)
+
+        if item is not None and item.lifecycle == "active":
+            if item.content_hash == new_hash:
+                result.unchanged.append(item.id)
+                continue
+            # MODIFIED — the leg the legacy system computed and never consumed.
+            item.content_hash = new_hash
+            item.version += 1
+            item.title = d.title if d.title is not None else item.title
+            item.link = d.link if d.link is not None else item.link
+            item.event_date = d.event_date or item.event_date
+            item.item_metadata = (
+                d.metadata if d.metadata is not None else item.item_metadata
+            )
+            item.raw_ref = d.raw_ref or item.raw_ref
+            _supersede_derived_rows(session, item.id)
+            session.add(
+                ItemVersion(
+                    item_id=item.id,
+                    version=item.version,
+                    content_hash=new_hash,
+                    raw_ref=d.raw_ref,
+                )
+            )
+            session.flush()
+            result.modified.append(item.id)
+            result.jobs += _enqueue_item_dag(
+                session, dataset_id, item, space_id, chunk_params,
+                content_parts=d.resolved_parts(), force=True,
+                provided_vector=d.vector,
+            )
+            continue
+
+        if item is not None and item.lifecycle == "retracted":
+            # Re-delivery of a previously retracted native_id: reactivate as
+            # a new version (its derived rows were dropped at retraction).
+            item.lifecycle = "active"
+            item.content_hash = new_hash
+            item.version += 1
+            session.add(
+                ItemVersion(
+                    item_id=item.id,
+                    version=item.version,
+                    content_hash=new_hash,
+                    raw_ref=d.raw_ref,
+                )
+            )
+            session.flush()
+            result.modified.append(item.id)
+            result.jobs += _enqueue_item_dag(
+                session, dataset_id, item, space_id, chunk_params,
+                content_parts=d.resolved_parts(), force=True,
+                provided_vector=d.vector,
+            )
+            continue
+
+        # Unknown native_id. Same content as a retraction candidate →
+        # RENAME: relink identity; every derived row survives untouched and
+        # the DAG's content keys make any re-enqueue a no-op.
+        candidates = retract_candidates.get(new_hash)
+        if candidates:
+            renamed = candidates.pop(0)
+            if not candidates:
+                del retract_candidates[new_hash]
+            renamed.native_id = d.native_id
+            renamed.title = d.title if d.title is not None else renamed.title
+            renamed.link = d.link if d.link is not None else renamed.link
+            result.renamed.append(renamed.id)
+            continue
+
+        item = Item(
+            dataset_id=dataset_id,
+            source_id=source.id,
+            native_id=d.native_id,
+            content_hash=new_hash,
+            version=1,
+            mime=d.mime,
+            modality=d.modality,
+            title=d.title,
+            link=d.link,
+            event_date=d.event_date,
+            item_metadata=d.metadata,
+            raw_ref=d.raw_ref,
+        )
+        session.add(item)
+        session.flush()
+        session.add(
+            ItemVersion(
+                item_id=item.id, version=1, content_hash=new_hash, raw_ref=d.raw_ref
+            )
+        )
+        result.created.append(item.id)
+        result.jobs += _enqueue_item_dag(
+            session, dataset_id, item, space_id, chunk_params,
+            content_parts=d.resolved_parts(),
+            provided_vector=d.vector,
+        )
+
+    # Pass 3 — retract the unrescued candidates.
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for items in retract_candidates.values():
+        for item in items:
+            item.lifecycle = "retracted"
+            item.updated_at = now
+            _drop_derived_rows(session, item.id)
+            result.retracted.append(item.id)
+
+    session.commit()
+
+    if result.created or result.modified or result.renamed or result.retracted:
+        append_event(
+            session,
+            dataset_id,
+            "items_changed",
+            {
+                "created": len(result.created),
+                "modified": len(result.modified),
+                "renamed": len(result.renamed),
+                "retracted": len(result.retracted),
+            },
+        )
+    return result
+
+
+def schedule_batch_followups(
+    session: Session,
+    dataset_id: int,
+    space_id: int,
+    result: BatchResult,
+    batch_label: str,
+    dataset_status: Optional[str] = None,
+    dataset_settings: Optional[dict] = None,
+) -> List[int]:
+    """Reconciliation-based post-batch scheduling (shared by live sync and
+    re-ingest): projection + finalize gate on this batch's jobs UNION the
+    dataset's still-active item jobs — scheduling derived from the diff
+    alone marks datasets complete while an earlier attempt's DAG is still
+    draining (reviewed failure). Returns the follow-up job ids.
+
+    ``dataset_status``: the legacy status at call time; finalize (which
+    flips it to complete) is enqueued only when it isn't already
+    'complete'."""
+    from shared.database.v2.models import Job as V2Job
+
+    active_item_jobs = [
+        jid
+        for (jid,) in session.query(V2Job.id).filter(
+            V2Job.dataset_id == dataset_id,
+            V2Job.state.in_(("queued", "running")),
+            V2Job.kind.in_(("parse", "chunk", "embed", "item_embed")),
+        )
+    ]
+    deps = sorted(set(result.jobs) | set(active_item_jobs))
+
+    from shared.analysis import enqueue_projection_for_batch, get_promoted_projection
+
+    need_projection = bool(result.touched() or result.retracted)
+    if not need_projection and get_promoted_projection(session, dataset_id) is None:
+        # Nothing changed in this batch but the dataset has no layout —
+        # the retry-after-crash case. Re-fit over whatever exists/lands.
+        need_projection = (
+            session.query(Item.id)
+            .filter(Item.dataset_id == dataset_id, Item.lifecycle == "active")
+            .first()
+            is not None
+        )
+
+    followups: List[int] = []
+    if need_projection:
+        project_job = enqueue_projection_for_batch(
+            session, dataset_id, space_id, result, depends_on=deps
+        )
+        followups.append(project_job.id)
+
+    # Topics (Phase 5): the dataset's topic_mode selects the producer.
+    # Bottom-up runs incrementally per batch (§7.4); top-down builds once
+    # per fitted layout (its per-batch nearest-centroid assignment lands
+    # with the streaming-assign work). Gated on the item DAG + projection
+    # so extraction sees chunks and anchoring sees points.
+    import os as _os
+
+    topic_mode = (dataset_settings or {}).get("topic_mode") or _os.getenv(
+        "TOPIC_MODE", "bottom_up"
+    )
+    touched = result.touched()
+    if topic_mode == "bottom_up" and (touched or result.retracted):
+        import hashlib as _hashlib
+        import json as _json
+
+        digest = _hashlib.sha256(
+            _json.dumps(
+                [sorted(touched), sorted(result.retracted)],
+                separators=(",", ":"),
+            ).encode()
+        ).hexdigest()
+        topics_job = enqueue(
+            session,
+            "topics_update",
+            dataset_id=dataset_id,
+            payload={
+                "dataset_id": dataset_id,
+                "space_id": space_id,
+                "item_ids": touched,
+                "retracted_ids": result.retracted,
+            },
+            key_inputs={
+                "dataset_id": dataset_id, "kind": "topics_update",
+                "changes": digest,
+            },
+            depends_on=deps + followups,
+            force=True,
+        )
+        followups.append(topics_job.id)
+    elif topic_mode == "top_down" and touched:
+        from shared.database.v2.models import TopicSet as _TopicSet
+
+        has_ready = (
+            session.query(_TopicSet.id)
+            .filter(
+                _TopicSet.dataset_id == dataset_id,
+                _TopicSet.producer == "top_down",
+                _TopicSet.state == "ready",
+            )
+            .first()
+            is not None
+        )
+        if not has_ready:
+            topics_job = enqueue(
+                session,
+                "topics_top_down",
+                dataset_id=dataset_id,
+                payload={
+                    "dataset_id": dataset_id,
+                    "space_id": space_id,
+                    "settings": dataset_settings or {},
+                },
+                key_inputs={
+                    "dataset_id": dataset_id, "kind": "topics_top_down",
+                    "batch": batch_label,
+                },
+                depends_on=deps + followups,
+                weight_class="cpu",
+                force=True,
+            )
+            followups.append(topics_job.id)
+
+    if (dataset_status or "") != "complete":
+        enqueue(
+            session,
+            "finalize_ingest",
+            dataset_id=dataset_id,
+            payload={"dataset_id": dataset_id, "batch": batch_label},
+            key_inputs={"dataset_id": dataset_id, "batch": batch_label},
+            depends_on=deps + followups,
+            force=True,
+        )
+    return followups
+
+
+def drain_queue_sync(
+    session_factory, worker: str = "inline", max_jobs: int = 10_000
+) -> int:
+    """Claim-and-execute registered handlers until the queue is empty.
+
+    In-process execution path for tests and for callers that don't run the
+    worker pool. Uses the same claim/complete/fail flow as real workers, so
+    the DAG semantics exercised here are the ones production gets."""
+    executed = 0
+    while executed < max_jobs:
+        with session_factory() as session:
+            job = claim(session, worker=worker)
+            if job is None:
+                return executed
+            handler = get_handler(job.kind)
+            job_id, kind, payload = job.id, job.kind, job.payload
+            job_dataset_id = job.dataset_id
+        try:
+            if handler is None:
+                raise RuntimeError(f"no handler for job kind '{kind}'")
+            with session_factory() as session:
+                result = handler(session, payload)
+            with session_factory() as session:
+                complete(session, job_id, result, worker=worker)
+        except Exception as e:
+            logger.error(f"inline job {job_id} ({kind}) failed: {e}")
+            with session_factory() as session:
+                final_state = fail(session, job_id, str(e), worker=worker)
+            if final_state == "failed" and job_dataset_id is not None:
+                # Same terminal-failure propagation the real worker does:
+                # parked job (+ cascaded dependents) → dataset status 'error'.
+                from .steps import mark_dataset_error
+
+                try:
+                    mark_dataset_error(job_dataset_id)
+                except Exception as e2:
+                    logger.error(
+                        f"could not mark dataset {job_dataset_id} error: {e2}"
+                    )
+        executed += 1
+    return executed
+
+
+def ingest_batch_sync(
+    session_factory,
+    source_id: int,
+    deliveries: List[ItemDelivery],
+    space_id: int,
+    snapshot: bool = False,
+    chunk_params: Optional[dict] = None,
+) -> BatchResult:
+    """upsert_batch + inline queue drain (single-process convenience)."""
+    with session_factory() as session:
+        source = session.get(Source, source_id)
+        if source is None:
+            raise ValueError(f"source {source_id} not found")
+        result = upsert_batch(
+            session,
+            source,
+            deliveries,
+            space_id,
+            snapshot=snapshot,
+            chunk_params=chunk_params,
+        )
+    drain_queue_sync(session_factory)
+    return result

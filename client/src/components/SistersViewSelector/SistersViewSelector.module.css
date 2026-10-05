@@ -1,0 +1,60 @@
+.geometry_container {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border-radius: 5px;
+  color: var(--color-text-secondary);
+}
+
+/* Title label above the group */
+.title {
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+
+/* Horizontal row of options; wraps instead of overflowing the panel
+   now that there are four geometry pills. */
+.options {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+/* Each choice behaves like a pill */
+.option {
+  display: flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--color-border);
+  cursor: pointer;
+  font-size: 13px;
+  background: var(--color-surface);
+  transition: background 0.15s ease, border-color 0.15s ease;
+  color: var(--color-text);
+}
+
+.option:hover {
+  border-color: var(--color-primary);
+}
+
+/* Radio input */
+.radio_input {
+  margin-right: 6px;
+}
+
+/* Selected state */
+.option_selected {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #ffffff;
+}
+
+/* Text label next to radio */
+.option_label {
+  white-space: nowrap;
+}

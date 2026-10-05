@@ -1,0 +1,49 @@
+# docker-compose.prod-proxy.yaml
+# Extends the base configuration to expose ports for an external proxy.
+# Assumes an external NGINX (or similar) on the host will proxy to these localhost ports.
+
+services:
+  app-server:
+    extends:
+      file: docker-compose.base.yaml
+      service: app-server
+    ports:
+      - "8000:8000"
+
+  processing-server:
+    extends:
+      file: docker-compose.base.yaml
+      service: processing-server
+    ports:
+      - "8765:8765"
+
+  client:
+    extends:
+      file: docker-compose.base.yaml
+      service: client
+    build:
+      args:
+        NEXT_PUBLIC_MAX_UPLOAD_ROWS: ${NEXT_PUBLIC_MAX_UPLOAD_ROWS:-5000}
+        NEXT_PUBLIC_MIN_UPLOAD_ROWS: ${NEXT_PUBLIC_MIN_UPLOAD_ROWS:-75}
+    ports:
+      - "3000:3000"
+
+  postgres:
+    extends:
+      file: docker-compose.base.yaml
+      service: postgres
+    ports: # Optionally expose postgres for direct debugging on host
+       - "5432:5432" 
+
+  minio:
+    extends:
+      file: docker-compose.base.yaml
+      service: minio
+    ports: # Optionally expose minio ports for direct debugging on host
+       - "9000:9000"
+       - "9001:9001"
+
+  createbuckets:
+    extends:
+      file: docker-compose.base.yaml
+      service: createbuckets 

@@ -1,0 +1,22 @@
+# Cloud Build config for the GPU OCR parser image.
+# Triggered by scripts/deploy-cloudrun-parser.sh; do not edit standalone.
+# _IMAGE substitution is set by the deploy script.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -f
+      - Dockerfile.gpu
+      - -t
+      - ${_IMAGE}
+      - .
+  - name: gcr.io/cloud-builders/docker
+    args: [push, '${_IMAGE}']
+images:
+  - ${_IMAGE}
+options:
+  # Larger machine speeds up the CUDA + torch wheel install. The image
+  # itself is several GB; default e2-standard-1 builders run out of disk.
+  machineType: E2_HIGHCPU_32
+  diskSizeGb: 100
+timeout: 3600s

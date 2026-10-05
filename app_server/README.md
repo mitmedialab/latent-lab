@@ -1,0 +1,57 @@
+# App Server
+
+## Overview
+
+The **App Server** is the core API backend for LatentLab, built with **FastAPI**. It handles data processing, AI-powered analysis, dataset management, and user authentication.
+
+> **Important:** LatentLab is designed to run exclusively with Docker. We do not support running the application directly on the host system.
+
+## Key Features
+
+- **Dataset Management**: Upload CSV files, Google Sheets, folders, and live folder monitoring
+- **AI Integration**: OpenAI embeddings, chat completions, and semantic search
+- **Visualization**: Thumbnail generation, atlas creation, and data visualization
+- **Authentication**: JWT-based user authentication and access control
+- **Storage**: Support for both local (MinIO) and cloud (GCP) storage
+
+## API Structure
+
+### Main Application (main.py)
+Core FastAPI application with comprehensive endpoints:
+- `/dataset/*` - Dataset CRUD operations and search
+- `/upload/*` - File uploads and Google Sheets integration
+- `/dataset/{id}/generate` - AI-powered data generation
+- `/dataset/{id}/qa-search` - Natural language search
+- Atlas and thumbnail serving
+
+### Modern API (v1)
+```
+/v1/auth/    # User authentication endpoints
+```
+
+## Directory Structure
+
+```
+app_server/
+├── main.py                 # Main FastAPI application
+├── api/v1/                # Modern API with authentication
+├── utils/                  # Utility functions (slugs, CSV, fields)
+├── format/                 # AI-powered field extraction
+├── Dockerfile.local        # Development container
+├── entrypoint.sh           # Container startup script
+└── pyproject.toml          # Dependencies
+```
+
+## Setup and Commands
+
+For environment setup, deployment instructions, and database operations, see the [main README](../README.md).
+
+## Key Dependencies
+
+- **FastAPI**: Web framework
+- **SQLAlchemy**: Database ORM
+- **OpenAI**: AI services
+- **Pandas/NumPy**: Data processing
+- **Pillow**: Image processing
+- **Google Cloud**: Cloud storage and database
+- **MinIO**: Local object storage

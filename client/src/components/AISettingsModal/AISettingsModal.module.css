@@ -1,0 +1,323 @@
+.backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  background-color: rgba(14, 14, 14, 0.75);
+  backdrop-filter: blur(20px);
+  z-index: var(--z-index-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal {
+  color: white;
+  background-color: rgb(18, 18, 18);
+  border: 2px solid rgb(24, 24, 24);
+  width: 520px;
+  max-height: 85vh;
+  overflow-y: auto;
+  padding: 40px 40px;
+  border-radius: 8px;
+  font-size: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.title {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sectionLabel {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #999;
+}
+
+.providerRow {
+  display: flex;
+  gap: 8px;
+}
+
+.providerBtn {
+  flex: 1;
+  padding: 8px 12px;
+  border: 1px solid #444;
+  border-radius: 5px;
+  background: transparent;
+  color: #ccc;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.providerBtn:hover {
+  border-color: #888;
+  color: white;
+}
+
+.providerBtnActive {
+  border-color: #a78bfa;
+  background: rgba(167, 139, 250, 0.15);
+  color: white;
+}
+
+.fieldRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fieldLabel {
+  font-size: 12px;
+  color: #888;
+}
+
+.fieldHint {
+  font-size: 11px;
+  color: #666;
+  font-style: italic;
+}
+
+.select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #444;
+  border-radius: 5px;
+  background: rgb(30, 30, 30);
+  color: white;
+  font-size: 13px;
+  outline: none;
+}
+
+.select:focus {
+  border-color: #a78bfa;
+}
+
+.input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #444;
+  border-radius: 5px;
+  background: rgb(30, 30, 30);
+  color: white;
+  font-size: 13px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.input:focus {
+  border-color: #a78bfa;
+}
+
+.buttonRow {
+  display: flex;
+  gap: 12px;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.cancelBtn {
+  padding: 8px 20px;
+  border: 1px solid #555;
+  border-radius: 5px;
+  background: transparent;
+  color: #ccc;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.cancelBtn:hover {
+  border-color: #888;
+  color: white;
+}
+
+.saveBtn {
+  padding: 8px 20px;
+  border: 1px solid #a78bfa;
+  border-radius: 5px;
+  background: rgba(167, 139, 250, 0.2);
+  color: white;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.saveBtn:hover {
+  background: rgba(167, 139, 250, 0.35);
+}
+
+.saveBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.checkboxGroup {
+  display: flex;
+  gap: 16px;
+}
+
+.checkboxLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #ccc;
+  cursor: pointer;
+}
+
+.checkboxLabel input[type="checkbox"] {
+  accent-color: #a78bfa;
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+}
+
+.checkboxRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.warning {
+  color: #fbbf24;
+  font-size: 12px;
+  padding: 6px 8px;
+  background: rgba(251, 191, 36, 0.08);
+  border-radius: 4px;
+  border-left: 2px solid #fbbf24;
+}
+
+.advancedToggle {
+  background: none;
+  border: none;
+  color: #888;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 4px 0;
+  text-align: left;
+  transition: color 0.15s;
+}
+
+.advancedToggle:hover {
+  color: #ccc;
+}
+
+.advancedContent {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 8px;
+  border-left: 1px solid #333;
+}
+
+.providerBtnDisabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.providerBtnDisabled:hover {
+  border-color: #444;
+  color: #ccc;
+}
+
+.error {
+  color: #f87171;
+  font-size: 12px;
+}
+
+.divider {
+  border: none;
+  border-top: 1px solid #333;
+  margin: 0;
+}
+
+/* Light theme overrides */
+:global([data-theme="light"]) .modal {
+  color: #2a2a2a;
+  background-color: #f8f8f8;
+  border-color: #ddd;
+}
+
+:global([data-theme="light"]) .sectionLabel {
+  color: #666;
+}
+
+:global([data-theme="light"]) .providerBtn {
+  border-color: #ccc;
+  color: #555;
+}
+
+:global([data-theme="light"]) .providerBtn:hover {
+  border-color: #888;
+  color: #222;
+}
+
+:global([data-theme="light"]) .providerBtnActive {
+  border-color: #7c3aed;
+  background: rgba(124, 58, 237, 0.1);
+  color: #222;
+}
+
+:global([data-theme="light"]) .select,
+:global([data-theme="light"]) .input {
+  background: white;
+  border-color: #ccc;
+  color: #222;
+}
+
+:global([data-theme="light"]) .select:focus,
+:global([data-theme="light"]) .input:focus {
+  border-color: #7c3aed;
+}
+
+:global([data-theme="light"]) .cancelBtn {
+  border-color: #ccc;
+  color: #555;
+}
+
+:global([data-theme="light"]) .fieldHint {
+  color: #888;
+}
+
+:global([data-theme="light"]) .divider {
+  border-top-color: #ddd;
+}
+
+:global([data-theme="light"]) .backdrop {
+  background-color: rgba(255, 255, 255, 0.7);
+}
+
+:global([data-theme="light"]) .checkboxLabel {
+  color: #555;
+}
+
+:global([data-theme="light"]) .advancedToggle {
+  color: #888;
+}
+
+:global([data-theme="light"]) .advancedToggle:hover {
+  color: #555;
+}
+
+:global([data-theme="light"]) .advancedContent {
+  border-left-color: #ddd;
+}
+
+:global([data-theme="light"]) .warning {
+  color: #b45309;
+  background: rgba(251, 191, 36, 0.12);
+  border-left-color: #b45309;
+}

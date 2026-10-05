@@ -1,0 +1,609 @@
+/* =====================================================
+   Q&A PANEL - Component-Specific Styles
+   Shared styles are in ../ToolbarPanel/ToolbarPanel.module.css
+   ===================================================== */
+
+/* COMMENTED OUT - Now using shared ToolbarPanel styles
+.qaContainer {
+  width: 308px;
+  height: 100%;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0.45));
+  backdrop-filter: blur(10px);
+  position: absolute;
+  padding-top: 64px;
+  top: 0px;
+  z-index: calc(var(--z-index-overlay) - var(--z-index-mod-sm));
+  transition: left 0.5s ease-in-out;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+.headingContainer {
+  height: 41px;
+  width: 292px;
+  background-color: #F2F2F2;
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  margin: 12px 0px;
+  position: relative;
+  font-weight: 700;
+}
+
+.divisor {
+  height: 1px;
+  width: 100%;
+  background-color: #BBBBBB;
+  margin-top: 6px;
+  margin-bottom: 6px;
+}
+
+.qaIcon {
+  width: 24px;
+  height: 24px;
+  font-size: 24px;
+  margin: 4px 4px 4px 4px;
+}
+
+.infoIcon {
+  width: 15px;
+  height: 15px;
+  font-size: 15px;
+  margin: 4px;
+  position: absolute;
+  right: 4px;
+}
+
+.qaOpen {
+  left: 64px;
+}
+
+.qaClosed {
+  left: -309px;
+}
+
+.qaSectionTitle {
+  color: var(--Medium-Grey, #606060);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: normal;
+}
+
+.applyButton {
+  padding: 4px;
+  align-items: center;
+  border-radius: 5px;
+  background: #7499F0;
+  align-self: flex-end;
+}
+
+.applyButton:hover {
+  background: #5382f0;
+  color: white
+}
+
+.semanticAxesBox {
+  width: 100%;
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+}
+
+.toggleContainer {
+  display: flex;
+  flex-direction: column;
+  align-self: flex-start;
+  margin-left: 12px;
+}
+
+.spinner {
+  display: inline-block;
+  margin-left: 8px;
+  width: 20px;
+  height: 20px;
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  border-top: 3px solid #000;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+*/
+
+/* =====================================================
+   Component-Specific Styles
+   ===================================================== */
+
+.qaSectionContainer {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  padding: 0 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-height: calc(100% - 128px);
+  overflow-y: auto;
+}
+
+.inputContainer {
+  height: 32px;
+  flex: 1;
+  background-color: var(--color-surface-secondary);
+  display: flex;
+  align-items: center;
+  border-radius: 100px;
+  position: relative;
+}
+
+.responseBubble {
+  max-width: 240px;
+  background-color: var(--color-surface-secondary);
+  border-radius: 15px;
+  font-size: 12px;
+  padding: 8px;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.promptBubble {
+  max-width: 200px;
+  background-color: var(--color-primary);
+  border-radius: 15px;
+  font-size: 12px;
+  padding: 8px;
+  color: #FFFFFF;
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+
+.inputText {
+  background-color: transparent;
+  padding: 6px 6px 6px 12px;
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  border: none;
+  font-size: 14px;
+  color: var(--color-text);
+}
+
+.arrowIcon {
+  margin: 2px 4px 2px 2px;
+  font-size: 24px;
+  color: var(--color-primary);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background-color: transparent;
+  flex-shrink: 0;
+}
+
+.arrowIcon:hover {
+  color: var(--color-primary);
+  background-color: transparent;
+}
+
+/* Input row container */
+.inputRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: absolute;
+  bottom: 20px;
+  left: 8px;
+  right: 8px;
+}
+
+/* =====================================================
+   Fullscreen variant — used by ?kiosk=chat kiosk mode.
+   Overrides ToolbarPanel positioning so the Q&A panel
+   fills the viewport when no other UI is rendered.
+   ===================================================== */
+.panelFullscreen {
+    left: 0 !important;
+    width: 100vw !important;
+    max-width: 100vw;
+    height: 100vh;
+    padding-top: 24px;
+    border-right: none;
+}
+
+.panelFullscreen .qaSectionContainer {
+    max-width: 720px;
+    width: 100%;
+    align-self: center;
+    padding: 0 16px;
+}
+
+.panelFullscreen .inputRow {
+    left: 50%;
+    right: auto;
+    width: calc(100% - 32px);
+    max-width: 720px;
+    transform: translateX(-50%);
+}
+
+/* The default sidebar caps (240px / 200px) leave the bubbles as a narrow
+   column inside the 720px fullscreen content column. Widen them so chat
+   messages use the available reading width. */
+.panelFullscreen .responseBubble {
+    max-width: 600px;
+}
+
+.panelFullscreen .promptBubble {
+    max-width: 500px;
+}
+
+/* Rendered answer layout: paragraphs, bullets, spacing, inline code */
+.answerLine {
+    margin: 0 0 4px 0;
+}
+
+.answerLine:last-child {
+    margin-bottom: 0;
+}
+
+.answerBullet {
+    position: relative;
+    padding-left: 14px;
+    margin: 0 0 3px 0;
+}
+
+.answerBullet::before {
+    content: '•';
+    position: absolute;
+    left: 2px;
+    color: var(--color-text-muted);
+}
+
+.answerSpacer {
+    height: 6px;
+}
+
+.inlineCode {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 11px;
+    padding: 0 3px;
+    border-radius: 3px;
+    background: var(--color-border-light);
+}
+
+/* Inline citation chip (clickable superscript → set Selection) */
+.citeChip {
+    display: inline-block;
+    margin-left: 2px;
+    padding: 0 4px;
+    font-size: 9px;
+    line-height: 14px;
+    font-weight: 700;
+    vertical-align: super;
+    border-radius: 7px;
+    background-color: var(--color-primary);
+    color: #fff;
+    user-select: none;
+    transition: background-color 0.15s ease;
+}
+
+.citeChip[role='button'] {
+    cursor: pointer;
+}
+
+.citeChip[role='button']:hover {
+    background-color: var(--color-primary-hover);
+}
+
+/* Inline citation rendered as a document-title link (chat-only kiosk mode).
+   Plain-text link; opens the source document in a new tab. Filenames have
+   no natural break opportunities, so allow breaks anywhere to prevent
+   horizontal overflow of the bubble. */
+.citeLink {
+    margin: 0 1px;
+    color: var(--color-primary);
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.citeLink:hover {
+    text-decoration: underline;
+}
+
+a.citeLink {
+    cursor: pointer;
+}
+
+/* Inline topic chip (clickable pill → highlight the cluster's points) */
+.topicChip {
+    display: inline-block;
+    margin: 0 1px;
+    padding: 0 6px;
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 600;
+    border-radius: 8px;
+    background-color: var(--color-border-light);
+    color: var(--color-text);
+    border: 1px solid var(--color-border-medium);
+    user-select: none;
+    transition: background-color 0.15s ease;
+}
+
+.topicChip[role='button'] {
+    cursor: pointer;
+}
+
+.topicChip[role='button']:hover {
+    background-color: var(--color-border-medium);
+}
+
+/* Clear selection button */
+.clearSelectionButton {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  border: none;
+  cursor: pointer;
+  font-size: 16px;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+}
+
+.clearSelectionButtonActive {
+  background-color: var(--color-text-muted);
+  color: white;
+}
+
+.clearSelectionButtonActive:hover {
+  background-color: var(--color-text-secondary);
+}
+
+.clearSelectionButtonDisabled {
+  background-color: var(--color-border-light);
+  color: var(--color-border-medium);
+  cursor: not-allowed;
+}
+
+/* =====================================================
+   Citation Sources
+   ===================================================== */
+
+.sourcesSection {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border-light);
+  width: 100%;
+}
+
+.sourcesLabel {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}
+
+.sourceChip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  padding: 3px 5px;
+  border-radius: 4px;
+  background: var(--color-border-light);
+  gap: 6px;
+}
+
+.sourceTitle {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sourceTitle a {
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+.sourceTitle a:hover {
+  text-decoration: underline;
+}
+
+.sourceSimilarity {
+  font-size: 10px;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+/* Tool-activity badge: shown while the agent is calling a tool or generating */
+.toolActivityBadge {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-style: italic;
+  color: var(--color-text-muted);
+  background: var(--color-border-light);
+  border-radius: 8px;
+  animation: fadeIn 0.2s ease;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(2px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Explicit note about the map's centroid-collapse state for the latest
+   answer's highlight (see qaCentroidNote in useSearchQAStore). */
+.mapModeNote {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border-light);
+  font-size: 11px;
+  font-style: italic;
+  color: var(--color-text-muted);
+  width: 100%;
+  animation: fadeIn 0.2s ease;
+}
+
+/* Inline Undo for the latest answer's agent view changes (ADR-065). Sits
+   inside the gray mapModeNote line; restores the pre-action view snapshot. */
+.undoButton {
+  margin-left: 8px;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-style: normal;
+  color: var(--color-text-muted);
+  background: transparent;
+  border: 1px solid var(--color-border-light);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.undoButton:hover {
+  color: var(--color-text-primary);
+  border-color: var(--color-text-muted);
+}
+
+.undoneNote {
+  font-style: italic;
+}
+
+/* =====================================================
+   Algorithmic Mirror (ADR-074): the chat is ink on glass. A reply sits on
+   the elevated chip surface (bg-warm) with a fog hairline; the viewer's own
+   message is an outlined bubble — an accent never fills a surface — and the
+   ask field is the search pill. Citation and topic chips are outlined.
+   ===================================================== */
+:global(html[data-brand='mirror']) .inputContainer {
+  height: 34px;
+  background-color: transparent;
+  border: 1px solid var(--am-fog-1);
+}
+
+:global(html[data-brand='mirror']) .inputText {
+  font-family: var(--am-sans);
+  font-size: 13px;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .inputText::placeholder {
+  color: var(--am-ink-ghost);
+}
+
+:global(html[data-brand='mirror']) .arrowIcon {
+  color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .arrowIcon:hover {
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .responseBubble {
+  padding: 9px 11px;
+  background-color: var(--am-bg-warm);
+  border: 1px solid var(--am-fog-1);
+  border-radius: 12px 12px 12px 4px;
+  font-family: var(--am-sans);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .promptBubble {
+  padding: 9px 11px;
+  background-color: transparent;
+  border: 1px solid var(--am-fog-2);
+  border-radius: 12px 12px 4px 12px;
+  font-family: var(--am-sans);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .citeChip {
+  background-color: transparent;
+  border: 1px solid var(--am-violet);
+  color: var(--am-violet);
+}
+
+:global(html[data-brand='mirror']) .citeChip[role='button']:hover {
+  background-color: var(--am-violet);
+  color: var(--am-bg-deep);
+}
+
+:global(html[data-brand='mirror']) .citeLink {
+  color: var(--am-ink);
+  border-bottom: 1px solid var(--am-fog-2);
+}
+
+:global(html[data-brand='mirror']) .topicChip {
+  background-color: transparent;
+  border: 1px solid var(--am-fog-2);
+  color: var(--am-ink-dim);
+  font-weight: 500;
+}
+
+:global(html[data-brand='mirror']) .topicChip[role='button']:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .inlineCode {
+  background: rgba(255, 255, 255, 0.06);
+  font-family: var(--am-mono);
+}
+
+:global(html[data-brand='mirror']) .clearSelectionButtonActive {
+  background-color: transparent;
+  border: 1px solid var(--am-fog-2);
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .clearSelectionButtonActive:hover {
+  background-color: rgba(255, 255, 255, 0.05);
+  border-color: var(--am-fog-3);
+}
+
+:global(html[data-brand='mirror']) .clearSelectionButtonDisabled {
+  background-color: transparent;
+  border: 1px solid var(--am-fog-1);
+  color: var(--am-ink-ghost);
+}
+
+:global(html[data-brand='mirror']) .sourcesSection {
+  border-top-color: var(--am-fog-1);
+}
+
+:global(html[data-brand='mirror']) .sourcesLabel {
+  font-family: var(--am-mono);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 1px;
+  color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .sourceChip {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--am-fog-1);
+  color: var(--am-ink-dim);
+}

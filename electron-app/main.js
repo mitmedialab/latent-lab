@@ -1,0 +1,449 @@
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { spawn } = require('child_process');
+const net = require('net');
+
+const native = require('./native');
+const portRegistry = require('./native/port-registry');
+const { checkPortAvailable, killProcessesOnPort, waitForHttp, withPathedEnv } = require('./native/process-utils');
+
+let mainWindow;
+let splashWindow;
+// The packaged brand (ADR-074): null on a plain `electron .` dev run.
+const packagedBrand = native.packageBrand();
+const brandName = native.presentationFor(packagedBrand).name;
+let setupWindow;
+let lastRuntimeDir = null;
+let logStream = null;
+let parserProcess = null;
+
+// ============================================
+// Logging
+// ============================================
+
+function initLogging() {
+  const logDir = path.join(app.getPath('userData'), 'logs');
+  try { fs.mkdirSync(logDir, { recursive: true }); } catch (_) {}
+  const logFile = path.join(logDir, `latentlab-${Date.now()}.log`);
+  logStream = fs.createWriteStream(logFile, { flags: 'a' });
+  console.log(`Logging to: ${logFile}`);
+  logStream.write(`\n${'='.repeat(80)}\n${brandName} Started: ${new Date().toISOString()}\n${'='.repeat(80)}\n`);
+  return logFile;
+}
+
+function log(...args) {
+  const msg = args.join(' ');
+  console.log(msg);
+  if (logStream) {
+    logStream.write(`[${new Date().toISOString()}] ${msg}\n`);
+  }
+}
+
+function logError(...args) {
+  const msg = args.join(' ');
+  console.error(msg);
+  if (logStream) {
+    logStream.write(`[${new Date().toISOString()}] ERROR: ${msg}\n`);
+  }
+}
+
+// ============================================
+// Window Management
+// ============================================
+
+function createMainWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      webSecurity: false
+    }
+  });
+}
+
+function createSplashWindow() {
+  splashWindow = new BrowserWindow({
+    width: 560,
+    height: 220,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+    },
+    acceptFirstMouse: true,
+  });
+
+  const splashPath = path.join(__dirname, 'static', 'splash.html');
+  splashWindow
+    .loadFile(splashPath, { query: native.brandPageQuery(packagedBrand, 'splash') })
+    .catch(() => {});
+
+  splashWindow.once('ready-to-show', () => {
+    splashWindow.show();
+    splashWindow.focus();
+  });
+}
+
+function createSetupWindow() {
+  setupWindow = new BrowserWindow({
+    width: 560,
+    height: 470,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    frame: false,
+    transparent: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    show: false,
+    webPreferences: {
+      contextIsolation: true,
+    },
+    acceptFirstMouse: true,
+  });
+
+  const setupPath = path.join(__dirname, 'static', 'setup.html');
+  setupWindow
+    .loadFile(setupPath, { query: native.brandPageQuery(packagedBrand, 'setup') })
+    .catch(() => {});
+
+  setupWindow.once('ready-to-show', () => {
+    setupWindow.show();
+    setupWindow.focus();
+  });
+}
+
+// These push cosmetic status/progress text into the splash & setup windows.
+// They are deliberately FIRE-AND-FORGET: a wedged renderer's
+// executeJavaScript promise can hang indefinitely, and if startApp ever
+// `await`s that, the whole startup stalls after "All services running" and
+// the main window never opens. Never let the renderer block the main flow.
+function setSplashStatus(text) {
+  if (!splashWindow || splashWindow.isDestroyed()) return;
+  splashWindow.webContents
+    .executeJavaScript(`window.updateStatus(${JSON.stringify(text)})`)
+    .catch(() => {});
+}
+
+function setSplashProgress(percent, text) {
+  if (!splashWindow || splashWindow.isDestroyed()) return;
+  splashWindow.webContents
+    .executeJavaScript(`window.updateProgress(${percent}, ${JSON.stringify(text)})`)
+    .catch(() => {});
+}
+
+function setSetupProgress(percent, text) {
+  if (!setupWindow || setupWindow.isDestroyed()) return;
+  setupWindow.webContents
+    .executeJavaScript(`window.updateProgress(${percent}, ${JSON.stringify(text)})`)
+    .catch(() => {});
+}
+
+function setSetupError(message) {
+  if (!setupWindow || setupWindow.isDestroyed()) return;
+  setupWindow.webContents
+    .executeJavaScript(`window.showError(${JSON.stringify(message)})`)
+    .catch(() => {});
+}
+
+// ============================================
+// OCR Parser Service Management
+// (Preserved from original — runs natively via run_native.sh)
+// ============================================
+
+async function startParser(runtimeDir) {
+  if (parserProcess) {
+    log('[PARSER] Parser already running');
+    return true;
+  }
+
+  // Prefer the uv-managed backend venv's Python (installed during setup,
+  // works on Macs with no system Python); fall back to system Python.
+  const parserPython = require('./native/python-manager').parserPython();
+  if (!parserPython) {
+    log('[PARSER] No managed or system Python available, skipping OCR parser startup');
+    return false;
+  }
+
+  log(`[PARSER] Starting OCR parser service with Python at ${parserPython}...`);
+
+  const parserDir = path.join(runtimeDir, 'ocr_parser_service');
+  const runScript = path.join(parserDir, 'run_native.sh');
+
+  if (!fs.existsSync(parserDir)) {
+    log(`[PARSER] Parser directory not found at ${parserDir}, skipping`);
+    return false;
+  }
+
+  if (!fs.existsSync(runScript)) {
+    log(`[PARSER] run_native.sh not found at ${runScript}, skipping`);
+    return false;
+  }
+
+  try {
+    try { fs.chmodSync(runScript, '755'); } catch (_) {}
+
+    const parserPort = portRegistry.get('parser');
+    const ollamaPort = portRegistry.get('ollama');
+    killProcessesOnPort(parserPort);
+
+    const env = withPathedEnv(process.env);
+    env.PARSER_PYTHON = parserPython;
+    // Keep the parser's venv outside the app bundle: Resources is read-only
+    // when running from a mounted DMG, and writing into the .app would
+    // invalidate its signature. Also survives app updates.
+    env.PARSER_VENV_DIR = path.join(native.paths.dataRoot(), 'parser-venv');
+    env.PARSER_EMBEDS = env.PARSER_EMBEDS || 'false';
+    env.PDF_BATCH_WORKERS = env.PDF_BATCH_WORKERS || '4';
+    env.PORT = String(parserPort);
+    env.OLLAMA_BASE_URL = `http://localhost:${ollamaPort}`;
+    env.OLLAMA_EMBEDDING_MODEL = env.OLLAMA_EMBEDDING_MODEL || 'nomic-embed-text';
+    env.OLLAMA_TIMEOUT = env.OLLAMA_TIMEOUT || '120';
+    env.IMAGE_CAPTIONING = env.IMAGE_CAPTIONING || 'true';
+    env.IMAGE_VLM_REPO = env.IMAGE_VLM_REPO || 'mlx-community/SmolVLM-256M-Instruct-8bit';
+
+    parserProcess = spawn('/bin/bash', [runScript], {
+      cwd: parserDir,
+      env,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    parserProcess.unref();
+
+    parserProcess.stdout.on('data', (data) => log('[PARSER OUT]', data.toString().trim()));
+    parserProcess.stderr.on('data', (data) => logError('[PARSER ERR]', data.toString().trim()));
+    parserProcess.on('error', (err) => { logError('[PARSER] Process error:', err.message); parserProcess = null; });
+    parserProcess.on('exit', (code, signal) => {
+      if (code !== null) log(`[PARSER] Process exited with code ${code}`);
+      else if (signal !== null) log(`[PARSER] Process killed with signal ${signal}`);
+      parserProcess = null;
+    });
+
+    log('[PARSER] OCR parser service started successfully');
+    return true;
+  } catch (err) {
+    logError('[PARSER] Failed to start parser:', err.message);
+    parserProcess = null;
+    return false;
+  }
+}
+
+function stopParser() {
+  let parserPort;
+  try { parserPort = portRegistry.get('parser'); } catch (_) { parserPort = 8085; }
+
+  if (!parserProcess) {
+    log('[PARSER] No parser process to stop');
+    killProcessesOnPort(parserPort);
+    return;
+  }
+
+  const pid = parserProcess.pid;
+  try {
+    log(`[PARSER] Stopping OCR parser service (pid ${pid})...`);
+    try { process.kill(-pid, 'SIGTERM'); } catch (_) {
+      try { parserProcess.kill('SIGTERM'); } catch (_2) {}
+    }
+    const proc = parserProcess;
+    parserProcess = null;
+    setTimeout(() => {
+      try { process.kill(-pid, 'SIGKILL'); } catch (_) {}
+      try { if (proc && !proc.killed) proc.kill('SIGKILL'); } catch (_) {}
+      killProcessesOnPort(parserPort);
+    }, 3000);
+    log('[PARSER] OCR parser service stopped');
+  } catch (err) {
+    logError('[PARSER] Error stopping parser:', err.message);
+    parserProcess = null;
+    killProcessesOnPort(parserPort);
+  }
+}
+
+// ============================================
+// Application Startup
+// ============================================
+
+async function startApp() {
+  const logFile = initLogging();
+  log(`===== Starting ${brandName} (Native Mode) =====`);
+  log(`App packaged: ${app.isPackaged}`);
+  log(`App path: ${app.getAppPath()}`);
+  log(`Resources path: ${process.resourcesPath}`);
+  log(`User data: ${app.getPath('userData')}`);
+
+  // Initialize native service management
+  native.init(app, log);
+  lastRuntimeDir = native.paths.appSourceRoot();
+
+  // Fail fast if a required bundled/system binary is missing — otherwise a
+  // missing binary surfaces as a raw spawn error halfway through setup.
+  const prereq = native.checkPrerequisites();
+  if (!prereq.ok) {
+    const details = prereq.issues
+      .filter((i) => i.critical)
+      .map((i) => `${i.name}:\n${i.message}`)
+      .join('\n\n');
+    logError('Missing prerequisites:\n' + details);
+    dialog.showErrorBox(
+      `${brandName} cannot start`,
+      `Missing required components:\n\n${details}\n\nLog file: ${logFile}`
+    );
+    app.quit();
+    return;
+  }
+
+  // Check if first-time setup is needed
+  const setupNeeded = !require('./native/setup').isSetupComplete();
+
+  if (setupNeeded) {
+    log('First-time setup required');
+    createSetupWindow();
+
+    try {
+      await native.ensureSetup((step, message, percent) => {
+        setSetupProgress(percent, message);
+      });
+
+      if (setupWindow && !setupWindow.isDestroyed()) setupWindow.close();
+      setupWindow = null;
+    } catch (e) {
+      logError('Setup failed:', e.message, e.stack);
+      await setSetupError(`${e.message}\n\nLog file: ${logFile}`);
+      // Don't close setup window — let user see the error
+      return;
+    }
+  } else {
+    // Even when setup is complete, ensure .env exists (may have been deleted)
+    require('./native/setup').ensureEnvFile();
+  }
+
+  // Show splash for normal startup
+  createSplashWindow();
+  await setSplashStatus('Starting services...');
+
+  try {
+    await native.startAll((message, percent) => {
+      setSplashProgress(percent, message);
+    });
+  } catch (e) {
+    logError('Failed to start services:', e.message, e.stack);
+    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
+    dialog.showErrorBox('Failed to start services', `${e.message}\n\nLog file: ${logFile}`);
+    return;
+  }
+
+  log('All services started — proceeding to open main window');
+
+  // Start OCR Parser Service in the background. It's optional (image OCR /
+  // captioning) and its first-run venv build can take minutes, so it must
+  // NEVER sit on the critical path to opening the window. Fire-and-forget.
+  setSplashStatus('Starting OCR parser service...');
+  Promise.resolve()
+    .then(() => startParser(native.paths.appSourceRoot()))
+    .then((started) => log(started
+      ? 'OCR parser service started successfully'
+      : 'OCR parser service not started (optional; Python may be unavailable)'))
+    .catch((e) => logError('Failed to start parser (non-critical):', e.message));
+
+  // Client readiness was already confirmed inside client.start() (it waits on
+  // /app before resolving), so this is a fast re-check, not the gate.
+  const clientPort = portRegistry.get('client');
+  const clientUrl = `http://localhost:${clientPort}/app`;
+  try {
+    log(`Waiting for HTTP server at ${clientUrl}...`);
+    setSplashStatus('Waiting for the app to become available...');
+    await waitForHttp(clientUrl);
+    log('HTTP server is ready!');
+  } catch (e) {
+    // Non-fatal: the client already passed its own health check during
+    // startup. Log and open the window anyway rather than dead-ending.
+    logError('Client re-check failed (opening window anyway):', e.message);
+  }
+
+  log('Opening main window');
+  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
+  createMainWindow();
+  try {
+    await mainWindow.loadURL(clientUrl);
+    log('Main window loaded');
+  } catch (e) {
+    logError('Main window failed to load:', e.message);
+    dialog.showErrorBox('Failed to load app', `${e.message}\n\nLog file: ${logFile}`);
+  }
+}
+
+// ============================================
+// Application Lifecycle
+// ============================================
+
+app.whenReady().then(startApp);
+
+app.on('window-all-closed', async () => {
+  stopParser();
+  try { await native.stopAll(); } catch (_) {}
+  app.quit();
+});
+
+app.on('activate', () => {
+  if (BrowserWindow.getAllWindows().length === 0) startApp();
+});
+
+app.on('before-quit', () => {
+  stopParser();
+  native.stopAll().catch(() => {});
+});
+
+// ============================================
+// IPC Handlers
+// ============================================
+
+// Reveal a file in Finder, selected (ADR-074: the inspector's "Reveal in
+// Finder"). showItemInFolder is fire-and-forget in Electron.
+ipcMain.handle('reveal-in-finder', async (event, filePath) => {
+  try {
+    shell.showItemInFolder(filePath);
+    log(`[REVEAL] Revealed in Finder: ${filePath}`);
+    return { success: true };
+  } catch (error) {
+    logError(`[REVEAL] Error revealing: ${filePath}`, error);
+    return { success: false, error: String(error && error.message ? error.message : error) };
+  }
+});
+
+// Native folder picker for "Choose Folder…" (ADR-074). Returns the chosen
+// absolute path, or null when cancelled.
+ipcMain.handle('choose-folder', async () => {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (result.canceled || !result.filePaths || !result.filePaths.length) return null;
+  return result.filePaths[0];
+});
+
+ipcMain.handle('open-file', async (event, filePath) => {
+  try {
+    log(`[OPEN-FILE] Attempting to open: ${filePath}`);
+    const result = await shell.openPath(filePath);
+    if (result) {
+      logError(`[OPEN-FILE] Failed to open file: ${result}`);
+      return { success: false, error: result };
+    }
+    log(`[OPEN-FILE] Successfully opened: ${filePath}`);
+    return { success: true };
+  } catch (error) {
+    logError(`[OPEN-FILE] Error opening file: ${filePath}`, error);
+    return { success: false, error: error.message };
+  }
+});

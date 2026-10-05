@@ -1,0 +1,66 @@
+{
+  "Ads and data": {
+    "Ad Interests": {
+      "AdInterestCategories": ""
+    },
+    "Off TikTok Activity": {
+      "OffTikTokActivityDataList": null
+    }
+  },
+  "App Settings": {
+    "Block List": {
+      "App": 1,
+      "BlockList": null
+    }
+  },
+  "Comment": {
+    "Comments": {
+      "App": 1,
+      "CommentsList": null
+    }
+  },
+  "Post": {
+    "Posts": {
+      "VideoList": null
+    }
+  },
+  "Profile": {
+    "Profile Info": {
+      "App": 1,
+      "ProfileMap": {
+        "userName": "fixture_user",
+        "bioDescription": ""
+      }
+    }
+  },
+  "Your Activity": {
+    "Favorite Videos": {
+      "App": 1,
+      "FavoriteVideoList": null
+    },
+    "Like List": {
+      "App": 1,
+      "ItemFavoriteList": null
+    },
+    "Watch History": {
+      "App": 1,
+      "VideoList": [
+        {
+          "Date": "2024-11-05 09:12:44",
+          "Link": "https://www.tiktokv.com/share/video/7000000000000000001/"
+        },
+        {
+          "Date": "2024-11-05 09:11:58",
+          "Link": "https://www.tiktokv.com/share/video/7000000000000000002/"
+        },
+        {
+          "Date": "2023-08-19 22:40:07",
+          "Link": "https://www.tiktokv.com/share/video/7000000000000000003/"
+        }
+      ]
+    },
+    "Share History": {
+      "ShareHistoryList": null
+    }
+  }
+}

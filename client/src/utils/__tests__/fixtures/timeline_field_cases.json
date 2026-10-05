@@ -1,0 +1,340 @@
+[
+    {
+        "name": "iso_dates",
+        "is_numeric": false,
+        "values": ["2020-06-15", "2021-06-15", "2022-06-15", "2023-06-15"],
+        "expect": {
+            "kind": "date",
+            "mode": "date",
+            "count": 4,
+            "min_year": 2020,
+            "max_year": 2023,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "iso_datetimes_utc",
+        "is_numeric": false,
+        "values": [
+            "2019-03-01T08:00:00Z",
+            "2019-09-30T23:59:59Z",
+            "2021-01-15T12:00:00Z"
+        ],
+        "expect": {
+            "kind": "date",
+            "mode": "date",
+            "count": 3,
+            "min_year": 2019,
+            "max_year": 2021,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "iso_datetimes_with_offsets_and_millis",
+        "is_numeric": false,
+        "values": [
+            "2018-06-01T00:00:00+02:00",
+            "2020-06-01T00:00:00-05:00",
+            "2022-06-01T12:00:00.250Z"
+        ],
+        "expect": {
+            "kind": "date",
+            "mode": "date",
+            "count": 3,
+            "min_year": 2018,
+            "max_year": 2022,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "mixed_iso_date_and_datetime_forms",
+        "is_numeric": false,
+        "values": ["2020-06-15", "2020-06-15T10:00:00Z", "2021-12-31"],
+        "expect": {
+            "kind": "date",
+            "mode": "date",
+            "count": 3,
+            "min_year": 2020,
+            "max_year": 2021,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "two_distinct_dates_only",
+        "is_numeric": false,
+        "values": ["2020-06-15", "2020-06-16"],
+        "expect": {
+            "kind": "date",
+            "mode": "date",
+            "count": 2,
+            "min_year": 2020,
+            "max_year": 2020,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "years_as_integers",
+        "is_numeric": true,
+        "values": [1999, 2005, 2026],
+        "expect": {
+            "kind": "year",
+            "mode": "date",
+            "count": 3,
+            "min_year": 1999,
+            "max_year": 2026,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "years_with_duplicates",
+        "is_numeric": true,
+        "values": [2001, 2001, 2003, 2010, 2010],
+        "expect": {
+            "kind": "year",
+            "mode": "date",
+            "count": 5,
+            "min_year": 2001,
+            "max_year": 2010,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "year_range_boundaries_inclusive_low_exclusive_high",
+        "is_numeric": true,
+        "values": [1000, 2999],
+        "expect": {
+            "kind": "year",
+            "mode": "date",
+            "count": 2,
+            "min_year": 1000,
+            "max_year": 2999,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "integer_valued_floats_as_years",
+        "is_numeric": true,
+        "values": [2000.0, 2010.0],
+        "expect": {
+            "kind": "year",
+            "mode": "date",
+            "count": 2,
+            "min_year": 2000,
+            "max_year": 2010,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "integers_outside_year_range_user_bug_shape",
+        "is_numeric": true,
+        "values": [202, 2026],
+        "expect": {
+            "kind": "number",
+            "mode": "numeric",
+            "count": 2,
+            "min": 202,
+            "max": 2026,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "year_like_with_one_out_of_range_value",
+        "is_numeric": true,
+        "values": [1999, 2005, 3000],
+        "expect": {
+            "kind": "number",
+            "mode": "numeric",
+            "count": 3,
+            "min": 1999,
+            "max": 3000,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "small_integers",
+        "is_numeric": true,
+        "values": [1, 2, 3, 4, 5],
+        "expect": {
+            "kind": "number",
+            "mode": "numeric",
+            "count": 5,
+            "min": 1,
+            "max": 5,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "floats",
+        "is_numeric": true,
+        "values": [1.5, 2.25, 3.75, 10.0],
+        "expect": {
+            "kind": "number",
+            "mode": "numeric",
+            "count": 4,
+            "min": 1.5,
+            "max": 10,
+            "all_integers": false
+        }
+    },
+    {
+        "name": "year_like_floats_are_numbers",
+        "is_numeric": true,
+        "values": [1999.5, 2000, 2001],
+        "expect": {
+            "kind": "number",
+            "mode": "numeric",
+            "count": 3,
+            "min": 1999.5,
+            "max": 2001,
+            "all_integers": false
+        }
+    },
+    {
+        "name": "negative_numbers",
+        "is_numeric": true,
+        "values": [-10, 0, 10],
+        "expect": {
+            "kind": "number",
+            "mode": "numeric",
+            "count": 3,
+            "min": -10,
+            "max": 10,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "large_integer_ids",
+        "is_numeric": true,
+        "values": [1000000, 1000001, 2500000, 4294967296],
+        "expect": {
+            "kind": "number",
+            "mode": "numeric",
+            "count": 4,
+            "min": 1000000,
+            "max": 4294967296,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "plain_text",
+        "is_numeric": false,
+        "values": ["apple", "banana", "cherry", "grape"],
+        "expect": null
+    },
+    {
+        "name": "exactly_80_percent_dates",
+        "is_numeric": false,
+        "values": [
+            "2020-01-10",
+            "2020-02-10",
+            "2020-03-10",
+            "2020-04-10",
+            "apple"
+        ],
+        "expect": {
+            "kind": "date",
+            "mode": "date",
+            "count": 4,
+            "min_year": 2020,
+            "max_year": 2020,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "sixty_percent_dates",
+        "is_numeric": false,
+        "values": ["2020-01-10", "2020-02-10", "2020-03-10", "apple", "banana"],
+        "expect": null
+    },
+    {
+        "name": "just_below_80_percent_dates",
+        "is_numeric": false,
+        "values": [
+            "2020-01-10",
+            "2020-02-10",
+            "2020-03-10",
+            "2020-04-10",
+            "2020-05-10",
+            "2020-06-10",
+            "2020-07-10",
+            "apple",
+            "banana"
+        ],
+        "expect": null
+    },
+    {
+        "name": "single_date_duplicated",
+        "is_numeric": false,
+        "values": ["2020-06-15", "2020-06-15", "2020-06-15"],
+        "expect": null
+    },
+    {
+        "name": "single_numeric_value_repeated",
+        "is_numeric": true,
+        "values": [7, 7, 7],
+        "expect": null
+    },
+    {
+        "name": "single_year_repeated",
+        "is_numeric": true,
+        "values": [2020, 2020],
+        "expect": null
+    },
+    {
+        "name": "single_value",
+        "is_numeric": true,
+        "values": [42],
+        "expect": null
+    },
+    {
+        "name": "empty_categorical",
+        "is_numeric": false,
+        "values": [],
+        "expect": null
+    },
+    {
+        "name": "empty_numeric",
+        "is_numeric": true,
+        "values": [],
+        "expect": null
+    },
+    {
+        "name": "dates_with_empty_and_whitespace_strings",
+        "is_numeric": false,
+        "values": ["2020-06-15", "", "   ", "2021-06-15", "2022-06-15"],
+        "expect": {
+            "kind": "date",
+            "mode": "date",
+            "count": 3,
+            "min_year": 2020,
+            "max_year": 2022,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "empties_excluded_from_80_percent_denominator",
+        "is_numeric": false,
+        "values": [
+            "2020-06-15",
+            "",
+            "2021-06-15",
+            "2022-06-15",
+            "2023-06-15",
+            "apple"
+        ],
+        "expect": {
+            "kind": "date",
+            "mode": "date",
+            "count": 4,
+            "min_year": 2020,
+            "max_year": 2023,
+            "all_integers": true
+        }
+    },
+    {
+        "name": "only_empty_strings",
+        "is_numeric": false,
+        "values": ["", "  ", ""],
+        "expect": null
+    }
+]

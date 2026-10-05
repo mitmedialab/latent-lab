@@ -1,0 +1,266 @@
+@import "tailwindcss/base";
+@import "tailwindcss/components";
+@import "tailwindcss/utilities";
+/* Brand token overrides (ADR-074). Only the active deployment's
+   html[data-brand] selector ever matches; its specificity (0,1,1) beats the
+   :root / [data-theme] blocks below regardless of this import's position. */
+@import "./brands/filescape.css";
+@import "./brands/filescape-map.css";
+@import "./brands/mirror.css";
+@import "./brands/mirror-map.css";
+
+body {
+  overflow: hidden;
+  background-color: var(--color-body-bg);
+  font-family: Helvetica, sans-serif;
+  padding: 0;
+  margin: 0;
+  color: var(--color-text);
+}
+
+button {
+  border: none;
+  background-color: var(--color-button-bg);
+  text-align: center;
+  padding: 4px;
+  border-radius: 4px;
+  color: var(--color-button-text);
+  /* outline: 1px solid white; */
+}
+
+button:hover {
+  background-color: var(--color-button-hover-bg);
+  cursor: pointer;
+  border-radius: 4px;
+  color: var(--color-button-hover-text);
+}
+button:disabled {
+  color: var(--color-disabled);
+}
+button:hover:disabled {
+  color: var(--color-disabled);
+  background-color: var(--color-button-bg);
+  cursor: not-allowed;
+}
+
+select {
+  border-radius: 5px;
+  padding: 3px;
+  border-width: 0px;
+  box-shadow: none;
+  background-color: var(--color-select-bg);
+  color: var(--color-select-text);
+  margin: 4px;
+}
+
+.noselect {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    -khtml-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+}
+
+:root {
+  /* Base Styles */
+  --z-index-background:  0;
+  --z-index-default:    10;
+  --z-index-overlay:    20;
+  --z-index-modal:      30;
+  --z-index-tooltip:    40;
+  --z-index-cover:     100;
+
+  /* Modifiers */
+  --z-index-mod-sm:  1;
+  --z-index-mod-md:  2;
+  --z-index-mod-lg:  3;
+  --z-index-mod-xl:  4;
+  --z-index-mod-xxl: 5;
+
+  /* ====== Theme Colors (Light Mode Defaults) ====== */
+
+  /* Body / canvas background */
+  --color-body-bg: white;
+
+  /* Surfaces & panels */
+  --color-surface: #FFFFFF;
+  --color-surface-transparent: rgba(255, 255, 255, 0.75);
+  --color-surface-transparent-light: rgba(255, 255, 255, 0.45);
+  --color-panel-gradient-start: rgba(255, 255, 255, 0.75);
+  --color-panel-gradient-end: rgba(255, 255, 255, 0.45);
+  --color-surface-secondary: #F2F2F2;
+  --color-surface-tertiary: #FAFAFA;
+  --color-surface-hover: #E5E5E5;
+  --color-surface-active: rgba(191, 189, 189, 0.85);
+
+  /* Text */
+  --color-text: #1E1E1E;
+  --color-text-secondary: #606060;
+  --color-text-muted: #999;
+  --color-text-on-dark: white;
+  --color-text-placeholder: #999;
+  --color-canvas-text: black;
+
+  /* Borders & dividers */
+  --color-border: #D9D9D9;
+  --color-border-medium: #BBBBBB;
+  --color-border-light: #E0E0E0;
+  --color-divider: #ddd;
+
+  /* Primary accent */
+  --color-primary: #7499F0;
+  --color-primary-hover: #5382f0;
+
+  /* Buttons */
+  --color-button-bg: black;
+  --color-button-text: white;
+  --color-button-hover-bg: white;
+  --color-button-hover-text: black;
+  --color-disabled: #333;
+
+  /* Select / dropdowns */
+  --color-select-bg: white;
+  --color-select-text: black;
+
+  /* Inputs */
+  --color-input-bg: #F2F2F2;
+  --color-input-bg-transparent: transparent;
+  --color-input-border: #D9D9D9;
+
+  /* Miscellaneous */
+  --color-close-button-bg: rgba(0, 0, 0, 0.1);
+  --color-close-button-hover-bg: rgba(0, 0, 0, 0.2);
+  --color-close-button-text: #333;
+  --color-scrollbar-track: #f1f1f1;
+  --color-scrollbar-thumb: #ccc;
+  --color-scrollbar-thumb-hover: #aaa;
+  --color-filter-field-bg: #fff;
+  --color-histogram-bg: #f5f5f5;
+  --color-category-list-bg: #f9f9f9;
+  --color-category-item-hover: #eee;
+  --color-category-action-bg: #f0f0f0;
+  --color-category-action-hover-bg: #e0e0e0;
+  --color-clear-button-bg: #f5f5f5;
+  --color-clear-button-hover-bg: #eee;
+  --color-clear-button-border: #ddd;
+  --color-predefined-button-bg: #f0f0f0;
+  --color-predefined-button-hover-bg: #e0e0e0;
+  --color-predefined-button-text: #333;
+  --color-source-item-bg: #f9f9f9;
+  --color-search-type-bg: rgba(0, 0, 0, 0.2);
+  --color-search-type-hover-bg: rgba(37, 37, 37, 0.1);
+  --color-search-submit-hover-bg: rgba(37, 37, 37, 0.3);
+  --color-logo-hover-bg: black;
+
+  /* Slider */
+  --color-slider-rail: rgba(0, 0, 0, 0.25);
+  --color-slider-inner-rail: rgba(0, 0, 0, 0.5);
+  --color-slider-thumb: #1E1E1E;
+  --color-slider-tooltip-bg: #1E1E1E;
+  --color-slider-tooltip-text: white;
+}
+
+/* ====== Dark Mode Overrides ====== */
+[data-theme="dark"] {
+  /* Body / canvas background */
+  --color-body-bg: black;
+
+  /* Surfaces & panels */
+  --color-surface: #1E1E1E;
+  --color-surface-transparent: rgba(30, 30, 30, 0.85);
+  --color-surface-transparent-light: rgba(30, 30, 30, 0.65);
+  --color-panel-gradient-start: rgba(30, 30, 30, 0.85);
+  --color-panel-gradient-end: rgba(30, 30, 30, 0.65);
+  --color-surface-secondary: #2A2A2A;
+  --color-surface-tertiary: #252525;
+  --color-surface-hover: #3A3A3A;
+  --color-surface-active: rgba(60, 60, 60, 0.85);
+
+  /* Text */
+  --color-text: #E0E0E0;
+  --color-text-secondary: #AAAAAA;
+  --color-text-muted: #777;
+  --color-text-on-dark: white;
+  --color-text-placeholder: #777;
+  --color-canvas-text: white;
+
+  /* Borders & dividers */
+  --color-border: #444;
+  --color-border-medium: #555;
+  --color-border-light: #444;
+  --color-divider: #444;
+
+  /* Primary accent */
+  --color-primary: #7499F0;
+  --color-primary-hover: #5382f0;
+
+  /* Buttons */
+  --color-button-bg: #2A2A2A;
+  --color-button-text: #E0E0E0;
+  --color-button-hover-bg: #444;
+  --color-button-hover-text: #FFFFFF;
+  --color-disabled: #555;
+
+  /* Select / dropdowns */
+  --color-select-bg: #2A2A2A;
+  --color-select-text: #E0E0E0;
+
+  /* Inputs */
+  --color-input-bg: #2A2A2A;
+  --color-input-bg-transparent: transparent;
+  --color-input-border: #444;
+
+  /* Miscellaneous */
+  --color-close-button-bg: rgba(255, 255, 255, 0.1);
+  --color-close-button-hover-bg: rgba(255, 255, 255, 0.2);
+  --color-close-button-text: #CCC;
+  --color-scrollbar-track: #2A2A2A;
+  --color-scrollbar-thumb: #555;
+  --color-scrollbar-thumb-hover: #777;
+  --color-filter-field-bg: #2A2A2A;
+  --color-histogram-bg: #333;
+  --color-category-list-bg: #252525;
+  --color-category-item-hover: #3A3A3A;
+  --color-category-action-bg: #333;
+  --color-category-action-hover-bg: #444;
+  --color-clear-button-bg: #333;
+  --color-clear-button-hover-bg: #444;
+  --color-clear-button-border: #555;
+  --color-predefined-button-bg: #333;
+  --color-predefined-button-hover-bg: #444;
+  --color-predefined-button-text: #CCC;
+  --color-source-item-bg: #2A2A2A;
+  --color-search-type-bg: rgba(255, 255, 255, 0.15);
+  --color-search-type-hover-bg: rgba(255, 255, 255, 0.1);
+  --color-search-submit-hover-bg: rgba(255, 255, 255, 0.2);
+  --color-logo-hover-bg: white;
+
+  /* Slider */
+  --color-slider-rail: rgba(255, 255, 255, 0.45);
+  --color-slider-inner-rail: rgba(255, 255, 255, 0.5);
+  --color-slider-thumb: white;
+  --color-slider-tooltip-bg: white;
+  --color-slider-tooltip-text: black;
+}
+
+/* Mobile landscape base styles */
+@media (max-width: 1024px) and (hover: none) and (orientation: landscape) {
+  body {
+    /* Prevent pull-to-refresh and overscroll */
+    overscroll-behavior: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Larger touch targets for buttons */
+  button {
+    min-height: 36px;
+    min-width: 36px;
+  }
+
+  /* Prevent text size adjustment on orientation change */
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+}

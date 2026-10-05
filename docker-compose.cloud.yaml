@@ -1,0 +1,536 @@
+# docker-compose.cloud.yaml
+# Cloud deployment - uses external cloud services (Cloud SQL and Cloud Storage)
+# Uses GOOGLE_APPLICATION_CREDENTIALS_JSON environment variable for credentials
+
+# Container log cap (every service). Docker's json-file driver keeps a
+# container's log forever by default; on one deployment the processing
+# server alone wrote ~180 MB a day, and together with build cache from each
+# rebuild it filled the disk — at which point nginx could no longer spool an
+# upload body and every upload became a bare 500. 3 x 50 MB per container
+# is days of history and a fixed ceiling. `docker logs` is unaffected.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+
+services:
+  # Database initialization and migration - creates database if it doesn't exist and runs migrations
+  db-init:
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: sql/Dockerfile
+    environment:
+      - DB_LOCAL=false
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - DB_CONNECTION_NAME=${DB_CONNECTION_NAME}
+      - DB_IP_TYPE=${DB_IP_TYPE:-public}
+      # Google credentials as JSON string
+      - GOOGLE_APPLICATION_CREDENTIALS_JSON=${GOOGLE_APPLICATION_CREDENTIALS_JSON}
+      # ADR-057 encryption-at-rest key; required by encrypt_existing_secrets
+      # migration (DB_LOCAL=false here, so the dev fallback does not apply).
+      - LATENTLAB_ENCRYPTION_KEYS=${LATENTLAB_ENCRYPTION_KEYS:-}
+    command: ["python", "scripts/manage_db.py", "init"]
+    restart: "no"  # Run once and exit
+
+  db-migrate:
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: sql/Dockerfile
+    environment:
+      - DB_LOCAL=false
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - DB_CONNECTION_NAME=${DB_CONNECTION_NAME}
+      - DB_IP_TYPE=${DB_IP_TYPE:-public}
+      # Google credentials as JSON string
+      - GOOGLE_APPLICATION_CREDENTIALS_JSON=${GOOGLE_APPLICATION_CREDENTIALS_JSON}
+      # ADR-057 encryption-at-rest key; required by encrypt_existing_secrets
+      # migration (DB_LOCAL=false here, so the dev fallback does not apply).
+      - LATENTLAB_ENCRYPTION_KEYS=${LATENTLAB_ENCRYPTION_KEYS:-}
+    command: ["python", "scripts/manage_db.py", "migrate"]
+    restart: "no"  # Run once and exit
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+
+  app-server:
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: app_server/Dockerfile
+    container_name: latentlab_app_server
+    restart: always
+    ports:
+      - "8000:8000"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    environment:
+      # uvicorn worker processes (read natively by uvicorn). Each page of a
+      # map load costs GIL-bound CPU (gzip, DB driver), so one worker serves
+      # concurrent viewers one page at a time; 2+ lets them overlap. Each
+      # worker imports torch (RSS ~1-2 GB), hence the conservative default.
+      - WEB_CONCURRENCY=${APP_SERVER_WORKERS:-2}
+      # Database
+      - DB_LOCAL=false
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - DB_CONNECTION_NAME=${DB_CONNECTION_NAME}
+      - DB_IP_TYPE=${DB_IP_TYPE:-public}
+
+      # Storage
+      - OBJECT_STORAGE_TYPE=gcp
+      - STORAGE_NAME=${STORAGE_NAME}
+
+      # Authentication
+      - AUTH_SECRET=${AUTH_SECRET}
+      - LATENTLAB_ENCRYPTION_KEYS=${LATENTLAB_ENCRYPTION_KEYS:-}
+
+      # AI/ML services
+      - AI_PROVIDER=${AI_PROVIDER:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - COHERE_API_KEY=${COHERE_API_KEY}
+      - HUGGINGFACE_API_TOKEN=${HUGGINGFACE_API_TOKEN}
+      - CHAT_PROVIDER=${CHAT_PROVIDER:-}
+      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-}
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
+      - AZURE_OPENAI_BASE_URL=${AZURE_OPENAI_BASE_URL}
+      - AZURE_OPENAI_API_VERSION=${AZURE_OPENAI_API_VERSION}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      - CHAT_MODEL=${CHAT_MODEL:-gpt-4o-mini}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-text-embedding-ada-002}
+      
+      # Image generation (optional)
+      - IMAGE_PROVIDER=${IMAGE_PROVIDER}
+      - OPENAI_IMAGE_MODEL=${OPENAI_IMAGE_MODEL}
+      - AZURE_OPENAI_IMAGE_MODEL=${AZURE_OPENAI_IMAGE_MODEL}
+      
+      # Vision/Image embedding (optional)
+      - VISION_PROVIDER=${VISION_PROVIDER:-ollama}
+      - VISION_EMBEDDING_MODEL=${VISION_EMBEDDING_MODEL:-}
+      
+      # Optional services
+      - SENDGRID_API_KEY=${SENDGRID_API_KEY}
+      # Google credentials as JSON string
+      - GOOGLE_APPLICATION_CREDENTIALS_JSON=${GOOGLE_APPLICATION_CREDENTIALS_JSON}
+
+      # Google Drive live source — per-user OAuth (ADR-060). All three
+      # required for the gdrive source type; unset ⇒ source type returns
+      # 503 on connect but the rest of the app is unaffected.
+      - GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-}
+      - GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      - GOOGLE_OAUTH_REDIRECT_URI=${GOOGLE_OAUTH_REDIRECT_URI:-}
+
+      # URL-sourced live folder (ADR-052)
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - PROCESSING_SERVER_URL=${PROCESSING_SERVER_URL:-http://processing-server:8766}
+      # Branded app this deployment is (ADR-074): platform | mirror | filescape
+      - LATENTLAB_APP=${LATENTLAB_APP:-platform}
+      - FILESCAPE_DMG_URL=${FILESCAPE_DMG_URL:-}
+      - MIRROR_SAMPLE_DATASET_SLUG=${MIRROR_SAMPLE_DATASET_SLUG:-}
+
+      # Push-mode source storage (ADR-053): shared with processing-server
+      - LIVE_SOURCES_PATH=${LIVE_SOURCES_PATH:-/var/lib/latentlab/sources}
+
+      # Session telemetry (kiosk mode): per-(date, visitor_id) JSONL
+      - TELEMETRY_EVENTS_PATH=${TELEMETRY_EVENTS_PATH:-/var/lib/latentlab/telemetry-events}
+
+      # OCR parser — kept in parity with processing-server so the manual
+      # thumbnail/reparse endpoints resolve the same config.
+      - OCR_PARSING=${OCR_PARSING:-true}
+      - OCR_PARSER_URL=${OCR_PARSER_URL:-http://ocr-parser:8085}
+
+      # Generate (ADR-073): availability endpoint + planning-agent caps.
+      # 0 workers hides the Generate upload tab.
+      - LATENTLAB_GENERATE_WORKERS=${LATENTLAB_GENERATE_WORKERS:-1}
+      - LATENTLAB_GENERATE_MAX_ITEMS=${LATENTLAB_GENERATE_MAX_ITEMS:-20000}
+      - LATENTLAB_GENERATE_MAX_BYTES=${LATENTLAB_GENERATE_MAX_BYTES:-524288000}
+      - LATENTLAB_GENERATE_MAX_COST_USD=${LATENTLAB_GENERATE_MAX_COST_USD:-10.0}
+      - LATENTLAB_GENERATE_TOKEN_BUDGET=${LATENTLAB_GENERATE_TOKEN_BUDGET:-400000}
+      - LATENTLAB_GENERATE_TURN_SOFT_SECONDS=${LATENTLAB_GENERATE_TURN_SOFT_SECONDS:-480}
+      - LATENTLAB_GENERATE_TURN_TIMEOUT_SECONDS=${LATENTLAB_GENERATE_TURN_TIMEOUT_SECONDS:-600}
+      - LATENTLAB_GENERATE_MAX_PAGES_PER_TURN=${LATENTLAB_GENERATE_MAX_PAGES_PER_TURN:-6}
+      - LATENTLAB_SEARCH_PROVIDER=${LATENTLAB_SEARCH_PROVIDER:-tavily}
+      - LATENTLAB_SEARCH_API_KEY=${LATENTLAB_SEARCH_API_KEY:-}
+
+      # Public host root used when rendering URLs that travel back to
+      # the user (device-code verification URL, /api manifest, password
+      # reset links). No /api suffix; we append it where needed.
+      # ADR-055, ADR-063.
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-${NEXTAUTH_URL:-}}
+      # Extra browser origins for CORS (comma-separated); local and
+      # Docker-internal origins are always allowed.
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
+
+      # Transactional email (password reset) — SMTP fallback when
+      # SENDGRID_API_KEY (above) is unset; both unset = reset links are
+      # printed to this container's logs.
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_SECURITY=${SMTP_SECURITY:-}
+      - EMAIL_FROM=${EMAIL_FROM:-}
+      - EMAIL_FROM_NAME=${EMAIL_FROM_NAME:-}
+    volumes:
+      - reducers_data:/app/reducers
+      - live_sources_data:/var/lib/latentlab/sources
+      - telemetry_events_data:/var/lib/latentlab/telemetry-events
+
+  processing-server:
+    # Playwright launches chromium per TikTok video; its helper processes
+    # get reparented to PID 1 when the browser exits, and a bare python
+    # PID 1 never reaps them — hundreds of zombies per Mirror build.
+    # tini as PID 1 reaps them and forwards signals.
+    init: true
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: processing_server/Dockerfile
+    container_name: latentlab_processing_server
+    # Memory ceiling: a 109k-row top-down ingest can peak at ~15 GB anon RSS
+    # and, with no cgroup limit, drive a 16 GB host into a GLOBAL OOM — the
+    # kernel starves systemd/sshd and the host falls off the network. With a
+    # limit the job spills to swap and, worst
+    # case, is OOM-killed inside its own cgroup; the host survives.
+    # memswap_limit is RAM + swap combined; keep it below the host's swap
+    # size so the rest of the stack keeps some swap too. oom_score_adj makes
+    # this container the kernel's first choice if a global OOM still happens.
+    # Override per box: PROCESSING_MEM_LIMIT / PROCESSING_MEMSWAP_LIMIT.
+    mem_limit: ${PROCESSING_MEM_LIMIT:-12g}
+    memswap_limit: ${PROCESSING_MEMSWAP_LIMIT:-36g}
+    oom_score_adj: 500
+    restart: always
+    ports:
+      - "8765:8765"
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    environment:
+      # Database
+      - DB_LOCAL=false
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - DB_CONNECTION_NAME=${DB_CONNECTION_NAME}
+      - DB_IP_TYPE=${DB_IP_TYPE:-public}
+
+      # Storage
+      - OBJECT_STORAGE_TYPE=gcp
+      - STORAGE_NAME=${STORAGE_NAME}
+
+      # WebSocket
+      - WEBSOCKET_SERVER_HOST=0.0.0.0
+      - WEBSOCKET_SERVER_PORT=8765
+
+      # Authentication
+      - AUTH_SECRET=${AUTH_SECRET}
+      - LATENTLAB_ENCRYPTION_KEYS=${LATENTLAB_ENCRYPTION_KEYS:-}
+
+      # Backend redesign (ADR-068/069): job workers drain the v2 ingest
+      # queue. Without at least one, v2-engine datasets accept uploads and
+      # then sit at status='processing' forever.
+      - LATENTLAB_JOB_WORKERS=${LATENTLAB_JOB_WORKERS:-1}
+      # Restarts that re-queue a legacy dataset caught mid-processing before
+      # it is parked in 'error' (breaks OOM -> restart -> resume loops).
+      - LATENTLAB_MAX_CRASH_RECOVERIES=${LATENTLAB_MAX_CRASH_RECOVERIES:-3}
+      # Legacy datasets built at once by the pending poller (0 = no limit).
+      # Set 1-2 on small boxes: a backlog started all together is an OOM.
+      - LATENTLAB_MAX_CONCURRENT_DATASETS=${LATENTLAB_MAX_CONCURRENT_DATASETS:-0}
+
+      # AI/ML services
+      - AI_PROVIDER=${AI_PROVIDER:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - COHERE_API_KEY=${COHERE_API_KEY}
+      - HUGGINGFACE_API_TOKEN=${HUGGINGFACE_API_TOKEN}
+      - CHAT_PROVIDER=${CHAT_PROVIDER:-}
+      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-}
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
+      - AZURE_OPENAI_BASE_URL=${AZURE_OPENAI_BASE_URL}
+      - AZURE_OPENAI_API_VERSION=${AZURE_OPENAI_API_VERSION}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://ollama:11434}
+      - CHAT_MODEL=${CHAT_MODEL:-gpt-4o-mini}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-text-embedding-ada-002}
+      
+      # Image generation (optional)
+      - IMAGE_PROVIDER=${IMAGE_PROVIDER}
+      - OPENAI_IMAGE_MODEL=${OPENAI_IMAGE_MODEL}
+      - AZURE_OPENAI_IMAGE_MODEL=${AZURE_OPENAI_IMAGE_MODEL}
+      
+      # Vision/Image embedding (optional)
+      - VISION_PROVIDER=${VISION_PROVIDER:-ollama}
+      - VISION_EMBEDDING_MODEL=${VISION_EMBEDDING_MODEL:-}
+      
+      # Optional services
+      - SENDGRID_API_KEY=${SENDGRID_API_KEY}
+      # Google credentials as JSON string
+      - GOOGLE_APPLICATION_CREDENTIALS_JSON=${GOOGLE_APPLICATION_CREDENTIALS_JSON}
+      
+      # Optional (Required for algorithmic mirror datasets)
+      - TMDB_API_TOKEN=${TMDB_API_TOKEN}
+      - YOUTUBE_API_KEY=${YOUTUBE_API_KEY}
+
+      # URL-sourced live folder (ADR-052)
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GIT_REPOS_PATH=${GIT_REPOS_PATH:-/var/lib/latentlab/repos}
+
+      # Google Drive live source (ADR-060): the adapter mints Drive
+      # access tokens from the stored refresh token using the OAuth
+      # client id/secret. Redirect URI isn't needed here (app-server
+      # only) but is harmless to pass.
+      - GOOGLE_OAUTH_CLIENT_ID=${GOOGLE_OAUTH_CLIENT_ID:-}
+      - GOOGLE_OAUTH_CLIENT_SECRET=${GOOGLE_OAUTH_CLIENT_SECRET:-}
+
+      # Push-mode source storage (ADR-053): shared with app-server
+      - LIVE_SOURCES_PATH=${LIVE_SOURCES_PATH:-/var/lib/latentlab/sources}
+
+      # OCR document parser. On by default in cloud so PDFs/Docs are
+      # OCR'd (rasterize + recognize) instead of falling back to
+      # PyMuPDF text extraction, which yields gibberish on PDFs whose
+      # fonts lack a ToUnicode map. Talks to the ocr-parser service.
+      - OCR_PARSING=${OCR_PARSING:-true}
+      - OCR_PARSER_URL=${OCR_PARSER_URL:-http://ocr-parser:8085}
+      # CPU-node defaults: serialize one file at a time. We tried bumping
+      # this to 4 to use more cores; on a mixed corpus it failed badly.
+      # docling already saturates the CPU per conversion (no real
+      # throughput gain from parallelism), and the parser's per-file
+      # deadline is measured from batch submission and *shared* across
+      # the batch — so a single scanned PDF doing forced full-page OCR
+      # makes its 3 batch-mates time out alongside it under N-way CPU
+      # contention. With batch_size=1 only that one file fails; the rest
+      # keep going. Also avoids the ~Nx memory pressure that triggers
+      # OOM-restart loops on a tight node (each restart re-parses the
+      # whole dataset from scratch for folder data_type — expensive).
+      # Raise these and PDF_BATCH_WORKERS together on a GPU node.
+      - OCR_TIMEOUT=${OCR_TIMEOUT:-1200}
+      - PARSER_BATCH_SIZE=${PARSER_BATCH_SIZE:-1}
+      - PARSER_MAX_CONCURRENT_BATCHES=${PARSER_MAX_CONCURRENT_BATCHES:-1}
+      # Skip images from the parser (which can't caption on this deploy) so
+      # they embed directly via the multimodal/vision path. base/dev composes
+      # already set this; cloud was missing it.
+      - PARSER_VISION_EMBEDS=${PARSER_VISION_EMBEDS:-false}
+      # Dataset ready / failed emails (shared/email_tasks/main.py): sent only
+      # when SENDGRID_API_KEY and that email's SendGrid template id are set.
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-${NEXTAUTH_URL:-}}
+      - EMAIL_FROM=${EMAIL_FROM:-}
+      - EMAIL_FROM_NAME=${EMAIL_FROM_NAME:-}
+      - SENDGRID_SUCCESS_TEMPLATE_ID=${SENDGRID_SUCCESS_TEMPLATE_ID:-}
+      - SENDGRID_ERROR_TEMPLATE_ID=${SENDGRID_ERROR_TEMPLATE_ID:-}
+      # Brands the default From name ("Team @ <app>", ADR-074).
+      - LATENTLAB_APP=${LATENTLAB_APP:-platform}
+    volumes:
+      - ./processing_server/tmp:/app/tmp
+      - git_repos_data:/var/lib/latentlab/repos
+      - live_sources_data:/var/lib/latentlab/sources
+
+  # Generate collection worker (ADR-073): portless claim loop that runs only
+  # the generate_* job kinds (agentic dataset collection). Transport is DB +
+  # object storage only — no shared volumes, no ports. Set
+  # LATENTLAB_GENERATE_WORKERS=0 to disable.
+  generate-worker:
+    # Playwright launches chromium per TikTok video; its helper processes
+    # get reparented to PID 1 when the browser exits, and a bare python
+    # PID 1 never reaps them — hundreds of zombies per Mirror build.
+    # tini as PID 1 reaps them and forwards signals.
+    init: true
+    logging: *default-logging
+    build:
+      context: .
+      dockerfile: generate_worker/Dockerfile
+    container_name: latentlab_generate_worker
+    # Memory ceiling — see processing-server. Collection only (no torch,
+    # no clustering); the cap keeps a runaway collect from starving the host.
+    # Override per box: GENERATE_WORKER_MEM_LIMIT / GENERATE_WORKER_MEMSWAP_LIMIT.
+    mem_limit: ${GENERATE_WORKER_MEM_LIMIT:-3g}
+    memswap_limit: ${GENERATE_WORKER_MEMSWAP_LIMIT:-6g}
+    oom_score_adj: 500
+    restart: always
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    environment:
+      # Generate (ADR-073): worker pool + server-enforced collection caps
+      - LATENTLAB_GENERATE_WORKERS=${LATENTLAB_GENERATE_WORKERS:-1}
+      - LATENTLAB_GENERATE_MAX_ITEMS=${LATENTLAB_GENERATE_MAX_ITEMS:-20000}
+      - LATENTLAB_GENERATE_MAX_BYTES=${LATENTLAB_GENERATE_MAX_BYTES:-524288000}
+      - LATENTLAB_GENERATE_MAX_COST_USD=${LATENTLAB_GENERATE_MAX_COST_USD:-10.0}
+      # Web-search collector (optional; free tier without a key)
+      - LATENTLAB_SEARCH_PROVIDER=${LATENTLAB_SEARCH_PROVIDER:-tavily}
+      - LATENTLAB_SEARCH_API_KEY=${LATENTLAB_SEARCH_API_KEY:-}
+
+      # Database
+      - DB_LOCAL=false
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_NAME=${DB_NAME}
+      - DB_CONNECTION_NAME=${DB_CONNECTION_NAME}
+      - DB_IP_TYPE=${DB_IP_TYPE:-public}
+
+      # Storage
+      - OBJECT_STORAGE_TYPE=gcp
+      - STORAGE_NAME=${STORAGE_NAME}
+
+      # Google credentials as JSON string
+      - GOOGLE_APPLICATION_CREDENTIALS_JSON=${GOOGLE_APPLICATION_CREDENTIALS_JSON}
+
+      # ADR-057 encryption-at-rest key: the worker decrypts collector
+      # credentials at collect time.
+      - LATENTLAB_ENCRYPTION_KEYS=${LATENTLAB_ENCRYPTION_KEYS:-}
+
+      # Topic extraction & clustering
+      - TOPIC_MODE=${TOPIC_MODE:-top_down}
+      - CLUSTERING_METHOD=${CLUSTERING_METHOD:-hdbscan}
+
+  client:
+    logging: *default-logging
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+        NEXT_PUBLIC_WEBSOCKET_URL: ${NEXT_PUBLIC_WEBSOCKET_URL}
+        NEXT_PUBLIC_MAX_UPLOAD_ROWS: ${NEXT_PUBLIC_MAX_UPLOAD_ROWS:-5000}
+        NEXT_PUBLIC_MIN_UPLOAD_ROWS: ${NEXT_PUBLIC_MIN_UPLOAD_ROWS:-75}
+        NEXT_PUBLIC_MAX_UPLOAD_FILES: ${NEXT_PUBLIC_MAX_UPLOAD_FILES:-10}
+        NEXT_PUBLIC_MIN_UPLOAD_FILES: ${NEXT_PUBLIC_MIN_UPLOAD_FILES:-1}
+        # Gates the folder-upload extension allowlist in the client bundle.
+        # Default true to match the server-side OCR_PARSING:-true — without
+        # it the client falls back to {.pdf,.txt} and excludes everything
+        # else (images, .docx, .rtf, ...) even though the backend accepts
+        # them. NEXT_PUBLIC_* must be a build arg (baked at build time).
+        NEXT_PUBLIC_OCR_PARSING: ${NEXT_PUBLIC_OCR_PARSING:-true}
+        # Branded app this image is (ADR-074). Baked at build time; must
+        # match the app-server's LATENTLAB_APP.
+        NEXT_PUBLIC_LATENTLAB_APP: ${LATENTLAB_APP:-platform}
+        # Filescape's DMG link, baked so a client-only landing deployment
+        # (no app server) still has a live download button. The app
+        # server's FILESCAPE_DMG_URL wins wherever one is running.
+        NEXT_PUBLIC_FILESCAPE_DMG_URL: ${FILESCAPE_DMG_URL:-}
+        # Where the filescape landing's "Latent Lab" credits link (a Latent
+        # Lab deployment). Empty = the credits render as plain text.
+        NEXT_PUBLIC_LATENTLAB_ENGINE_URL: ${NEXT_PUBLIC_LATENTLAB_ENGINE_URL:-}
+    container_name: latentlab_client
+    restart: always
+    ports:
+      - "3000:3000"
+    depends_on:
+      app-server:
+        condition: service_started
+      processing-server:
+        condition: service_started
+    environment:
+      - NEXTAUTH_URL=${NEXTAUTH_URL:-http://localhost:3000}
+      - AUTH_SECRET=${AUTH_SECRET}
+      - LATENTLAB_ENCRYPTION_KEYS=${LATENTLAB_ENCRYPTION_KEYS:-}
+      - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
+      - NEXT_PUBLIC_WEBSOCKET_URL=${NEXT_PUBLIC_WEBSOCKET_URL}
+      # Server-side (RSC / SSR) API base. Pin to the in-network Docker DNS
+      # so Server Components don't hairpin out through the public TLS proxy
+      # — that path drops large streamed responses partway through. Browser
+      # code keeps using NEXT_PUBLIC_API_URL.
+      - INTERNAL_API_URL=${INTERNAL_API_URL:-http://app-server:8000}
+      - NEXT_PUBLIC_MAX_UPLOAD_ROWS=${NEXT_PUBLIC_MAX_UPLOAD_ROWS:-5000}
+      - NEXT_PUBLIC_MIN_UPLOAD_ROWS=${NEXT_PUBLIC_MIN_UPLOAD_ROWS:-75}
+      - NEXT_PUBLIC_MAX_UPLOAD_FILES=${NEXT_PUBLIC_MAX_UPLOAD_FILES:-10}
+      - NEXT_PUBLIC_MIN_UPLOAD_FILES=${NEXT_PUBLIC_MIN_UPLOAD_FILES:-1}
+
+      # Iframe SSO (ADR-053): space-separated origin allowlist for the
+      # CSP `frame-ancestors` directive applied to /embed and /app.
+      # Empty / unset = framing denied.
+      - EMBED_FRAME_ANCESTORS=${EMBED_FRAME_ANCESTORS:-}
+
+  # OCR document parser (docling + Tesseract). Rasterizes and recognizes
+  # PDFs/Docs so text extraction doesn't depend on the source font's
+  # ToUnicode map. CPU by default; uses CUDA automatically if the host
+  # exposes an NVIDIA GPU (torch/docling autodetect — no MLX, which is
+  # macOS-only). Built from the same image as the dev `ocr-parser`.
+  #
+  # Profile-gated so it's only built/started when the deployment actually
+  # uses an in-cluster parser. `make run cloud` activates the
+  # `local-parser` profile automatically UNLESS OCR_PARSING=false or
+  # OCR_PARSER_URL points at an external parser (Cloud Run / a GPU VM
+  # over Tailscale) — in which case this multi-GB docling+torch+CUDA
+  # image is neither built nor run. Nothing depends_on it, so gating it
+  # out is safe. To run it via raw compose, pass `--profile local-parser`
+  # (or set COMPOSE_PROFILES=local-parser).
+  ocr-parser:
+    logging: *default-logging
+    profiles: ["local-parser"]
+    build:
+      context: ./ocr_parser_service
+      dockerfile: Dockerfile
+    container_name: latentlab_ocr_parser
+    restart: always
+    environment:
+      - PORT=8085
+      # Embeddings are produced by the main pipeline (OpenAI), not the
+      # parser; keep the parser's own embed path off.
+      - PARSER_EMBEDS=false
+      # CPU node: one worker so each docling conversion gets the full CPU
+      # and the full 1200s deadline. Must stay == PARSER_BATCH_SIZE on the
+      # processing server. N>1 looked tempting (use the cores) but on a
+      # mixed corpus the shared per-batch deadline + CPU contention made
+      # one slow scanned PDF time out its whole batch — see the
+      # processing-server block above. Raise on a GPU node.
+      - PDF_BATCH_WORKERS=${PDF_BATCH_WORKERS:-1}
+      - PARSER_FILE_TIMEOUT=${PARSER_FILE_TIMEOUT:-1200}
+      # Docling accelerator: auto → CUDA if the node has a GPU, else CPU.
+      # Never hardcoded to MPS (macOS-only). Force with cpu|cuda if needed.
+      - OCR_ACCELERATOR_DEVICE=${OCR_ACCELERATOR_DEVICE:-auto}
+      # Image captioning runs a CPU VLM per embedded image — expensive at
+      # scale, so default off in cloud. Set IMAGE_CAPTIONING=true (and a
+      # non-MLX HF repo) to enable. Never uses MLX in-container.
+      - IMAGE_CAPTIONING=${IMAGE_CAPTIONING:-false}
+      - IMAGE_VLM_REPO=${IMAGE_VLM_REPO:-HuggingFaceTB/SmolVLM-256M-Instruct}
+      # Persist downloaded docling/HF models across restarts.
+      - HF_HOME=/models/hf
+      - EASYOCR_MODULE_PATH=/models/easyocr
+      # Bound CPU thread pools so OCR doesn't saturate the node.
+      - OMP_NUM_THREADS=${OMP_NUM_THREADS:-4}
+    volumes:
+      - parser_output:/tmp/parser_output
+      - parser_models:/models
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8085/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      # First boot downloads docling layout/table models — allow time
+      # before the container is marked unhealthy.
+      start_period: 300s
+    # GPU is opt-in: requires GPU nodes + the NVIDIA container runtime.
+    # Uncomment to schedule on a GPU; torch/docling pick it up automatically.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+volumes:
+  reducers_data:
+  # Parser scratch output + persisted model cache (docling/HF/EasyOCR).
+  parser_output:
+  parser_models:
+  # Per-dataset working trees for URL-sourced (git) live folder datasets.
+  # Ephemeral is fine — the sync engine re-clones lazily on pod restart.
+  git_repos_data:
+  # Per-dataset batch caches for push-mode sources. Shared by
+  # app-server and processing-server. ADR-053. Persistence matters here
+  # because we keep batches forever for replay.
+  live_sources_data:
+  # Kiosk-mode telemetry JSONL (per date / visitor_id). Persistence
+  # matters — these are the sessions' telemetry records.
+  telemetry_events_data:

@@ -1,0 +1,76 @@
+
+.listViewContainer {
+  position: absolute;
+  bottom: 0px;
+  left: 64px;
+  z-index: var(--z-index-overlay); /* Above selection overlays (lasso/box at overlay - sm) */
+  cursor: default;
+  background-color: var(--color-surface);
+  min-height: 150px;
+  max-height: 100%;
+  width: calc(100% - 64px);
+  transition: left 0.5s ease-in-out, width 0.5s ease-in-out;
+}
+
+.collapsed {
+  left: 372px;
+  width: calc(100% - 372px);
+}
+
+.resizer {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 20px;
+  height: 5px;
+  background-color: var(--color-border-medium);
+  cursor: row-resize;
+  z-index: 3; /* Above MUI stickyHeader (z-index: 2) */
+  border-radius: 5px;
+}
+
+.button {
+  background-color: transparent;
+  padding: 0;
+  font-size: 19px;
+  height: 19px;
+}
+
+.infoButton {
+  color: var(--color-border-medium);
+}
+
+.infoButton:hover {
+  background-color: transparent;
+  color: var(--color-border-medium);
+}
+
+.removeButton {
+  color: #FF0000;
+}
+
+.removeButton:hover {
+  background-color: transparent;
+  color: #FF0000;
+}
+
+.newDiv {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+/* Mobile landscape responsive styles */
+@media (max-width: 1024px) and (hover: none) and (orientation: landscape) {
+  .listViewContainer {
+    left: 0;
+    width: 100%;
+  }
+
+  .collapsed {
+    left: 0;
+    width: 100%;
+  }
+}

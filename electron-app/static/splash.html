@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Latent Lab</title>
+    <style>
+      :root {
+        --spinner-size: 40px;
+        --spinner-count: 8;
+        --spinner-speed: 1s;
+        /* Dark palette (Latent Lab). The launcher hands the page its brand
+           through the query string; a light brand swaps these tokens. */
+        --card-bg: #0e0e0e;
+        --card-border: #2b2b2b;
+        --text: #e6e6e6;
+        --title: #ffffff;
+        --track-bg: #181818;
+        --track-border: #2b2b2b;
+        --bar: linear-gradient(90deg, #6ea8fe, #c77dff);
+        --dot: #ccc;
+        --logo-radius: 10px;
+      }
+      /* filescape: theme-locked light (client/src/styles/brands/filescape.css). */
+      html.theme-light {
+        --card-bg: #f6f8fb;
+        --card-border: rgba(16, 24, 40, 0.09);
+        --text: #454c58;
+        --title: #1d1d1f;
+        --track-bg: rgba(16, 24, 40, 0.055);
+        --track-border: rgba(16, 24, 40, 0.09);
+        --bar: linear-gradient(90deg, #3d93f5, #0a78e6);
+        --dot: #5f6672;
+        --logo-radius: 11px;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto,
+          Helvetica, Arial, sans-serif;
+        background: transparent;
+        color: var(--text);
+      }
+      .wrap {
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .card {
+        width: 520px;
+        max-width: 92vw;
+        padding: 28px 24px;
+        background: var(--card-bg);
+        border: 1px solid var(--card-border);
+        border-radius: 12px;
+      }
+      .drag {
+        -webkit-app-region: drag;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      .no-drag {
+        -webkit-app-region: no-drag;
+      }
+      .row {
+        display: flex;
+        gap: 16px;
+        align-items: center;
+      }
+      .logo {
+        width: 48px;
+        height: 48px;
+        border-radius: var(--logo-radius);
+        background-size: cover;
+        background-position: center;
+        background-repeat: no-repeat;
+      }
+      .title {
+        font-size: 18px;
+        font-weight: 600;
+        color: var(--title);
+      }
+      .status {
+        margin-top: 14px;
+        font-size: 14px;
+        color: var(--text);
+        min-height: 20px;
+      }
+      .progress {
+        margin-top: 10px;
+        height: 8px;
+        background: var(--track-bg);
+        border-radius: 6px;
+        overflow: hidden;
+        border: 1px solid var(--track-border);
+      }
+      .bar {
+        height: 100%;
+        width: 0%;
+        background: var(--bar);
+        transition: width 220ms ease;
+      }
+
+      .spinner {
+        display: block;
+        width: var(--spinner-size);
+        height: var(--spinner-size);
+        position: relative;
+      }
+
+      .dot-holder {
+        display: block;
+        position: absolute;
+        top: 0;
+        left: -20px;
+        width: var(--spinner-size);
+        height: var(--spinner-size);
+      }
+
+      .dot {
+        display: block;
+        width: calc(var(--spinner-size) / 10);
+        height: calc(var(--spinner-size) / 10);
+        background-color: var(--dot);
+        animation: spinner var(--spinner-speed) infinite alternate ease-in-out;
+        border-radius: 9999px;
+        position: absolute;
+      }
+
+      .dot-holder:nth-child(1) {
+        transform: rotate(45deg);
+      }
+      .dot-holder:nth-child(1) .dot {
+        animation-delay: calc(var(--spinner-speed) / 4 * 1);
+      }
+
+      .dot-holder:nth-child(2) {
+        transform: rotate(90deg);
+      }
+      .dot-holder:nth-child(2) .dot {
+        animation-delay: calc(var(--spinner-speed) / 4 * 2);
+      }
+
+      .dot-holder:nth-child(3) {
+        transform: rotate(135deg);
+      }
+      .dot-holder:nth-child(3) .dot {
+        animation-delay: calc(var(--spinner-speed) / 4 * 3);
+      }
+
+      .dot-holder:nth-child(4) {
+        transform: rotate(180deg);
+      }
+      .dot-holder:nth-child(4) .dot {
+        animation-delay: calc(var(--spinner-speed) / 4 * 4);
+      }
+
+      .dot-holder:nth-child(5) {
+        transform: rotate(225deg);
+      }
+      .dot-holder:nth-child(5) .dot {
+        animation-delay: calc(var(--spinner-speed) / 4 * 5);
+      }
+
+      .dot-holder:nth-child(6) {
+        transform: rotate(270deg);
+      }
+      .dot-holder:nth-child(6) .dot {
+        animation-delay: calc(var(--spinner-speed) / 4 * 6);
+      }
+
+      .dot-holder:nth-child(7) {
+        transform: rotate(315deg);
+      }
+      .dot-holder:nth-child(7) .dot {
+        animation-delay: calc(var(--spinner-speed) / 4 * 7);
+      }
+
+      .dot-holder:nth-child(8) {
+        transform: rotate(360deg);
+      }
+      .dot-holder:nth-child(8) .dot {
+        animation-delay: calc(var(--spinner-speed) / 4 * 8);
+      }
+
+      @keyframes spinner {
+        0% {
+          opacity: 0;
+          transform: translate3d(0, 0, 1px);
+        }
+        100% {
+          opacity: 0.7;
+          transform: translate3d(
+            calc(var(--spinner-size) / 2 * 1.25),
+            calc(var(--spinner-size) / 2 * 1.25),
+            1px
+          );
+        }
+      }
+
+    </style>
+    <script>
+      window.updateStatus = function (text) {
+        const el = document.getElementById("status");
+        if (el) el.textContent = text || "";
+      };
+      window.updateProgress = function (percent, text) {
+        const bar = document.getElementById("bar");
+        if (bar)
+          bar.style.width = Math.max(0, Math.min(100, percent || 0)) + "%";
+        if (text) window.updateStatus(text);
+      };
+    </script>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="card drag">
+        <div class="row">
+          <div
+            id="logo"
+            class="logo"
+            style="background-image: url('../build/icons/icon_white.png')"
+          ></div>
+          <div id="title" class="title">Latent Lab is starting…</div>
+          <div
+            class="spinner no-drag"
+            style="margin-left: auto"
+            aria-label="Loading"
+          >
+            <div class="dot-holder"><div class="dot"></div></div>
+            <div class="dot-holder"><div class="dot"></div></div>
+            <div class="dot-holder"><div class="dot"></div></div>
+            <div class="dot-holder"><div class="dot"></div></div>
+            <div class="dot-holder"><div class="dot"></div></div>
+            <div class="dot-holder"><div class="dot"></div></div>
+            <div class="dot-holder"><div class="dot"></div></div>
+            <div class="dot-holder"><div class="dot"></div></div>
+          </div>
+        </div>
+        <div id="status" class="status">Initializing…</div>
+        <div class="progress"><div id="bar" class="bar"></div></div>
+      </div>
+    </div>
+    <script>
+      // Brand handed over by the launcher (native/brand.js → loadFile query).
+      // Runs synchronously at the end of the body, so the first paint already
+      // carries the right wordmark, icon and palette. No query = Latent Lab.
+      (function applyBrand() {
+        const q = new URLSearchParams(window.location.search);
+        const title = q.get("title");
+        const icon = q.get("icon");
+        const name = q.get("name");
+        if (q.get("theme") === "light")
+          document.documentElement.classList.add("theme-light");
+        if (title) document.getElementById("title").textContent = title;
+        if (icon)
+          document.getElementById("logo").style.backgroundImage =
+            "url(" + JSON.stringify(icon) + ")";
+        if (name) document.title = name;
+      })();
+    </script>
+  </body>
+</html>

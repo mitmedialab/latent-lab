@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "latentlab"
+version = "0.2.0"
+description = "Latent Lab Python package: MCP server (latentlab.mcp) + reserved namespace for a forthcoming REST SDK"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Latent Lab maintainers" }]
+keywords = ["latentlab", "mcp", "llm", "agents", "anthropic", "embeddings", "sdk"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+]
+
+dependencies = [
+  # Official Anthropic MCP SDK. Pinned >=1.0 once stable; for now use
+  # the latest published 0.x line.
+  "mcp>=0.9",
+  "httpx>=0.25",
+  "pydantic>=2.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/mitmedialab/latent-lab"
+Repository = "https://github.com/mitmedialab/latent-lab"
+Issues = "https://github.com/mitmedialab/latent-lab/issues"
+Source = "https://github.com/mitmedialab/latent-lab/tree/main/python"
+
+[project.scripts]
+latentlab-mcp = "latentlab.mcp.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -1,0 +1,100 @@
+.modalBackground {
+  position: absolute;
+  top: 0px;
+  left: 0px;
+  width: 100vw;
+  height: 100vh;
+  background-color: rgba(14, 14, 14, 0.75);
+  backdrop-filter: blur(20px);
+  z-index: var(--z-index-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modalContent {
+  color: white;
+  background-color: rgb(18, 18, 18);
+  border: 2px solid rgb(24, 24, 24);
+  width: 500px;
+  padding: 60px 60px;
+  border-radius: 8px;
+  font-size: 1.2em;
+  display: flex;
+  flex-direction: column;
+  align-items: left;
+  position: relative; /* To position the close button */
+}
+
+.modalContent form {
+  display: flex;
+  flex-direction: column;
+}
+
+.modalContent label {
+  margin-top: 20px;
+}
+
+.modalContent input {
+  margin-bottom: 20px;
+  padding: 10px;
+  border-radius: 5px;
+  border: 1px solid rgb(24, 24, 24);
+  background-color: rgb(30, 30, 30);
+  color: white;
+}
+
+.modalContent button {
+  margin-top: 20px;
+  padding: 10px;
+  border-radius: 5px;
+  border: 1px solid rgb(24, 24, 24);
+  background-color: rgb(30, 30, 30);
+  color: white;
+  cursor: pointer;
+}
+
+.modalContent button:hover {
+  background-color: rgb(40, 40, 40);
+}
+
+.modalContent p {
+  line-height: 1.3em;
+  margin: 0.8em 0;
+}
+
+.link {
+  color: white;
+  cursor: pointer;
+}
+
+.closeButton {
+  color: rgb(255, 255, 255);
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  font-size: 28px;
+  font-weight: bold;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.closeButton:hover {
+  color: white;
+  border: none;
+  background-color: transparent;
+  cursor: pointer;
+}
+
+.error {
+  color: red;
+  margin-top: 20px;
+}
+
+.hint {
+  color: #999;
+  font-size: 0.8em;
+  margin-top: -15px;
+  margin-bottom: 15px;
+  display: block;
+}

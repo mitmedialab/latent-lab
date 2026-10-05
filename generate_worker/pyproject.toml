@@ -1,0 +1,43 @@
+# generate-worker (ADR-073): claim-loop container for the generate_collect /
+# generate_probe job kinds. Version pins copy processing_server/pyproject.toml
+# verbatim for every shared dependency so both images resolve the same wheels.
+#
+# The AI/client/storage deps (openai, minio, google-cloud-storage, tiktoken,
+# aiohttp, ...) are here even though this worker never calls a model itself:
+# the /shared tree imports them at package-import time via shared/__init__,
+# and the collect handler lazily pulls shared.ingest (chunking + embedding
+# scheduling) at run time.
+
+[project]
+name = "latentlab-generate-worker"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "aiohttp>=3.10.0",
+    "beautifulsoup4==4.12.3",
+    # No [pg8000] extra: the 1.2.3 extra pins pg8000==1.29.4, which makes the
+    # resolver reject the pg8000==1.29.6 pin below (the image failed to build).
+    # processing_server/app_server pin the connector the same way, without it.
+    "cloud-sql-python-connector==1.2.3",
+    "cryptography>=42.0.0",
+    "google-cloud-storage==2.9.0",
+    "httpx>=0.28.1,<1.0.0",
+    "minio==7.2.9",
+    "numpy>=2.0.0",
+    "openai==1.65.4",
+    "pg8000==1.29.6",
+    "playwright",
+    "python-dateutil==2.8.2",
+    "python-dotenv==1.0.0",
+    "requests==2.31.0",
+    "scikit-learn>=1.5.0",
+    "sqlalchemy==2.0.15",
+    "tiktoken>=0.7.0",
+    "shared",
+]
+
+[tool.uv.sources]
+shared = { path = "../shared" }
+
+[tool.setuptools]
+packages = ["collectors"]

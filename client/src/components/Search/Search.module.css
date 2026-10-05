@@ -1,0 +1,332 @@
+.searchContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: right;
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: var(--z-index-overlay);
+}
+
+.searchDiv {
+  /* position: absolute; */
+  top: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  background-color: var(--color-surface-transparent);
+  backdrop-filter: opacity(90%);
+  backdrop-filter: blur(10px);
+  /* height: 48px; */
+  padding: 8px;
+  border-radius: 5px;
+  border: 1px solid var(--color-border-medium);
+  margin-bottom: 10px;
+}
+
+.searchTypeSelect {
+  background-color: var(--color-search-type-bg);
+  border: none;
+  color: var(--color-text);
+  font-style: italic;
+  padding: 4px;
+  margin-right: 8px;
+  outline: none;
+  border-radius: 4px;
+  cursor: pointer;
+  height: 100%;
+}
+
+.searchTypeSelect:hover {
+  background-color: var(--color-search-type-hover-bg);
+}
+
+.searchBar {
+  background-color: transparent;
+  padding: 6px;
+  min-width: 218px;
+  flex-grow: 1; /* Allow the input to grow and fill available space */
+  outline: none;
+  border: none;
+  color: var(--color-text);
+}
+
+.searchBar::placeholder {
+  color: var(--color-text-secondary);
+  font-style: italic;
+}
+
+.searchBar:focus {
+  outline: none;
+}
+
+.searchSubmit {
+  border: none;
+  text-align: center;
+  padding-top: 2px;
+  margin-left: 4px;
+  border-radius: 6px;
+  color: var(--color-text);
+  width: 32px;
+  background-color: transparent;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.loading {
+  width: 32px;
+  text-align: center;
+}
+
+.searchSubmit svg {
+  width: 20px;
+  height: 20px;
+}
+
+.searchSubmit:hover {
+  background-color: var(--color-search-submit-hover-bg);
+  cursor: pointer;
+  border-radius: 4px;
+  color: var(--color-text);
+}
+
+/* Kiosk lockdown (?kiosk) / semantic axes disable the search inputs. The bar
+   was still rendered at full strength, so it looked interactive. Dim the whole
+   bar to read as inactive — matching the disabled "Summarize View" button
+   (opacity 0.5, not-allowed) — and neutralize the inner hover styles. */
+.searchDiv:has(:disabled),
+.centeredSearchDiv:has(:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.searchTypeSelect:disabled,
+.searchBar:disabled,
+.searchSubmit:disabled {
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+.searchTypeSelect:disabled:hover {
+  background-color: var(--color-search-type-bg);
+}
+
+.searchSubmit:disabled:hover {
+  background-color: transparent;
+  cursor: not-allowed;
+}
+
+.centeredSearchDiv {
+  position: fixed; /* Position fixed to center in the viewport */
+  top: 90%;
+  left: 50%;
+  transform: translate(-50%, -50%); /* Center the element */
+  display: flex;
+  width: calc(80% - 16px);
+  align-items: center;
+  background-color: var(--color-surface-transparent);
+  backdrop-filter: opacity(90%);
+  backdrop-filter: blur(10px);
+  padding: 8px;
+  border-radius: 5px;
+  border: 1px solid var(--color-border-medium);
+}
+
+.spinner {
+  display: inline-block;
+  margin-left: 8px; /* Add some space between the text and the spinner */
+  width: 20px;
+  height: 20px;
+  border: 3px solid rgba(255, 255, 255, 0.2);
+  border-top: 3px solid var(--color-text);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+.predefinedQuestions {
+  display: flex;
+  flex-wrap: wrap; /* Allows buttons to wrap onto multiple lines */
+  justify-content: center;
+  align-items: stretch; /* Makes buttons in the same row have equal height */
+  /* margin-top: 10px; */
+  width: 100%;
+  /* background-color: rgb(105, 198, 255); */
+  border-radius: 5px;
+}
+
+.predefinedQuestionButton {
+  margin-bottom: 5px;
+  margin-right: 5px;
+  margin-left: 5px;
+  padding: 8px 12px;
+  background-color: var(--color-predefined-button-bg);
+  border: none;
+  cursor: pointer;
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--color-predefined-button-text);
+  width: 400px; /* Set a fixed width */
+  height: 40px; /* Set a fixed height */
+  text-align: center; /* Center text horizontally */
+  display: flex; /* Flexbox for centering */
+  justify-content: center; /* Center text horizontally */
+  align-items: center; /* Center text vertically */
+}
+
+.predefinedQuestionButton:hover {
+  background-color: var(--color-predefined-button-hover-bg);
+}
+
+.predefinedQuestionButton:disabled {
+  background-color: var(--color-border);
+  cursor: not-allowed;
+}
+
+/* Mobile landscape responsive styles */
+@media (max-width: 1024px) and (hover: none) and (orientation: landscape) {
+  .searchContainer {
+    right: 8px;
+    top: 8px;
+  }
+
+  .searchDiv {
+    padding: 4px 6px;
+  }
+
+  .searchTypeSelect {
+    font-size: 11px;
+    padding: 2px 3px;
+    margin-right: 4px;
+  }
+
+  .searchBar {
+    min-width: 100px;
+    padding: 4px;
+    font-size: 12px;
+  }
+
+  .searchSubmit {
+    width: 26px;
+    height: 24px;
+  }
+
+  .searchSubmit svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .centeredSearchDiv {
+    width: calc(90% - 16px);
+    top: 85%;
+  }
+
+  .predefinedQuestionButton {
+    width: auto;
+    max-width: 300px;
+    height: auto;
+    min-height: 36px;
+    font-size: 11px;
+    padding: 6px 10px;
+  }
+}
+
+/* =====================================================
+   Algorithmic Mirror (ADR-074): the handoff's semantic search pill — a
+   fog hairline, a mono mode switch instead of the italic select, and the
+   placeholder in sentence case ghost ink.
+   ===================================================== */
+:global(html[data-brand='mirror']) .searchDiv,
+:global(html[data-brand='mirror']) .centeredSearchDiv {
+  padding: 5px 6px 5px 8px;
+  gap: 2px;
+  background-color: rgba(14, 11, 32, 0.7);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--am-fog-1);
+  border-radius: 999px;
+  font-family: var(--am-sans);
+}
+
+:global(html[data-brand='mirror']) .searchTypeSelect {
+  margin-right: 4px;
+  padding: 4px 6px;
+  background-color: transparent;
+  border-radius: 999px;
+  font-family: var(--am-mono);
+  font-size: 10px;
+  font-style: normal;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .searchTypeSelect:hover {
+  background-color: rgba(255, 255, 255, 0.04);
+  color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .searchTypeSelect:disabled:hover {
+  background-color: transparent;
+}
+
+:global(html[data-brand='mirror']) .searchBar {
+  min-width: 236px;
+  padding: 5px 6px;
+  font-family: var(--am-sans);
+  font-size: 12.5px;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .searchBar::placeholder {
+  color: var(--am-ink-ghost);
+  font-style: normal;
+}
+
+:global(html[data-brand='mirror']) .searchSubmit {
+  width: 28px;
+  height: 28px;
+  margin-left: 0;
+  padding-top: 0;
+  border-radius: 999px;
+  color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .searchSubmit svg {
+  width: 16px;
+  height: 16px;
+}
+
+:global(html[data-brand='mirror']) .searchSubmit:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .spinner {
+  border-color: var(--am-fog-1);
+  border-top-color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .predefinedQuestionButton {
+  background-color: transparent;
+  border: 1px solid var(--am-fog-1);
+  border-radius: 999px;
+  color: var(--am-ink-dim);
+  font-family: var(--am-sans);
+}
+
+:global(html[data-brand='mirror']) .predefinedQuestionButton:hover {
+  background-color: transparent;
+  border-color: var(--am-fog-2);
+  color: var(--am-ink);
+}
