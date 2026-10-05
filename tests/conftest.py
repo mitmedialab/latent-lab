@@ -9,10 +9,13 @@ lightweight (pytest + aiohttp + requests + python-dateutil are enough).
 
 from __future__ import annotations
 
+import datetime
 import os
 import sys
 import types
 from unittest import mock
+
+import pytest
 
 
 def _default_local_db_env() -> None:
@@ -149,3 +152,31 @@ def pytest_collectstart(collector) -> None:
 
     if isinstance(collector, _pytest.Module):
         evict_pathless_shared_stubs()
+
+
+@pytest.fixture(autouse=True)
+def _queue_clock_trails_database(monkeypatch):
+    """Keep the Postgres-backed suites independent of clock agreement.
+
+    ``shared.jobs.enqueue`` stamps ``run_after`` with THIS process's clock and
+    ``claim`` compares it with the database's ``now()``. The suites enqueue
+    and claim in the same breath, so they pass only while the database clock
+    is not behind the test host's. That holds on Linux and in CI, where
+    Postgres shares the host's clock. Docker Desktop's VM on macOS runs a few
+    milliseconds behind, and a just-enqueued job then reads as "not due yet":
+    ``claim`` returns None and a drained queue leaves work undone. Running the
+    queue's client-side clock one second early removes the dependency; the
+    opposite skew (database ahead) is harmless.
+    """
+    if not os.getenv("TEST_DATABASE_URL"):
+        return
+    try:
+        import shared.jobs.queue as queue
+    except ImportError:
+        return
+    real_utcnow = getattr(queue, "_utcnow", None)
+    if real_utcnow is None:
+        return
+    monkeypatch.setattr(
+        queue, "_utcnow", lambda: real_utcnow() - datetime.timedelta(seconds=1)
+    )

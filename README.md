@@ -669,15 +669,40 @@ docker-compose -f docker-compose.cloud.yaml exec processing-server python remove
 - `make env client-dev` - Generate client environment file
 - `make run client-dev` - Start client development server (pnpm dev)
 
+### Testing Commands
+- `make test` - Python tests that need no database (`pytest -m "not live"`)
+- `make test database` - Database-backed suites, one process per file (needs a pgvector Postgres)
+- `make test mirror` - Algorithmic Mirror upload suites
+- `make test client` - Client type-check, ESLint and vitest
+- `make test all` - All of the above
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the dependencies each one needs.
+
 ## Additional Documentation
 
 - [Architecture Diagram](docs/architecture-diagram.html) - Interactive system overview (rendered figures at the [top of this README](#architecture); print PDF at [`docs/architecture-figure.pdf`](docs/architecture-figure.pdf))
 - [Data sources & third-party terms](docs/third-party-terms.md) - What the Algorithmic Mirror enrichment and the Generate collectors call, and what those providers' terms ask of an operator
 - [Third-party notices (desktop app)](electron-app/THIRD-PARTY-NOTICES.md) and [`NOTICE`](NOTICE) - Bundled and vendored software, with licenses and source locations
 
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the
+checks to run before opening a pull request, and the workflows that are easy to
+miss: the per-brand client builds, the database-backed test suites and the
+Algorithmic Mirror suites. Everyone taking part is expected to follow the
+[Code of Conduct](CODE_OF_CONDUCT.md). Please report security problems privately,
+as described in [SECURITY.md](SECURITY.md).
+
 ## Credits
 
 Latent Lab is the work of many people. See [CONTRIBUTORS.md](CONTRIBUTORS.md).
+
+## License
+
+Latent Lab is released under the [MIT License](LICENSE). That license covers
+Latent Lab's own code; the third-party software it depends on, vendors or
+bundles stays under its own licenses, listed in
+[Third-Party Components](#third-party-components) below and in [`NOTICE`](NOTICE).
 
 ## Third-Party Components
 

@@ -37,7 +37,8 @@
 <!--- to be sent back to you for correction or will be rejected.  -->
 
 - [ ] My code follows the code style of this project. **[REQUIRED]**
-- [ ] Ran `yarn lint` with no warnings or errors. **[REQUIRED]**
-- [ ] Ran `yarn test`. All new and existing tests passed. **[REQUIRED]**
+- [ ] Client changes: `pnpm type-check` and `pnpm exec eslint 'src/**/*.{js,jsx,ts,tsx}'` pass with no errors (run from `client/`). **[REQUIRED]**
+- [ ] Client changes: `pnpm test` (vitest) passes. **[REQUIRED]**
+- [ ] Backend changes: `pytest -m "not live"` passes, and so do the database-backed suites you touched (see `CONTRIBUTING.md`). **[REQUIRED]**
 - [ ] My change requires a change to the documentation and I have updated it accordingly.
 - [ ] I have added tests to cover my changes.

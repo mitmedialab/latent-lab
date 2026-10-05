@@ -240,8 +240,13 @@ def test_fail_backoff_then_park(session_factory, dataset_id):
             datetime.timezone.utc
         )
 
-        # Make it due again, claim, and exhaust attempts.
-        j.run_after = datetime.datetime.now(datetime.timezone.utc)
+        # Make it due again, claim, and exhaust attempts. `claim` compares
+        # run_after with the DATABASE clock, so back-date it rather than use
+        # this process's "now": a database a few milliseconds behind the test
+        # host (a Docker VM on macOS) would not see the job as due.
+        j.run_after = datetime.datetime.now(
+            datetime.timezone.utc
+        ) - datetime.timedelta(seconds=5)
         s.commit()
         got = claim(s, worker="fb")
         assert got.id == jid and got.attempts == 2

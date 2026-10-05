@@ -13,7 +13,8 @@ execute them step by step without making design decisions.
 
 ## Path A: MCP
 
-The repo ships an MCP server in `mcp/`. Once configured, you get
+The repo ships an MCP server in `python/src/latentlab/mcp/` (the
+`latentlab.mcp` module of the `latentlab` package). Once configured, you get
 typed tools whose names start with `latentlab_`.
 
 ### Setup (you tell the user to do this once)

@@ -466,8 +466,12 @@ end:
   seconds for the metadata — all GIL-bound, which is why two viewers used
   to slow each other down. `APP_SERVER_WORKERS` (→ uvicorn's
   `WEB_CONCURRENCY`, default 1; every in-process guard is already
-  cross-process safe; compose default 2) lets concurrent loads overlap at
-  ~1–2 GB RSS per worker.
+  cross-process safe) lets concurrent loads overlap at ~1–2 GB RSS per
+  worker. Only `docker-compose.base.yaml` (the proxy stack) and
+  `docker-compose.cloud.yaml` read it, defaulting to 2;
+  `docker-compose.prod-local.yaml` and `docker-compose.slim.yaml` start
+  uvicorn with an explicit `--workers 3`, which wins over the variable, and
+  the dev stack runs a single worker.
 - **Metadata is lazy.** `/metadata?fields=summary` returns every field
   WITHOUT values but with `count`, numeric `min`/`max`/`all_integers`,
   `unique_values` and a `sample` of ≤ `SAMPLE_SIZE` (200) values;
@@ -1371,12 +1375,16 @@ The packaged desktop app targets end users who may not have Docker installed. Ru
   run on pushes to the default branch and, on PRs, only when
   `electron-app/**` changed or the PR carries the `build-dmg` label (repo
   variable `DMG_BUILDS=off` disables them); the `changes` job plans the
-  matrix. Locally: `pnpm build` then
+  matrix — both apps, except that a push skips filescape when the release
+  channel below is on, because that workflow builds it. Locally: `pnpm
+  build` then
   `scripts/smoke-surface.sh <app> <surface>` from `client/`.
   `release-filescape.yml` is an optional filescape release channel and is
-  **opt-in in this repository**: it stays off until a release bucket is
-  provisioned and the channel is switched on with the `FILESCAPE_RELEASES`
-  repository variable (the one-time setup is in the workflow header). When
+  **opt-in in this repository**: the job is skipped unless the repository
+  variable `FILESCAPE_RELEASES` is `on`, which should happen only after a
+  release bucket is provisioned and `FILESCAPE_DMG_URL` in
+  `env.filescape.template` points at it (the one-time setup is in the
+  workflow header). When
   enabled, a push to the default branch whose paths intersect what the DMG
   contains (mirrors the `files` filter in `electron-app/package.json`)
   packages `filescape.app` on `macos-15`, signs + notarizes when the

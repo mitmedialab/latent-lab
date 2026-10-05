@@ -142,8 +142,9 @@ at page links + open data). The first user message becomes the
 conversation title (60 chars) until a plan names it.
 
 Dispatch mirrors QA's hardening: unknown tool → error string; every
-tool result truncated; robots and a ToS deny-list enforced inside
-`fetch_url`; per-conversation identity threaded as
+tool result truncated; robots.txt and the SSRF guard enforced inside
+`fetch_url` (terms-of-service routing is an instruction in the system
+prompt, not a server-side list); per-conversation identity threaded as
 `user=` (the `_can_view`/owner coercion patterns from
 `agentic_qa.py` apply to any dataset-referencing tool).
 
@@ -305,8 +306,8 @@ class Collector(Protocol):
 
 `CollectedItem` is the collector-neutral row (`native_id`, `title`,
 `fields: dict`, `date`, `link`, `metadata`, `source_url`); the
-builder maps it through `schema_hint` into `ItemDelivery`. Robots +
-deny-list enforcement lives inside `web_fetch.collect`; caps are
+builder maps it through `schema_hint` into `ItemDelivery`. robots.txt
+and SSRF enforcement lives inside `web_fetch.collect`; caps are
 enforced by the builder around `emit`.
 
 v1 palette (ADR-073 §3): `web_search`, `web_fetch` (httpx in-chat;
@@ -663,8 +664,13 @@ Naming: per the open-source runbook, no instance-specific names —
    never in agent context, logs, or read endpoints; conversations
    and credentials are owner-only rows.
 3. **SSRF/scope**: `fetch_url` and worker fetches deny link-local /
-   private-network targets and respect robots.txt; the ToS deny-list
-   routes to licensed providers. (The ADR-071 folder-door precedent:
+   private-network targets (re-checked on every redirect hop) and
+   respect robots.txt, which is deliberately fail-open: a robots.txt
+   that cannot be fetched does not block the page. There is no
+   server-enforced terms-of-service list. Routing ToS-bound targets to
+   licensed providers or open alternatives is an instruction in the
+   planning agent's system prompt, and the human approving the plan is
+   the control. (The ADR-071 folder-door precedent:
    server-side fetching capabilities ship disabled-by-default or
    allowlisted where they touch deployment-local resources.)
 4. **Caps are server-enforced** at plan validation AND in the

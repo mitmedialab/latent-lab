@@ -39,8 +39,13 @@
 #
 #   A push that touches nothing in the DMG (docs, tests, compose files, the
 #   web-only nginx configs) builds nothing. A newer push cancels a build in
-#   flight — a superseded DMG is not worth finishing. Set the repository
-#   variable FILESCAPE_RELEASES=off to disable the workflow entirely.
+#   flight — a superseded DMG is not worth finishing.
+#
+#   THIS WORKFLOW IS OPT-IN. It does nothing until the repository variable
+#   FILESCAPE_RELEASES is set to `on`; do that only after the one-time setup
+#   below (a public bucket, an uploader identity, and FILESCAPE_DMG_URL in
+#   env.filescape.template pointing at that bucket). Unset, or any other
+#   value, the job is skipped.
 #
 # ONE-TIME SETUP (a GCP project owner, once)
 #   The bucket must exist, be public, and be writable by a service account
@@ -91,17 +96,17 @@
 #   `stapler validate`, `spctl -a`) before it publishes anything.
 #
 # COST
-#   macOS minutes bill at 10x on private repositories and this build takes
-#   roughly 20–30 minutes, plus a few more for notarization. It is the ONLY
-#   filescape DMG build on a push to the default branch: build-surfaces.yml
-#   skips its filescape entry on push events for exactly that reason (and
-#   picks it back up when FILESCAPE_RELEASES=off).
+#   The build takes roughly 20–30 minutes on a macOS runner, plus a few more
+#   for notarization. While the channel is on it is the ONLY filescape DMG
+#   build on a push to the default branch: build-surfaces.yml drops its
+#   filescape entry on push events for exactly that reason, and builds it
+#   itself whenever the channel is off.
 
 name: Release filescape
 
 on:
   push:
-    branches: [dev]
+    branches: [main]
     paths:
       # Everything electron-builder packs (electron-app/package.json `files`)
       # plus the client it builds into client-standalone/.
@@ -141,7 +146,7 @@ env:
 jobs:
   release:
     name: build · sign · publish
-    if: vars.FILESCAPE_RELEASES != 'off'
+    if: vars.FILESCAPE_RELEASES == 'on'
     # arm64 + Sequoia: download-binaries.sh pins arm64_sequoia Homebrew
     # bottles and runs the bundled pg_config (same runner as build-surfaces).
     runs-on: macos-15

@@ -169,6 +169,8 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - COHERE_API_KEY=${COHERE_API_KEY}
       - HUGGINGFACE_API_TOKEN=${HUGGINGFACE_API_TOKEN}
+      - HUGGINGFACE_ENDPOINT_URL=${HUGGINGFACE_ENDPOINT_URL:-}
+      - HUGGINGFACE_BASE_URL=${HUGGINGFACE_BASE_URL:-https://api-inference.huggingface.co}
       - CHAT_PROVIDER=${CHAT_PROVIDER:-}
       - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-}
       - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
@@ -224,6 +226,8 @@ services:
       # Extra browser origins for CORS (comma-separated); local and
       # Docker-internal origins are always allowed.
       - CORS_ORIGINS=${CORS_ORIGINS:-}
+      # Promoted to admin on sign-in (shared/auth/roles.py); unset = nobody.
+      - BOOTSTRAP_ADMIN_EMAIL=${BOOTSTRAP_ADMIN_EMAIL:-}
 
       # Transactional email (password reset). SendGrid first, then SMTP;
       # unset = reset links are printed to this container's logs.
@@ -320,6 +324,8 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - COHERE_API_KEY=${COHERE_API_KEY}
       - HUGGINGFACE_API_TOKEN=${HUGGINGFACE_API_TOKEN}
+      - HUGGINGFACE_ENDPOINT_URL=${HUGGINGFACE_ENDPOINT_URL:-}
+      - HUGGINGFACE_BASE_URL=${HUGGINGFACE_BASE_URL:-https://api-inference.huggingface.co}
       - CHAT_PROVIDER=${CHAT_PROVIDER:-}
       - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-}
       - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
