@@ -4,7 +4,6 @@ Thanks for helping. This page covers how to get a working checkout, what to
 run before you open a pull request, and the handful of workflows you cannot
 work out from the code alone.
 
-By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 Security problems go through [SECURITY.md](SECURITY.md), not the issue tracker.
 
 ## Getting set up

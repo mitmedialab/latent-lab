@@ -689,9 +689,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the dependencies each one needs.
 Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the
 checks to run before opening a pull request, and the workflows that are easy to
 miss: the per-brand client builds, the database-backed test suites and the
-Algorithmic Mirror suites. Everyone taking part is expected to follow the
-[Code of Conduct](CODE_OF_CONDUCT.md). Please report security problems privately,
-as described in [SECURITY.md](SECURITY.md).
+Algorithmic Mirror suites. Please report security problems privately, as
+described in [SECURITY.md](SECURITY.md).
 
 ## Credits
 

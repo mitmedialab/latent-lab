@@ -8,8 +8,7 @@ Report it privately, by either route:
 
 - **GitHub private vulnerability reporting** — on this repository, open the
   *Security* tab and choose *Report a vulnerability*.
-- **Email** — **security@example.com** (placeholder — the maintainers will
-  replace this address before the public release).
+- **Email** — **viral-grads@media.mit.edu**
 
 Include what you found, how to reproduce it, the affected version or commit,
 and the impact you expect. If you have a fix in mind, say so, but please do
