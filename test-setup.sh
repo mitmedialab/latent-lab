@@ -6,7 +6,8 @@ set -e
 # --- Configuration ---
 COMPOSE_FILES="-f docker-compose.base.yaml -f docker-compose.prod-local.yaml"
 DB_INIT_SERVICE="db-init"
-CREATE_BUCKETS_SERVICE="createbuckets"
+OBJECT_STORE_SERVICE="object-store"
+APP_SERVER_SERVICE="app-server"
 POSTGRES_SERVICE="postgres"
 WAIT_TIME=90 # seconds to wait for services to initialize
 
@@ -64,18 +65,17 @@ if [ "$DB_INIT_EXIT_CODE" -ne 0 ]; then
 fi
 success "'${DB_INIT_SERVICE}' completed successfully (Exit Code: 0)."
 
-# Check 2: Verify `createbuckets` container completed successfully
-info "Checking status of '${CREATE_BUCKETS_SERVICE}' service..."
-CREATE_BUCKETS_ID=$(docker compose $COMPOSE_FILES ps -a -q $CREATE_BUCKETS_SERVICE)
-if [ -z "$CREATE_BUCKETS_ID" ]; then
-    fail "Could not find the '${CREATE_BUCKETS_SERVICE}' container. It may have failed to start."
+# Check 2: Verify the object store is healthy
+info "Checking health of '${OBJECT_STORE_SERVICE}' service..."
+OBJECT_STORE_ID=$(docker compose $COMPOSE_FILES ps -q $OBJECT_STORE_SERVICE)
+if [ -z "$OBJECT_STORE_ID" ]; then
+    fail "Could not find the '${OBJECT_STORE_SERVICE}' container. It may have failed to start."
 fi
-
-CREATE_BUCKETS_EXIT_CODE=$(docker inspect "$CREATE_BUCKETS_ID" -f '{{.State.ExitCode}}')
-if [ "$CREATE_BUCKETS_EXIT_CODE" -ne 0 ]; then
-    fail "'${CREATE_BUCKETS_SERVICE}' container exited with code ${CREATE_BUCKETS_EXIT_CODE}. Check logs for errors: \n\n$(docker logs "$CREATE_BUCKETS_ID")"
+OBJECT_STORE_HEALTH=$(docker inspect "$OBJECT_STORE_ID" -f '{{.State.Health.Status}}')
+if [ "$OBJECT_STORE_HEALTH" != "healthy" ]; then
+    fail "'${OBJECT_STORE_SERVICE}' is '${OBJECT_STORE_HEALTH}', not healthy. Check logs for errors: \n\n$(docker logs "$OBJECT_STORE_ID")"
 fi
-success "'${CREATE_BUCKETS_SERVICE}' completed successfully (Exit Code: 0)."
+success "'${OBJECT_STORE_SERVICE}' is healthy."
 
 # Check 3: Verify PostgreSQL logs
 info "Checking PostgreSQL logs for fatal errors..."
@@ -84,12 +84,12 @@ if docker compose $COMPOSE_FILES logs $POSTGRES_SERVICE | grep -q "FATAL:  role 
 fi
 success "No fatal role errors found in PostgreSQL logs."
 
-# Check 4: Verify Minio bucket creation logs
-info "Checking Minio bucket creation logs for success message..."
-if ! docker compose $COMPOSE_FILES logs $CREATE_BUCKETS_SERVICE | grep -q "Bucket created successfully"; then
-    fail "Minio bucket success message not found in '${CREATE_BUCKETS_SERVICE}' logs."
+# Check 4: Verify the app server prepared the bucket (shared/storage/bootstrap.py)
+info "Checking app-server logs for the object-store bootstrap..."
+if ! docker compose $COMPOSE_FILES logs $APP_SERVER_SERVICE | grep -q "Object store ready"; then
+    fail "Object-store bootstrap message not found in '${APP_SERVER_SERVICE}' logs."
 fi
-success "Minio bucket was created successfully."
+success "Bucket was created and made publicly readable."
 
 echo ""
 info "------------------------------------------------"

@@ -529,11 +529,9 @@ services:
   postgres:
     container_name: test-ll-dev-postgres
     ports: !override ["15432:5432"]
-  minio:
-    container_name: test-ll-dev-minio
-    ports: !override ["19000:9000","19001:9001"]
-  createbuckets:
-    container_name: test-ll-dev-createbuckets
+  object-store:
+    container_name: test-ll-dev-object-store
+    ports: !override ["19000:9000"]
   db-init:
     container_name: test-ll-dev-db-init
   app-server:
@@ -605,11 +603,9 @@ services:
   postgres:
     container_name: test-ll-lp-postgres
     ports: !override ["25432:5432"]
-  minio:
-    container_name: test-ll-lp-minio
-    ports: !override ["29000:9000","29001:9001"]
-  createbuckets:
-    container_name: test-ll-lp-createbuckets
+  object-store:
+    container_name: test-ll-lp-object-store
+    ports: !override ["29000:9000"]
   db-init:
     container_name: test-ll-lp-db-init
   app-server:
@@ -682,11 +678,9 @@ services:
   postgres:
     container_name: test-ll-px-postgres
     ports: !override ["35432:5432"]
-  minio:
-    container_name: test-ll-px-minio
-    ports: !override ["39000:9000","39001:9001"]
-  createbuckets:
-    container_name: test-ll-px-createbuckets
+  object-store:
+    container_name: test-ll-px-object-store
+    ports: !override ["39000:9000"]
   db-init:
     container_name: test-ll-px-db-init
   app-server:

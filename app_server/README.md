@@ -12,7 +12,7 @@ The **App Server** is the core API backend for LatentLab, built with **FastAPI**
 - **AI Integration**: OpenAI embeddings, chat completions, and semantic search
 - **Visualization**: Thumbnail generation, atlas creation, and data visualization
 - **Authentication**: JWT-based user authentication and access control
-- **Storage**: Support for both local (MinIO) and cloud (GCP) storage
+- **Storage**: Support for both local (S3-compatible, Versity Gateway) and cloud (GCP) storage
 
 ## API Structure
 
@@ -54,4 +54,4 @@ For environment setup, deployment instructions, and database operations, see the
 - **Pandas/NumPy**: Data processing
 - **Pillow**: Image processing
 - **Google Cloud**: Cloud storage and database
-- **MinIO**: Local object storage
+- **Versity Gateway**: Local S3-compatible object storage

@@ -18,7 +18,7 @@
 #   electron-unit   the electron-app node:test suite.
 #   dmg             the real macOS packaging on an arm64 runner: `build:mac`
 #                   (Latent Lab.app) and `build:mac:filescape` (filescape.app).
-#                   Bundles PostgreSQL 16 with pgvector compiled in, MinIO,
+#                   Bundles PostgreSQL 16 with pgvector compiled in, Versity Gateway,
 #                   Ollama, uv and the electron-surface client, then checks
 #                   the .dmg, the staged pgvector module, the brand pin in
 #                   the packaged package.json, and that the bundle's seal
@@ -366,7 +366,7 @@ jobs:
         run: npm ci
 
       - name: Package ${{ matrix.app }}.app
-        # prebuild: download MinIO / Ollama / uv, assemble PostgreSQL 16 +
+        # prebuild: download Versity Gateway / Ollama / uv, assemble PostgreSQL 16 +
         # pgvector, build the electron-surface client (+ brand icon).
         working-directory: electron-app
         run: npm run ${{ matrix.script }}
@@ -385,7 +385,7 @@ jobs:
             "$res/bin/pgsql/bin/postgres" \
             "$res/bin/pgsql/lib/postgresql/vector.dylib" \
             "$res/bin/pgsql/share/postgresql@16/extension/vector.control" \
-            "$res/bin/minio" "$res/bin/uv" "$res/bin/ollama-dist/ollama" \
+            "$res/bin/versitygw" "$res/bin/uv" "$res/bin/ollama-dist/ollama" \
             "$res/latentlab/client-standalone/server.js" \
             "$res/latentlab/env.electron.template" \
             "$res/THIRD-PARTY-NOTICES.md" \

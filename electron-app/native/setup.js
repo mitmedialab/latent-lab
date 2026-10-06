@@ -2,7 +2,7 @@
  * First-run setup orchestrator for native Electron deployment.
  *
  * Handles one-time initialization: venv creation, PostgreSQL init,
- * database migrations, and MinIO bucket setup. Shows progress to user.
+ * database migrations, and object-store bucket setup. Shows progress to user.
  */
 
 const path = require('path');
@@ -10,7 +10,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const paths = require('./paths');
 const postgres = require('./postgres-manager');
-const minio = require('./minio-manager');
+const objectStore = require('./object-store-manager');
 const ollama = require('./ollama-manager');
 const python = require('./python-manager');
 const { findPython } = require('./process-utils');
@@ -21,7 +21,7 @@ let _log = console.log;
 function setLogger(logger) {
   _log = logger;
   postgres.setLogger(logger);
-  minio.setLogger(logger);
+  objectStore.setLogger(logger);
   ollama.setLogger(logger);
   python.setLogger(logger);
 }
@@ -85,11 +85,11 @@ function checkPrerequisites() {
     });
   }
 
-  // MinIO (only critical if not bundled)
-  if (!minio.isAvailable()) {
+  // Object store (only critical if not bundled)
+  if (!objectStore.isAvailable()) {
     issues.push({
-      name: 'MinIO',
-      message: 'MinIO binary not found. It should be bundled with the app. If developing, install via: brew install minio',
+      name: 'Object store',
+      message: 'versitygw binary not found. It should be bundled with the app. If developing, run: bash scripts/download-binaries.sh object-store',
       critical: true,
     });
   }
@@ -243,12 +243,12 @@ DB_USER=${postgres.PG_USER}
 DB_PASSWORD=${postgres.PG_USER}
 DB_NAME=${postgres.PG_DB}
 
-# Storage (local MinIO)
+# Storage (bundled object store, Versity Gateway; the type names the S3 client path)
 OBJECT_STORAGE_TYPE=minio
-STORAGE_NAME=${minio.BUCKET_NAME}
-STORAGE_HOST=localhost:${portRegistry.DEFAULTS.minio}
-STORAGE_USER=${minio.MINIO_USER}
-STORAGE_PASSWORD=${minio.MINIO_PASSWORD}
+STORAGE_NAME=${objectStore.BUCKET_NAME}
+STORAGE_HOST=localhost:${portRegistry.DEFAULTS.objectStore}
+STORAGE_USER=${objectStore.STORAGE_USER}
+STORAGE_PASSWORD=${objectStore.STORAGE_PASSWORD}
 
 # Authentication
 AUTH_SECRET=${secret}
@@ -293,9 +293,9 @@ async function runSetup(onProgress = null) {
   fs.mkdirSync(paths.dataRoot(), { recursive: true });
 
   // Resolve dynamic ports BEFORE starting any service. Without this, setup
-  // used the hardcoded preferred ports (Postgres 5433, MinIO 9000, …), so
+  // used the hardcoded preferred ports (Postgres 5433, object store 9000, …), so
   // first-run setup hard-failed if one was occupied by another process
-  // (a Docker MinIO, a prior instance, anything on :9000) — even though
+  // (a Docker object store, a prior instance, anything on :9000) — even though
   // normal startup already scans upward for a free port. This makes setup
   // use the exact same free-port logic as startAll().
   const portRegistry = require('./port-registry');
@@ -336,12 +336,12 @@ async function runSetup(onProgress = null) {
   report('migrations', 'Running database migrations...', 55);
   await python.runMigrations();
 
-  // Start and configure MinIO (briefly, to create bucket)
-  report('minio', 'Configuring storage...', 65);
-  await minio.start();
-  await minio.ensureBucket();
-  // Stop MinIO — it will be started again by the normal startup sequence
-  await minio.stop();
+  // Start and configure the object store (briefly, to create the bucket)
+  report('object-store', 'Configuring storage...', 65);
+  await objectStore.start();
+  await objectStore.ensureBucket();
+  // Stop it — it will be started again by the normal startup sequence
+  await objectStore.stop();
 
   // Pre-pull Ollama models if Ollama is available and AI_PROVIDER=ollama
   if (ollama.isAvailable()) {

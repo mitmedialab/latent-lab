@@ -55,7 +55,7 @@ describe('filescape landing', () => {
     });
 
     it('links the third-party notices beside the download button', () => {
-        // The DMG bundles third-party software (MinIO, PostgreSQL, …); the page
+        // The DMG bundles third-party software (Versity Gateway, PostgreSQL, …); the page
         // that offers it must say where the notices are.
         render(<FilescapeLanding downloadUrl={null} />);
         const link = screen.getByRole('link', { name: 'Third-party notices' });

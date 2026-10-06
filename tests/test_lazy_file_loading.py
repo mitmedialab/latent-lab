@@ -76,7 +76,7 @@ def _install_fake_storage_ops(monkeypatch, get_file_impl):
     """Inject a stub ``shared.storage.operations`` into ``sys.modules``.
 
     ``_fetch_cloud_bytes`` defers the import so we can replace the module
-    before it's needed without dragging in the real MinIO/GCS SDKs.
+    before it's needed without dragging in the real S3/GCS SDKs.
     """
     fake = types.ModuleType("shared.storage.operations")
     fake.get_file = get_file_impl

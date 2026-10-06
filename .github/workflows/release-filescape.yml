@@ -279,7 +279,7 @@ jobs:
         run: npm ci
 
       - name: Package filescape.app
-        # prebuild: download MinIO / Ollama / uv, assemble PostgreSQL 16 +
+        # prebuild: download Versity Gateway / Ollama / uv, assemble PostgreSQL 16 +
         # pgvector, build the electron-surface client with the filescape
         # brand, render the icon. Signs and notarizes when the environment
         # from the "Decide" step carries the credentials.
@@ -304,7 +304,7 @@ jobs:
           for f in \
             "$res/bin/pgsql/bin/postgres" \
             "$res/bin/pgsql/lib/postgresql/vector.dylib" \
-            "$res/bin/minio" "$res/bin/uv" "$res/bin/ollama-dist/ollama" \
+            "$res/bin/versitygw" "$res/bin/uv" "$res/bin/ollama-dist/ollama" \
             "$res/latentlab/client-standalone/server.js" \
             "$res/latentlab/env.electron.template" \
             "$res/THIRD-PARTY-NOTICES.md" \

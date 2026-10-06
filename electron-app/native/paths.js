@@ -51,9 +51,9 @@ function pgDataDir() {
   return path.join(dataRoot(), 'pgdata');
 }
 
-/** MinIO data directory */
-function minioDataDir() {
-  return path.join(dataRoot(), 'minio-data');
+/** Object store data directory (Versity Gateway: <bucket>/<key> as plain files) */
+function objectStoreDataDir() {
+  return path.join(dataRoot(), 'object-store');
 }
 
 /** Python venv for backend services */
@@ -73,7 +73,7 @@ function managedPythonDir() {
   return path.join(dataRoot(), 'uv-python');
 }
 
-/** Path to bundled binaries (minio, pgsql/) inside packaged app */
+/** Path to bundled binaries (versitygw, pgsql/) inside packaged app */
 function binDir() {
   if (!isPackaged()) {
     // In dev, expect binaries in electron-app/bin/ (manually placed for testing)
@@ -123,7 +123,7 @@ module.exports = {
   appSourceRoot,
   runtimeDir,
   pgDataDir,
-  minioDataDir,
+  objectStoreDataDir,
   backendVenvDir,
   managedPythonDir,
   logDir,

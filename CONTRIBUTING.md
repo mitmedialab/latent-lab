@@ -13,7 +13,7 @@ You need Docker with Compose, Node 20 (`.nvmrc`), pnpm 9 and Python 3.10+.
 ```bash
 make env dev           # .env from env.dev.template
 # edit .env: set AUTH_SECRET (openssl rand -hex 32) and one provider key
-make run dev           # backend: Postgres, MinIO, Ollama, app + processing servers
+make run dev           # backend: Postgres, object store, Ollama, app + processing servers
 
 make env client-dev    # client/.env — use the SAME AUTH_SECRET
 (cd client && pnpm install)

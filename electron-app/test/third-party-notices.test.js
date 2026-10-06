@@ -46,13 +46,15 @@ test('notices name every dylib the script copies', () => {
   }
 });
 
-test('notices cover MinIO and its client, and state the copyleft source locations', () => {
-  assert.match(script, /dl\.min\.io\/server\/minio/);
-  assert.match(script, /dl\.min\.io\/client\/mc/);
-  assert.match(notices, /MinIO server.*AGPL-3\.0/);
-  assert.match(notices, /MinIO client.*AGPL-3\.0/);
+test('notices cover the object store at its pinned version, and state the copyleft source locations', () => {
+  assert.match(script, /github\.com\/versity\/versitygw\/releases\/download/);
+  assert.match(script, /shasum -a 256 -c/, 'the object store download is not checksum-verified');
+  const version = pin('VGW_VERSION');
+  assert.ok(notices.includes(version), `Versity Gateway ${version} is out of date in the notices`);
+  assert.match(notices, /Versity Gateway.*Apache-2\.0/);
+  assert.doesNotMatch(notices, /MinIO server/, 'MinIO is no longer bundled');
   assert.match(notices, /## Source code for the copyleft components/);
-  for (const url of ['https://github.com/minio/minio', 'https://github.com/minio/mc', 'https://ftp.gnu.org/gnu/readline/', 'https://ftp.gnu.org/gnu/gettext/']) {
+  for (const url of ['https://github.com/versity/versitygw', 'https://ftp.gnu.org/gnu/readline/', 'https://ftp.gnu.org/gnu/gettext/']) {
     assert.ok(notices.includes(url), `missing source location ${url}`);
   }
 });

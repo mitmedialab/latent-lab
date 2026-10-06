@@ -27,7 +27,7 @@ Electron processes).
 | app-server | FastAPI REST API, uploads, auth | 8000 |
 | processing-server | WebSocket pipeline + live-source watcher | 8765 (WS), 8766 (HTTP control — only published in `dev` and `slim`) |
 | postgres | `pgvector/pgvector:pg15` | 5432 (5433 in Electron) |
-| minio | S3-compatible object storage (local profiles) | 9000 (API), 9001 (console) |
+| object-store | Versity Gateway, S3-compatible object storage (local profiles); `minio` is kept as a hostname alias | 9000 |
 | ollama | Local LLM server (local profiles) | 11434 |
 | ocr-parser | Document/OCR parsing service | 8085 |
 
@@ -65,7 +65,7 @@ Every path follows the same shape: **prepare `.env` → run → verify**.
 copying the template.
 
 <details>
-<summary><strong>3.1 dev — backend development (local Postgres + MinIO + Ollama)</strong></summary>
+<summary><strong>3.1 dev — backend development (local Postgres + object store + Ollama)</strong></summary>
 
 **Prerequisites:** Docker, `make`.
 
@@ -84,7 +84,7 @@ make env dev                 # copies env.dev.template -> .env
 make run dev                 # docker compose --profile local-storage up --build -d
 ```
 
-Starts: `postgres`, `minio` (+ one-shot `createbuckets`), `db-init`
+Starts: `postgres`, `object-store`, `db-init`
 (runs migrations; must exit 0), `app-server`, `processing-server`, and
 `ollama` (always started in dev, both profiles). Source directories are
 bind-mounted, so Python code hot-reloads.
@@ -113,9 +113,12 @@ docker compose --profile local-storage ps
 
 **Stop / logs:** `make down dev` · `make logs dev`
 
-**Gotchas:** MinIO ships with default `minioadmin`/`minioadmin`
-credentials and the `createbuckets` job sets the bucket anonymously
-public — fine for local dev, never for anything reachable from outside.
+**Gotchas:** the object store's root keys default to `minioadmin`/`minioadmin`
+(`STORAGE_USER` / `STORAGE_PASSWORD`) and the servers make every object in the
+bucket anonymously readable — fine for local dev; change the keys on anything
+reachable from outside. The data volume is `object_store_data`; objects are
+plain files under `/data/<bucket>/<key>`, so `docker cp` or a volume backup is
+a complete copy.
 
 </details>
 
@@ -176,7 +179,7 @@ make down dev-cloud
 ```
 
 Starts `db-init-cloud`, `app-server-cloud`, `processing-server-cloud`
-(+ `ollama`). No local Postgres or MinIO. The client still runs
+(+ `ollama`). No local Postgres or object store. The client still runs
 separately (3.2).
 
 </details>
@@ -371,7 +374,7 @@ make run cloud
 ```
 
 Starts `db-init` → `db-migrate` → `app-server` (:8000),
-`processing-server` (:8765), `client` (:3000). No Postgres/MinIO/Ollama
+`processing-server` (:8765), `client` (:3000). No Postgres/object store/Ollama
 containers. The in-cluster `ocr-parser` is **conditional**: `make run
 cloud` reads `OCR_PARSING` and `OCR_PARSER_URL` (env or `.env`) and only
 adds `--profile local-parser` when parsing is on *and* the URL points at
@@ -466,7 +469,7 @@ npm run build:mac
 **four** binary sets into `electron-app/bin/` and builds the client:
 
 ```bash
-./scripts/download-binaries.sh minio     # + mc
+./scripts/download-binaries.sh object-store  # Versity Gateway, pinned via VGW_VERSION + sha256
 ./scripts/download-binaries.sh ollama    # pinned via OLLAMA_VERSION (default v0.18.2)
 ./scripts/download-binaries.sh uv        # pinned via UV_VERSION (default 0.7.12)
 ./scripts/download-binaries.sh pgsql     # PostgreSQL 16 from sha256-pinned Homebrew bottles
@@ -477,7 +480,7 @@ Everything those scripts put in the bundle is listed, with its license and
 source location, in `electron-app/THIRD-PARTY-NOTICES.md`. The file ships
 inside the app (`Contents/Resources/app/THIRD-PARTY-NOTICES.md`), and
 `electron-app/test/third-party-notices.test.js` fails if a pin in
-`download-binaries.sh` changes without it. MinIO (AGPL-3.0), readline
+`download-binaries.sh` changes without it. readline
 (GPL-3.0) and gettext's `libintl` (LGPL-2.1) are among them: distributing a
 DMG makes you the distributor of those components.
 
@@ -580,7 +583,7 @@ deployment, and the env vars each account feeds.
 | GCP service account | dev-cloud / cloud | `GOOGLE_APPLICATION_CREDENTIALS_JSON` | Roles: Cloud SQL Client, Storage Object Admin, (optional) Sheets API |
 | Cloud SQL instance | dev-cloud / cloud | `DB_CONNECTION_NAME`, `DB_USER/PASSWORD/NAME`, `DB_IP_TYPE` | Postgres 15 + pgvector |
 | GCS bucket | dev-cloud / cloud | `STORAGE_NAME`, `OBJECT_STORAGE_TYPE=gcp` | |
-| MinIO credentials | local-storage paths | `STORAGE_USER`, `STORAGE_PASSWORD` | Templates default to `minioadmin`/`minioadmin` and the bucket is set anonymously public — **change for any exposed deployment** |
+| Object-store root keys (Versity Gateway) | local-storage paths | `STORAGE_USER`, `STORAGE_PASSWORD` | Templates default to `minioadmin`/`minioadmin`; objects in the bucket are anonymously readable — **change the keys for any exposed deployment** |
 | Google Drive OAuth client | Drive live sources | `GOOGLE_OAUTH_CLIENT_ID/SECRET/REDIRECT_URI` | Web-application OAuth client, Drive API enabled; unset → Drive sources return 503, rest of app unaffected |
 | Transactional email | password reset | `SENDGRID_API_KEY` **or** `SMTP_HOST/PORT/USER/PASSWORD/SECURITY`, `EMAIL_FROM` | Neither set → reset links are printed to the app-server log (fine for dev) |
 | TLS certificates | prod (proxy) | — (host NGINX) | certbot / Let's Encrypt renewal on the host |
@@ -602,7 +605,7 @@ curl -s localhost:11434/api/tags     # ollama (local profiles)
 docker ps --format '{{.Names}}\t{{.Status}}'
 make logs <mode>                     # dev | dev-cloud | prod | local-prod | slim | cloud
 docker compose logs -f <service>     # per-service; names are fixed: latentlab_postgres,
-                                     # latentlab_minio, latentlab_app_server,
+                                     # latentlab_object_store, latentlab_app_server,
                                      # latentlab_processing_server, latentlab_client,
                                      # latentlab_ollama, latentlab_ocr_parser
 ```
@@ -656,6 +659,42 @@ make db migrate cloud=1                    # any of the above against Cloud SQL
 > either exec into the running stack's containers or pass the right
 > compose files manually.
 
+### 6.3a Object store: moving data from a MinIO volume (release 1 → 2)
+
+Releases before the public one ran MinIO. Its community edition was archived
+upstream in 2026 and its binaries and container images were withdrawn, so the
+stacks now run **Versity Gateway** (`object-store` service, volume
+`object_store_data`), which stores every object as a plain file. MinIO's
+on-disk format is not readable by anything else, so existing objects have to
+be copied through the S3 API while a MinIO process can still be started:
+
+1. **Start the old MinIO once more.** On a host whose Docker cache still has
+   the image: `docker run -d --name old-minio -p 9900:9000 -v
+   <project>_minio_data:/data -e MINIO_ROOT_USER=<user> -e
+   MINIO_ROOT_PASSWORD=<password> minio/minio server /data` (`docker volume ls`
+   shows the exact volume name). On a Mac, the `minio` Homebrew bottle still
+   installs, and the desktop app's old bundle carried `bin/minio`.
+2. **Start the new stack** (`make run <mode>`) so `object-store` is up and the
+   servers have created the bucket.
+3. **Copy every object:**
+   ```bash
+   pip install minio
+   python scripts/migrate-object-store.py \
+       --source localhost:9900 --source-key <user> --source-secret <password> \
+       --target localhost:9000 --target-key $STORAGE_USER --target-secret $STORAGE_PASSWORD \
+       --bucket $STORAGE_NAME
+   ```
+   The script streams each object (content type preserved), skips objects the
+   target already holds with the same size, and prints a count. Re-running it
+   is safe.
+4. Stop and remove the old container (`docker rm -f old-minio`); delete the
+   `minio_data` volume once the copy is verified.
+
+Desktop (Electron) installs keep their data under `<data root>/minio-data`;
+the new launcher writes to `<data root>/object-store` and never touches the
+old directory. Point step 1 at that directory with the old `bin/minio` and run
+step 3 against `localhost:9000` while the app is running.
+
 ### 6.4 Dataset-level recovery
 
 ```bash
@@ -704,7 +743,7 @@ the job into the same OOM.
   `GENERATE_WORKER_MEMSWAP_LIMIT`). Both get `oom_score_adj: 500`, so a
   global OOM (if one still happens) picks them before system daemons. Set
   the env values in the stack's `.env` to fit the box: RAM limit ≈ host RAM
-  minus ~4 GB for postgres/app-server/client/minio; `memswap_limit` below
+  minus ~4 GB for postgres/app-server/client/object-store; `memswap_limit` below
   RAM limit + host swap, leaving some swap for the rest of the stack.
   Verify with `docker compose <files> config | grep -E 'mem_limit|memswap'`
   and `docker stats --no-stream`.
@@ -792,8 +831,9 @@ python docs/smoke/url_live_folder_smoke.py --api-url ... --api-key lk_live_...  
    long cold starts are normal. `slim` does not.
 5. Port **8766** (processing control API) is only published in `dev` and
    `slim`.
-6. MinIO defaults are `minioadmin`/`minioadmin` and the bucket is made
-   anonymously public — change both on any exposed deployment.
+6. The object store's root keys default to `minioadmin`/`minioadmin` and the
+   bucket's objects are anonymously readable — change the keys on any
+   exposed deployment.
 7. `make run cloud` silently skips the in-cluster parser when
    `OCR_PARSING=false` or `OCR_PARSER_URL` points off-cluster.
 8. `LATENTLAB_JOB_WORKERS=0` strands v2 datasets in `processing`.

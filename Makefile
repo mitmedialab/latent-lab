@@ -11,7 +11,7 @@ help:
 	@echo "  logs <env>           - View logs for environment"
 	@echo ""
 	@echo "Development modes:"
-	@echo "  make run dev         - Development with local PostgreSQL + MinIO (Docker)"
+	@echo "  make run dev         - Development with local PostgreSQL + object store (Docker)"
 	@echo "  make run dev-cloud   - Development with cloud PostgreSQL + GCP Storage (Docker)"
 	@echo "  make run electron-dev - Electron development (native, no Docker)"
 	@echo ""
