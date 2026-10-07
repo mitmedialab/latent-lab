@@ -473,6 +473,14 @@ npm run build:mac
 ./scripts/build-client.sh                # Next.js standalone -> ../client-standalone
 ```
 
+Everything those scripts put in the bundle is listed, with its license and
+source location, in `electron-app/THIRD-PARTY-NOTICES.md`. The file ships
+inside the app (`Contents/Resources/app/THIRD-PARTY-NOTICES.md`), and
+`electron-app/test/third-party-notices.test.js` fails if a pin in
+`download-binaries.sh` changes without it. MinIO (AGPL-3.0), readline
+(GPL-3.0) and gettext's `libintl` (LGPL-2.1) are among them: distributing a
+DMG makes you the distributor of those components.
+
 Signing: electron-builder auto-discovers a *Developer ID Application*
 certificate from the keychain (none → ad-hoc signature). Notarization
 runs when the three `APPLE_*` vars are set; otherwise it logs a warning

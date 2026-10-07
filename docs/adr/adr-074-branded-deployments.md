@@ -217,7 +217,8 @@ before — the engine is ground truth, nothing new is promised — but its
   (`Algorithmic Mirror / <name>`, the server's "Algorithmic Mirror: " name
   prefix dropped for display) over a mono `N videos · mar 2019 → sep 2026`
   readout; the search placeholder copy; the legend's "Platform" option name,
-  `dot colour = platform` caption, platform glyphs and glowing swatches; the
+  `dot colour = platform` caption, neutral platform markers and glowing
+  swatches; the
   loading veil's serif wordmark (one italic violet word) and tagline; the
   cluster inspector keyed on whichever field colours the dots and placed
   under the summary panel, like the point panel.

@@ -585,7 +585,7 @@
     }
 }
 
-/* The brand glyph beside a platform row (Algorithmic Mirror only). */
+/* The neutral platform marker beside a platform row (Algorithmic Mirror only). */
 .platformGlyph {
 	display: inline-flex;
 	align-items: center;
@@ -601,11 +601,20 @@
 	color: var(--color-text-muted);
 }
 
+/* Non-affiliation line under the platform rows (Algorithmic Mirror only). */
+.legendDisclaimer {
+	padding: 6px 12px 2px;
+	max-width: 260px;
+	font-size: 9.5px;
+	line-height: 1.4;
+	color: var(--color-text-muted);
+}
+
 /* =====================================================
    Algorithmic Mirror (ADR-074): the handoff's legend card — glass, a mono
    eyebrow for "colour by", pill controls, 8px swatches glowing in their own
-   hue (`--dot`, set inline per row), platform glyphs beside the platform
-   rows, and the `dot colour = platform` caption.
+   hue (`--dot`, set inline per row), neutral platform markers beside the
+   platform rows, and the `dot colour = platform` caption.
    ===================================================== */
 :global(html[data-brand='mirror']) .wrapper,
 :global(html[data-brand='mirror']) .sizeByWrapper {

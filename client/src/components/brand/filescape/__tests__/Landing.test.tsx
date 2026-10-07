@@ -54,6 +54,15 @@ describe('filescape landing', () => {
         }
     });
 
+    it('links the third-party notices beside the download button', () => {
+        // The DMG bundles third-party software (MinIO, PostgreSQL, …); the page
+        // that offers it must say where the notices are.
+        render(<FilescapeLanding downloadUrl={null} />);
+        const link = screen.getByRole('link', { name: 'Third-party notices' });
+        expect(link.getAttribute('href')).toMatch(/electron-app\/THIRD-PARTY-NOTICES\.md$/);
+        expect(link.getAttribute('rel')).toContain('noopener');
+    });
+
     it('lays every "How it works" step out as badge + one body block', () => {
         const { container } = render(<FilescapeLanding downloadUrl={null} />);
         const steps = Array.from(

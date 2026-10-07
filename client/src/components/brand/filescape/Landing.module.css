@@ -191,6 +191,12 @@
     color: var(--fs-text-quaternary);
 }
 
+.fine a {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
 /* Glass caption chips */
 .chips {
     position: relative;

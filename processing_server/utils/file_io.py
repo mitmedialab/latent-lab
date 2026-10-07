@@ -2,7 +2,7 @@
 
 This module is deliberately dependency-light (stdlib + ``shared.utils.logging``
 only) so unit tests can import it without the heavyweight optional
-dependencies that ``processing_server.utils.data`` pulls in (PyMuPDF,
+dependencies that ``processing_server.utils.data`` pulls in (pypdfium2,
 google-cloud-storage, minio, docling, …).
 
 The helpers here back the streaming behaviour described in ADR-050: bytes for

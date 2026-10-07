@@ -8,7 +8,7 @@ from urllib.parse import quote
 from striprtf.striprtf import rtf_to_text
 
 # from transformers import CLIPTokenizer, GPT2Tokenizer
-import fitz
+import pypdfium2 as pdfium
 from tqdm.std import tqdm
 import chardet
 import os
@@ -416,20 +416,31 @@ def tokenize_divide_text(text, num_tokens=None):
 
 
 def pdf_content_to_text(blob):
+    """Plain text of a PDF, page by page (pypdfium2). Accepts the PDF as
+    bytes, a binary stream, or a GCS blob."""
     text = ""
     try:
-        # Convert blob to a bytes stream
         if isinstance(blob, storage.Blob):  # Check if the blob is a GCS blob
-            stream = BytesIO(
-                blob.download_as_bytes()
-            )  # Download blob content as bytes and then convert to stream
+            data = blob.download_as_bytes()
+        elif hasattr(blob, "read"):
+            data = blob.read()
         else:
-            stream = blob  # Assume it's already a stream if it's not a GCS blob
+            data = blob  # Assume it's already the PDF's bytes
 
-        # Load the PDF from the stream
-        with fitz.open("pdf", stream) as doc:
-            for page in doc:
-                text += page.get_text()
+        pdf = pdfium.PdfDocument(data)
+        try:
+            for index in range(len(pdf)):
+                page = pdf[index]
+                textpage = page.get_textpage()
+                try:
+                    # pdfium ends lines with CRLF; the pipeline expects LF.
+                    text += textpage.get_text_bounded().replace("\r\n", "\n")
+                    text += "\n"
+                finally:
+                    textpage.close()
+                    page.close()
+        finally:
+            pdf.close()
     except Exception as e:
         text = f"Error extracting text: {str(e)}"
 
@@ -1539,7 +1550,7 @@ def get_data_from_folder(dataset, new_files=None):
                 text = f"Error reading RTF content: {str(e)}"
 
         elif mime_type == "application/pdf":
-            logger.debug("Processing PDF with PyMuPDF (fallback)")
+            logger.debug("Processing PDF with pypdfium2 (fallback)")
             fb = _get_item_bytes(item)
             if fb is None:
                 text = ""

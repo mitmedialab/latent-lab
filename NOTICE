@@ -1,0 +1,78 @@
+Latent Lab
+
+Latent Lab is licensed under the MIT License; LICENSE carries the copyright
+notice and the full text. That license covers Latent Lab's own code. This
+file records the third-party code that is vendored into this repository and
+the copyleft-licensed software that a deployment or a desktop build of
+Latent Lab installs, pulls or bundles.
+
+================================================================================
+Vendored third-party code
+================================================================================
+
+docling
+  Location:  ocr_parser_service/custom_docling/
+  License:   MIT — Copyright (c) 2024 International Business Machines
+             (full text: ocr_parser_service/custom_docling/LICENSE)
+  Upstream:  https://github.com/docling-project/docling
+  Notes:     A modified copy of the docling package, taken from upstream
+             between the 2.63.0 and 2.64.0 releases and changed for the OCR
+             parser service. Upstream's tests/ and docs/ directories are not
+             included.
+
+deck.gl (patch only)
+  Location:  client/patches/@deck.gl+core+9.0.23.patch
+  License:   MIT — Copyright (c) vis.gl contributors
+  Upstream:  https://github.com/visgl/deck.gl
+  Notes:     A one-line patch applied to the installed package by
+             patch-package. No deck.gl source is stored in this repository.
+
+================================================================================
+Copyleft software installed, pulled or bundled (not vendored)
+================================================================================
+
+None of the following is stored in this repository. Each is fetched from its
+upstream distribution when an image is built, a stack is started or a desktop
+app is packaged, and stays under its own license.
+
+PyMuPDF — AGPL-3.0 (or an Artifex commercial license)
+  Used by:   the optional OCR parser service only
+             (ocr_parser_service/requirements.txt, requirements-native.txt).
+             The app server, processing server and generate worker do not
+             depend on it.
+  Source:    https://github.com/pymupdf/PyMuPDF
+  Notes:     See "Licensing: PyMuPDF" in ocr_parser_service/README.md.
+
+MinIO server and MinIO client (mc) — AGPL-3.0
+  Used by:   the Docker Compose stacks with local object storage (container
+             images) and the macOS desktop builds (bundled binaries).
+  Source:    https://github.com/minio/minio, https://github.com/minio/mc
+
+GNU readline — GPL-3.0-or-later; GNU gettext runtime (libintl) — LGPL-2.1-or-later
+  Used by:   the macOS desktop builds, as shared libraries of the bundled
+             PostgreSQL.
+  Source:    https://ftp.gnu.org/gnu/readline/, https://ftp.gnu.org/gnu/gettext/
+
+Poppler — GPL-2.0-or-later; Git — GPL-2.0
+  Used by:   the server Docker images, as separate command-line programs
+             (PDF thumbnails; git-backed live sources). Not linked.
+  Source:    https://gitlab.freedesktop.org/poppler/poppler,
+             https://github.com/git/git
+
+psycopg2-binary — LGPL-3.0-or-later
+  Used by:   nothing; it is declared in the app-server and processing-server
+             manifests but not imported (the code uses pg8000).
+  Source:    https://github.com/psycopg/psycopg2
+
+The desktop builds' complete list of bundled components, with the source
+locations required by the GNU licenses, is electron-app/THIRD-PARTY-NOTICES.md,
+which also ships inside each app bundle. The full dependency inventory is the
+"Third-Party Components" section of README.md.
+
+================================================================================
+Third-party services and data sources
+================================================================================
+
+Some features call third-party APIs under the operator's own keys, or read
+third-party content. Their terms are the operator's responsibility; see
+docs/third-party-terms.md.

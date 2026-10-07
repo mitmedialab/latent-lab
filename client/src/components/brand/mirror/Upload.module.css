@@ -368,6 +368,15 @@
     color: var(--am-ink-dim);
 }
 
+/* Non-affiliation line, under the privacy sentence. */
+.disclaimer {
+    display: block;
+    margin-top: 3px;
+    font-size: 10.5px;
+    line-height: 1.4;
+    color: var(--am-ink-faint);
+}
+
 .footRight {
     display: flex;
     align-items: center;

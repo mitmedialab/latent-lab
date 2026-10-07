@@ -225,3 +225,33 @@ The service will be available at `http://localhost:8080`.
   "files_successful": 5
 }
 ```
+
+## Licensing: PyMuPDF
+
+This service depends on [PyMuPDF](https://github.com/pymupdf/PyMuPDF)
+(`requirements.txt`, `requirements-native.txt`), which is licensed under the
+**GNU AGPL-3.0** (or a commercial license from Artifex). It is the only
+service in the repository that does; the app server, processing server and
+generate worker do not install it.
+
+It is used in `file_handlers/document_handler.py` for two things the default
+PDFium-based path does not cover:
+
+- **`is_mostly_image_pdf`** — a preflight that counts extractable characters so
+  scanned PDFs go to OCR. If PyMuPDF is not importable the preflight is skipped
+  and conversion proceeds without it.
+- **`_extract_text_with_pymupdf`** — a fallback for PDFs whose embedded fonts
+  PDFium cannot decode (typically LaTeX documents with subset Computer Modern
+  fonts), where the first pass returns raw font dictionaries instead of text.
+
+What that means for you:
+
+- Running this service as-is, from this repository's source, is fine: the rest
+  of the service is MIT, which is compatible with the AGPL.
+- If you **distribute** an image or bundle that contains this service together
+  with PyMuPDF, or **offer a modified version of it over a network**, the AGPL's
+  terms apply to that combined work — in practice, you must make the complete
+  corresponding source available under the AGPL.
+- If that is not acceptable, remove the `PyMuPDF` line from the requirements
+  files. The service still starts and parses; what you lose is the scanned-PDF
+  preflight and readable text from PDFs with undecodable embedded fonts.

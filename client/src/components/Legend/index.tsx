@@ -26,7 +26,7 @@ import {
 import type { ColorByFieldType } from '@/stores/useVisualizationConfigStore';
 import ClusterLabel from '@/types/ClusterLabel';
 import PlatformGlyph from '@/components/brand/mirror/PlatformGlyph';
-import { PLATFORM_GROUP_KEYS } from '@/lib/brand/mirror/cloud';
+import { PLATFORM_DISCLAIMER, PLATFORM_GROUP_KEYS } from '@/lib/brand/mirror/cloud';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
 
 // Algorithmic Mirror (ADR-074): on that deployment the merge writes each
@@ -838,6 +838,11 @@ const Legend = ({ groupByDataset, allDatasets, colorSchemes, metadata, continuou
                                 </div>
                             );
                         })}
+
+                    {/* Mirror: the non-affiliation line under the platform rows. */}
+                    {IS_MIRROR && (!isMobileLandscape || !colorByCollapsed) && colorByField === 'group' && !groupByDataset && (
+                        <div className={styles.legendDisclaimer}>{PLATFORM_DISCLAIMER}</div>
+                    )}
 
                     {/* Metadata discrete legend entries */}
                     {(!isMobileLandscape || !colorByCollapsed) && isMetadataMode && !isContinuous &&

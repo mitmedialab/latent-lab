@@ -6,7 +6,7 @@ import Link from 'next/link';
 import Atmosphere from './Atmosphere';
 import Mark from './Mark';
 import PlatformGlyph from './PlatformGlyph';
-import { PLATFORMS, PLATFORM_KEYS, type PlatformKey } from '@/lib/brand/mirror/cloud';
+import { PLATFORMS, PLATFORM_DISCLAIMER, PLATFORM_KEYS, type PlatformKey } from '@/lib/brand/mirror/cloud';
 import styles from './Upload.module.css';
 
 /**
@@ -257,7 +257,10 @@ export default function MirrorUpload({ onSocialMediaFileDrop, onProceed, isLoadi
                     <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
                         <path d="M7 1 L12 3 V7 C12 10 9.5 12.5 7 13 C4.5 12.5 2 10 2 7 V3 Z" fill="none" stroke="var(--am-cyan)" strokeWidth="1.2" />
                     </svg>
-                    Your files build your map and nothing else. Delete them, and the map, at any time.
+                    <span>
+                        Your files build your map and nothing else. Delete them, and the map, at any time.
+                        <span className={styles.disclaimer}>{PLATFORM_DISCLAIMER}</span>
+                    </span>
                 </div>
                 <div className={styles.footRight}>
                     <span className={`am-mono ${styles.footCount}`}>{ready} of 3 platforms added</span>

@@ -200,9 +200,15 @@ describe('mirror: legend', () => {
         expect(screen.getByText('dot colour = platform')).toBeInTheDocument();
         expect(screen.getByText('YouTube')).toBeInTheDocument();
         expect(screen.getByText('TikTok')).toBeInTheDocument();
-        // One brand glyph per platform row, and the swatch carries its hue
+        // One neutral marker per platform row, and the swatch carries its hue
         // for the brand sheet's glow.
         expect(container.querySelectorAll('svg[aria-hidden]')).toHaveLength(2);
+        // The markers are plain ink shapes: no platform logo colours.
+        for (const glyph of Array.from(container.querySelectorAll('svg[aria-hidden]'))) {
+            expect(glyph.outerHTML).not.toMatch(/#(ff0033|ff0050|25f4ee|e50914)/i);
+        }
+        // Naming the platforms comes with the non-affiliation line.
+        expect(screen.getByText(/Not affiliated with, endorsed by, or sponsored by/)).toBeInTheDocument();
         const swatches = Array.from(container.querySelectorAll<HTMLElement>('div[style*="--dot"]'));
         expect(swatches).toHaveLength(2);
         expect(swatches[0].style.getPropertyValue('--dot')).toMatch(/^rgb\(/);
@@ -223,6 +229,7 @@ describe('mirror: legend', () => {
         );
         expect(screen.queryByText('dot colour = platform')).not.toBeInTheDocument();
         expect(container.querySelectorAll('svg[aria-hidden]')).toHaveLength(0);
+        expect(screen.queryByText(/Not affiliated with/)).not.toBeInTheDocument();
         expect(screen.getByText('woodworking project builds')).toBeInTheDocument();
     });
 });

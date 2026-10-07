@@ -5,8 +5,6 @@ import { UploadHeader } from './components/UploadHeader';
 import { ChangeFileUpload } from './components/ChangeFileUpload';
 import { Button } from '@/components/ui/button';
 
-import { SiNetflix } from "react-icons/si";
-import { FaTiktok, FaYoutube } from "react-icons/fa";
 import { BASE_URL } from '@/constants';
 
 
@@ -55,7 +53,6 @@ const SocialMediaUpload = ({ onSocialMediaFileDrop, onProceed }: SocialMediaUplo
       <div className="flex flex-row gap-6 px-4 pb-12">
         <div className="flex-1 flex flex-col items-center gap-4">
           <div className="text-white font-bold">TikTok</div>
-          <FaTiktok className="text-white w-12 h-12"/>
           {tiktokUploaded ? (
             <ChangeFileUpload
               acceptText="JSON"
@@ -76,7 +73,6 @@ const SocialMediaUpload = ({ onSocialMediaFileDrop, onProceed }: SocialMediaUplo
         </div>
         <div className="flex-1 flex flex-col items-center gap-4">
           <div className="text-white font-bold">YouTube</div>
-          <FaYoutube className="text-white w-12 h-12"/>
           {youtubeUploaded ? (
             <ChangeFileUpload
               acceptText="HTML"
@@ -97,7 +93,6 @@ const SocialMediaUpload = ({ onSocialMediaFileDrop, onProceed }: SocialMediaUplo
         </div>
         <div className="flex-1 flex flex-col items-center gap-4">
           <div className="text-white font-bold">Netflix</div>
-          <SiNetflix className="text-white w-12 h-12"/>
           {netflixUploaded ? (
             <ChangeFileUpload
               acceptText="CSV"

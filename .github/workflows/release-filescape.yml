@@ -114,6 +114,8 @@ on:
       - 'sql/**'
       - 'env.electron.template'
       - 'env.filescape.template'
+      - 'LICENSE'
+      - 'NOTICE'
       - '.github/workflows/release-filescape.yml'
   workflow_dispatch:
     inputs:
@@ -299,7 +301,9 @@ jobs:
             "$res/bin/pgsql/lib/postgresql/vector.dylib" \
             "$res/bin/minio" "$res/bin/uv" "$res/bin/ollama-dist/ollama" \
             "$res/latentlab/client-standalone/server.js" \
-            "$res/latentlab/env.electron.template"; do
+            "$res/latentlab/env.electron.template" \
+            "$res/THIRD-PARTY-NOTICES.md" \
+            "$res/latentlab/LICENSE" "$res/latentlab/NOTICE"; do
             test -e "$f" || { echo "::error::$f missing from the bundle"; exit 1; }
           done
           hdiutil verify "$dmg" >/dev/null

@@ -17,6 +17,11 @@ export const PLATFORMS: Record<PlatformKey, { name: string; dot: string }> = {
 };
 export const PLATFORM_KEYS: PlatformKey[] = ['youtube', 'tiktok', 'netflix'];
 
+/** Shown wherever the platform names appear: landing, upload screen, map legend. */
+export const PLATFORM_DISCLAIMER =
+    'Not affiliated with, endorsed by, or sponsored by YouTube, TikTok or Netflix. ' +
+    'All trademarks are the property of their respective owners.';
+
 /** The merge endpoint writes these exact group values (main.py parsers). */
 export const PLATFORM_GROUP_COLORS: Record<string, string> = {
     YouTube: PLATFORMS.youtube.dot,
@@ -24,7 +29,7 @@ export const PLATFORM_GROUP_COLORS: Record<string, string> = {
     Netflix: PLATFORMS.netflix.dot,
 };
 
-/** The same group values → the glyph that carries the platform's recognition. */
+/** The same group values → the neutral marker drawn beside that platform's row. */
 export const PLATFORM_GROUP_KEYS: Record<string, PlatformKey> = {
     YouTube: 'youtube',
     TikTok: 'tiktok',

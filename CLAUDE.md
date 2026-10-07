@@ -704,7 +704,9 @@ real export takes), and runs every synchronous stage via
 `asyncio.to_thread` — it used to block the processing server's event loop,
 which also serves `/progress` and the WebSocket (the browser's 1006
 reconnect loop during a build). `YOUTUBE_API_KEY` / `TMDB_API_TOKEN` unset
-is a warning, not a failure. Harmonisation calls the deployment's
+is a warning, not a failure (the terms those services and the TikTok
+lookup put on an operator are in `docs/third-party-terms.md`).
+Harmonisation calls the deployment's
 configured chat model (`get_chat_model()` — AI Settings → `CHAT_MODEL`),
 never a hard-coded name (it used to send `gpt-4o` to whatever provider was
 configured: a 404 per row on an Anthropic deployment); a failed row keeps
@@ -937,8 +939,10 @@ handle, accents never filling a surface. The brand-gated React branches
 the top nav crumb `Algorithmic Mirror / <name>` + mono `N videos · mar
 2019 → sep 2026` (`lib/brand/mirror/format.ts` strips the server's
 "Algorithmic Mirror: " prefix for display); the search placeholder copy;
-the legend's "Platform" option, `dot colour = platform` caption, brand
-glyphs and glowing swatches (`--dot`); the loading veil's serif wordmark
+the legend's "Platform" option, `dot colour = platform` caption, neutral
+platform markers (plain ink shapes — never the platforms' logos or
+colours), glowing swatches (`--dot`) and the non-affiliation line
+(`PLATFORM_DISCLAIMER`, also on the landing and the upload screen); the loading veil's serif wordmark
 and tagline; cluster labels lowercase in Instrument Sans 500 with a
 bg-deep stroke, switched in once `useFontReady` sees the face (deck.gl
 rasterises its atlas on a canvas, so a late font never reaches the map
@@ -1272,6 +1276,14 @@ npm run build:mac
 # splash / first-run setup windows (native/brand.js).
 npm run build:mac:filescape
 ```
+
+Every binary the DMG bundles is listed with its license and source location
+in `electron-app/THIRD-PARTY-NOTICES.md`, which ships inside the app and is
+pinned to `scripts/download-binaries.sh` by
+`test/third-party-notices.test.js` — change a pin there and update the notices
+in the same commit. MinIO and `mc` are AGPL-3.0, `libreadline` is GPL-3.0 and
+`libintl` is LGPL-2.1, so publishing a DMG is redistribution of copyleft
+software; `NOTICE` at the repository root covers the rest of the tree.
 
 ### Signing & notarization
 
