@@ -1,0 +1,83 @@
+.infoBackground {
+    position: absolute;
+    top: 0px;
+    left: 0px;
+
+    width: 100vw;
+    height: 100vh;
+
+    background-color: rgba(14, 14, 14, 0.75);
+    backdrop-filter: blur(20px);
+
+    z-index: var(--z-index-modal);
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.infoModal {
+    color: white;
+    background-color: rgb(18, 18, 18);
+    border: 2px solid rgb(24, 24, 24);
+
+    width: 500px;
+    padding: 60px 30px;
+    border-radius: 8px;
+
+    font-size: 1.2em;
+    flex-direction: column;
+    align-items: center;
+    position: relative;
+    margin: 30px;
+}
+
+.buttonContainer {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+}
+
+.infoModal p {
+    line-height: 1.3em;
+    padding: 10px;
+    font-weight: 100;
+}
+
+.close {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    color: rgb(255, 255, 255);
+    margin: auto;
+    text-align: center;
+    width: fit-content;
+    padding: 8px 16px;
+    border-radius: 5px;
+}
+
+.close:hover {
+    color: white;
+    background-color: transparent;
+    cursor: pointer;
+}
+
+.mainButton {
+    color: black;
+    text-align: center;
+    width: fit-content;
+    padding: 12px 24px;
+    border: 2px solid white;
+    border-radius: 5px;
+    margin-top: 0px;
+    cursor: pointer;
+    background-color: white;
+    font-size: 20px;
+    transition: background-color 0.3s ease;
+    transition: color 0.3s ease;
+  }
+
+  .mainButton:hover {
+    background-color: transparent;
+    color: white;
+  }

@@ -922,9 +922,15 @@ backend, so it is not the one to use) — no app server, no database, no
 credentials on a public host. The filescape landing credits the engine by
 name; `NEXT_PUBLIC_LATENTLAB_ENGINE_URL` (build-time, no default) turns
 those two mentions into links to a Latent Lab deployment, and they are
-plain text when it is unset. The platform's own root page is a neutral
-landing (`client/src/components/brand/platform/Landing.tsx`: display name,
-tagline, a link into `/app`). Algorithmic Mirror
+plain text when it is unset. The platform's root page is the project's
+research landing (`client/src/components/brand/platform/Landing.tsx`: hero
+over the timeline recording, three use cases with product recordings,
+about, the Media Lab consortium-member logo carousel, publications, "Join
+the team", contact footer). Its content is data in
+`client/src/lib/brand/platform/landing.ts` — contact mailbox, socials,
+publications, resources, members — so a fork edits one file; the
+recordings are MP4s under `client/public/brand/platform/` and the member
+and institution logos ship with their owners' permission. Algorithmic Mirror
 opens only the social-media door; its landing offers "Explore a sample map"
 only when `MIRROR_SAMPLE_DATASET_SLUG` names a public dataset. The client
 bakes `NEXT_PUBLIC_LATENTLAB_APP` / `NEXT_PUBLIC_LATENTLAB_SURFACE` at build

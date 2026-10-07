@@ -1,61 +1,776 @@
-.page {
-    /* The app shell keeps `body { overflow: hidden }` (globals.css), so the
-       landing must scroll itself: a fixed viewport height makes this the
-       scroll container. */
-    height: 100vh;
-    height: 100dvh;
-    box-sizing: border-box;
-    overflow-x: hidden;
-    overflow-y: auto;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 48px 24px;
-    background: var(--color-surface);
-    color: var(--color-text);
+/* Latent Lab landing (ADR-074, platform brand) — ported from the project's
+   research landing page; class names kept so the layout matches it. */
+
+.landingPage {
+  /* text-align: center; */
+  overflow-y: auto;
+  height: 100vh;
 }
 
-.hero {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 20px;
-    max-width: 640px;
-    text-align: center;
+.frontPage {
+  position: relative;
+   z-index: var(--z-index-background);
+}
+
+/* The hero's moving background: the timeline-evolution recording, as an
+   <video> rather than the original CSS GIF background (a tenth of the bytes).
+   It sits behind the header and hero copy and bleeds above the top edge the
+   way the GIF did. */
+.heroVideo {
+  position: absolute;
+  top: -200px;
+  left: 0;
+  width: 100%;
+  height: calc(100% + 200px);
+  object-fit: cover;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.header {
+  padding-left: 20px;
+  display: flex;
+  align-items: center;
+  background-color: rgba(255, 255, 255, 0.3);
+  backdrop-filter: blur(10px);
+}
+
+.logo {
+  height: 40px;
+  width: 40px;
+  /* filter: invert(1); */
 }
 
 .title {
-    margin: 0;
-    font-size: clamp(40px, 8vw, 72px);
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    line-height: 1.05;
+  font-size: 30px;
+  padding-left: 15px;
+  margin-right: auto; /*pushes nav to the right*/
 }
 
-.tagline {
-    margin: 0;
-    font-size: clamp(16px, 2.4vw, 20px);
-    line-height: 1.5;
-    color: var(--color-text-secondary);
+.splash {
+  font-size: 60px;
 }
 
-.cta {
-    margin-top: 12px;
-    padding: 12px 28px;
-    border-radius: 999px;
-    background: var(--color-primary);
-    color: var(--color-text-on-dark);
+.navigation {
+  display: flex;
+  align-items: center;
+}
+
+.navigation a {
+  color: inherit;
+  text-decoration: none;
+  font-size: 17px;
+  justify-content: space-between;
+  margin-right: 50px;
+}
+
+.launch {
+  padding: 20px;
+  font-size: 18px;
+}
+
+.main {
+  height: 78vh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-direction: column;
+  color: white;
+}
+
+.main h1 {
+  font-size: 72.8px;
+  margin-top: -100px;
+}
+
+.main p {
+  font-size: 24px;
+  margin-top: -20px;
+  font-weight: 500;
+}
+
+.mainButton {
+  color: black;
+  text-align: center;
+  width: fit-content;
+  padding: 12px 24px;
+  border: 2px solid white;
+  border-radius: 5px;
+  margin-top: 36px;
+  cursor: pointer;
+  background-color: white;
+  font-size: 20px;
+  transition: background-color 0.3s ease;
+  transition: color 0.3s ease;
+}
+
+.mainButton:hover {
+  background-color: transparent;
+  color: white;
+}
+
+.usecases,
+.about,
+.publications,
+.join,
+.resources {
+  padding-left: 200px;
+  padding-right: 200px;
+  padding: 100px 100px;
+  height: auto;
+  border: solid;
+  /* border-color: white; */
+  /* padding-left: 10%; */
+  overflow: hidden;
+}
+
+.usecases h2,
+.partners h2,
+.resources h2 {
+  color: white;
+  font-size: 40px;
+}
+
+.useBlocks p {
+  font-size: larger;
+}
+
+.publications h2,
+.join h2 {
+  color: white;
+  font-size: 40px;
+  text-align: center;
+}
+
+.usecases h3,
+.about h3,
+.partners h3,
+.publications h3,
+.join h3,
+.resources h3,
+.footerContainer h3 {
+  font-size: 25px;
+}
+
+.usecases p, .partners p, .publications p, .join p, .resources p,  .footerContainer p {
+    color: white;
+    font-size: 18px;
+    margin-bottom: 3%;
+  }
+
+.p {
+    color: white;
     font-size: 16px;
-    font-weight: 600;
+    margin-bottom: 3%;
+  }
+
+.usecases p {
+  padding-bottom: 20px;
+}
+
+.useBlocks {
+  display: flex;
+  color: white;
+  border: 2px solid white;
+  background-color: transparent;
+  padding: 30px;
+  margin-top: 20px;
+  margin-bottom: 50px;
+  border-radius: 40px;
+}
+
+.exploreButton {
+  color: black;
+  background-color: white;
+  border: 2px solid white;
+  text-align: center;
+  padding: 15px 30px;
+  font-size: 20px;
+  font-weight: bold;
+  cursor: pointer;
+  transition: background-color 0.3s ease;
+  transition: color 0.3s ease;
+}
+
+.exploreButton:hover {
+  background-color: transparent;
+  color: white;
+}
+
+.column {
+  width: 60%;
+  box-sizing: border-box;
+  /* margin: auto; */
+  padding: 30px;
+}
+
+.column_right {
+  width: 60%;
+  box-sizing: border-box;
+  margin: auto; /*helps sizing in minimized screen*/
+  padding: 10px;
+  text-align: right;
+}
+
+.images {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.about h2 {
+  color: white;
+  font-size: 40px;
+  margin-bottom: 3%;
+  text-align: center;
+}
+
+.about p {
+  color: white;
+  font-size: larger;
+  text-align: left;
+  text-align: center;
+  padding-left: 15%;
+  padding-right: 15%;
+  /* width: 30%; */
+}
+
+.partners {
+  /* display: flex; */
+  padding: 60px;
+}
+
+.carousel {
+  position: relative;
+  overflow: hidden;
+  padding: 60px 0;
+  width: 100%;
+  /* background-color: red; */
+}
+
+.carousel:before,
+.carousel:after {
+  position: absolute;
+  top: 0;
+  width: 250px;
+  height: 100%;
+  content: "";
+  z-index: calc(var(--z-index-background) + var(--z-index-mod-sm));
+}
+
+.carousel:before {
+  left: 0;
+  background: linear-gradient(to left,rgba(255, 255, 255, 0), black);
+}
+
+.carousel:after {
+  right: 0;
+  background: linear-gradient(to right,rgba(255, 255, 255, 0), black);
+}
+
+.carousel:hover .carouselContent {
+  animation-play-state: paused;
+}
+
+.carouselContent {
+  display: flex;
+  /* white-space: nowrap; */
+  /* justify-content: space-between; */
+  /* width: calc(200%); */
+  animation: scroll 20s linear infinite;
+  /* background-color: red; */
+}
+
+.partnerLogo {
+  /* background-color: red; */
+  margin: 0 100px;
+  width: auto;
+  height: 50px;
+}
+
+@keyframes scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-109%);
+  }
+}
+
+.publications ul,
+.resources ul {
+  list-style-type: none;
+  padding: 0;
+}
+
+.publications li,
+.resources li {
+  margin: 10px 0;
+}
+
+.pubContainer {
+  display: flex;
+  justify-content: center;
+  /* justify-content: space-around; */
+  padding-top: 20px;
+  /* background-color: red; */
+}
+
+.pubBox {
+  border: solid;
+  background-color: white;
+  border-color: white;
+  padding: 20px;
+  margin: 10px;
+  border-radius: 10px;
+  width: 30%;
+  text-align: center;
+}
+
+.pubBox:hover {
+  background-color: transparent;
+  border-color: white;
+  color: white;
+  font-weight: none;
+}
+
+.publications a {
+  color: black;
+  font-size: 20px;
+  font-weight: bold;
+  margin-bottom: 3%;
+  text-decoration: none;
+}
+
+.publications a {
+  color: black;
+  font-size: 20px;
+  margin-bottom: 3%;
+  text-decoration: none;
+}
+
+.join .launch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.join .launchButton {
+  background-color: white;
+  color: black;
+  font-weight: bold;
+  border: 2px solid black;
+}
+
+.join p {
+  color: white;
+  /* width: 40%; */
+  padding-left: 15%;
+  padding-right: 15%;
+  text-align: center;
+  font-size: larger;
+}
+
+.launchButton {
+  background-color: black;
+  color: white;
+  border: 2px solid black;
+  padding: 15px 30px;
+  font-size: 1em;
+  cursor: pointer;
+  transition: background-color 0.3s ease;
+  transition: border 0.3s ease;
+}
+
+.launchButton:hover {
+  background-color: transparent;
+  color: white;
+  border: 2px solid white;
+  transition: background-color 0.3s ease;
+}
+
+
+
+
+.footer {
+  background-color: rgb(71, 71, 71);
+  color: white;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+
+.footerSocialMedia {
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  gap: 40px;
+  margin-top: 40px;
+  margin-bottom: 20px;
+  /* background-color: red; */
+}
+
+.smImage {
+  margin: 0px 4px;
+  width: 35px;
+  height: 35px;
+  display: inline-flex;
+  color: inherit;
+}
+
+/* The menu button only appears below the tablet breakpoint (see the media
+   query); as a <button> it needs its chrome stripped. */
+.hamburger {
+  display: none;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+.footerInfo {
+  display: flex;
+  justify-content: center;
+}
+
+.footerLeft, .footerRight {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 10px;
+  width: 30%;
+  color: white;
+  padding: 0 20px;
+  text-align: center;
+  /* background-color: red; */
+}
+
+.footerLeft h3, .footerRight h3 {
+  text-align: center;
+}
+
+.footerLeft a, .footerRight a {
+  color: white;
+}
+
+.footerRight li {
+  padding: 8px;
+}
+
+.footerBottom {
+  margin-left: 20px;
+  display: flex;
+  justify-content: space-between;
+  padding: 20px;
+}
+
+.footerLogo {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+}
+
+.mediaLabLogoImg {
+  width: auto;
+  height: 90px;
+  cursor: pointer;
+}
+
+.viralLogoImg {
+  width: auto;
+  height: 75px;
+  cursor: pointer;
+  margin-right: 20px;
+}
+
+.copyright {
+  margin-right: auto;
+  color: white;
+}
+
+
+
+
+
+
+/* .footer {
+  background-color: #737373;
+  color: white;
+  z-index: 1;
+  padding-left: 2%;
+  padding-right: 2%;
+  display: flex;
+  flex-direction: column;
+} */
+
+/* .footerContainer {
+  display: flex;
+  justify-content: center;
+  padding-bottom: 50px;
+  background-color: red;
+}
+
+.footerContainer .column {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+} */
+
+
+
+
+
+
+
+@media (max-width: 992px) {
+  .usecases {
+    padding: 60px;
+  }
+
+  .usecases p {
+    font-size: 16px;
+  }
+
+  .exploreButton {
+    font-size: 1em;
+  }
+
+  .about,
+  .publications,
+  .join,
+  .resources {
+
+  }
+}
+
+/* Media query for mobile devices */
+@media (max-width: 768px) {
+  .navigation {
+    display: none;
+  }
+
+  /* Hamburger button styles */
+  .hamburger {
+    display: flex; /* Show hamburger icon on smaller screens */
+    cursor: pointer;
+    z-index: calc(var(--z-index-background) + var(--z-index-mod-md));
+    flex-direction: column;
+    justify-content: space-around;
+    align-items: center;
+    width: 2rem;
+    height: 2rem;
+    position: fixed; /* Position fixed to keep it on top */
+    top: 20px; /* Adjust top position */
+    right: 20px; /* Adjust right position */
+    transition: all 0.3s ease;
+  }
+
+  /* Hamburger lines */
+  .burger {
+    width: 2rem;
+    height: 0.25rem;
+    background-color: black;
+    border-radius: 5px;
+    transition: all 0.3s ease;
+  }
+
+  /* Open hamburger menu styles */
+  .hamburger.open .burger {
+    opacity: 0; /* Hide the lines when the menu is open */
+  }
+
+  /* Vertical navigation menu when hamburger is open */
+  .open {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    top: 0;
+    right: 0;
+    height: 100vh;
+    width: 45vw;
+    background-color: rgba(136, 136, 136, 0.959);
+    padding: 20px;
+    transition: all 0.3s ease;
+    /* justify-content: flex-start; */
+    /* align-items: flex-start; */
+  }
+
+  /* Vertical list items in the hamburger menu */
+  .open a {
+    margin: 10px;
+    color: white; /* Adjust to your desired color */
     text-decoration: none;
-    transition: background 120ms ease;
+    font-size: 1.5rem; /* Adjust size as needed */
+  }
+
+  /* Contact button styles in the open hamburger menu */
+  .open .launchButton {
+    background-color: black;
+    padding: 10px 15px;
+    font-size: 1rem;
+  }
+
+  .open .launchButton:hover {
+    background-color: transparent;
+  }
+
+  .header{
+    justify-content: space-between;
+  }
+  /* .title {
+    display: none;
+  } */
+
+  .main h1 {
+    font-size: 60px;
+    margin-top: -100px;
+  }
+
+  .main p {
+    font-size: 20px;
+    text-align: center;
+    font-weight: 300;
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+
+  .launchButton {
+    /* background-color: black;
+    color: white;
+    border: 2px solid black; */
+    padding: 5px 10px;
+    font-size: 1em;
+    cursor: pointer;
+    font-size: medium;
+    height: 40px;
+    transition: background-color 0.3s ease;
+    transition: border 0.3s ease;
+  }
+
+  /* .launchButton:hover {
+    background-color: transparent;
+    color: white;
+    border: 2px solid white;
+  } */
+
+  .usecases h2 {
+    font-size: 35px;
+  }
+
+  .useBlocks {
+    flex-direction: column;
+  }
+
+  .column {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .pubContainer {
+    flex-direction: column;
+    align-items: center;
+    gap: 90px;
+  }
+
+  /* .join p {
+    width: 100%;
+    text-align: center;
+    padding: 10px;
+  } */
+
+  .footerContainer .column {
+    /* background-color: red; */
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+  }
+
+  .mediaLabLogoImg {
+    height: 80px; /* Adjust this value as needed */
+    padding-bottom: 5px;
+  }
+
+  .viralLogoImg {
+    height: 60px; /* Adjust this value as needed */
+
+  }
+
+  .footerLogo {
+    justify-content: center;
+  }
 }
 
-.cta:hover {
-    background: var(--color-primary-hover);
-}
+/* Mobile landscape specific */
+@media (max-width: 1024px) and (orientation: landscape) {
+  .main h1 {
+    font-size: 40px;
+    margin-top: -40px;
+  }
 
-.cta:focus-visible {
-    outline: 2px solid var(--color-primary-hover);
-    outline-offset: 3px;
+  .main p {
+    font-size: 16px;
+    margin-top: -10px;
+  }
+
+  .main {
+    height: 90vh;
+  }
+
+  .mainButton {
+    font-size: 16px;
+    padding: 10px 20px;
+    margin-top: 20px;
+  }
+
+  .usecases,
+  .about,
+  .publications,
+  .join,
+  .resources {
+    padding: 40px 30px;
+  }
+
+  .useBlocks {
+    padding: 20px;
+    margin-bottom: 30px;
+  }
+
+  .about p {
+    padding-left: 5%;
+    padding-right: 5%;
+  }
+
+  .join p {
+    padding-left: 5%;
+    padding-right: 5%;
+  }
+
+  .footerInfo {
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .footerLeft, .footerRight {
+    width: 80%;
+  }
+
+  .footerBottom {
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .footerLogo {
+    justify-content: center;
+  }
+
+  .mediaLabLogoImg {
+    height: 60px;
+  }
+
+  .viralLogoImg {
+    height: 50px;
+  }
 }
