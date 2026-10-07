@@ -4,14 +4,14 @@
  * Coordinates startup and shutdown of all native services in the correct
  * dependency order. This replaces Docker Compose orchestration.
  *
- * Startup order:  PostgreSQL → MinIO → Ollama → migrations → app-server → processing-server → client → parser
- * Shutdown order: parser → client → processing-server → app-server → Ollama → MinIO → PostgreSQL
+ * Startup order:  PostgreSQL → object store → Ollama → migrations → app-server → processing-server → client → parser
+ * Shutdown order: parser → client → processing-server → app-server → Ollama → object store → PostgreSQL
  */
 
 const paths = require('./paths');
 const portRegistry = require('./port-registry');
 const postgres = require('./postgres-manager');
-const minio = require('./minio-manager');
+const objectStore = require('./object-store-manager');
 const ollama = require('./ollama-manager');
 const python = require('./python-manager');
 const client = require('./client-manager');
@@ -26,7 +26,7 @@ function setLogger(logger) {
   _log = logger;
   portRegistry.setLogger(logger);
   postgres.setLogger(logger);
-  minio.setLogger(logger);
+  objectStore.setLogger(logger);
   ollama.setLogger(logger);
   python.setLogger(logger);
   client.setLogger(logger);
@@ -86,9 +86,9 @@ async function startAll(onStatus = null) {
   status('Starting PostgreSQL...', 10);
   await postgres.start();
 
-  status('Starting MinIO...', 20);
-  await minio.start();
-  await minio.ensureBucket();
+  status('Starting object store...', 20);
+  await objectStore.start();
+  await objectStore.ensureBucket();
 
   // Start Ollama — required when AI_PROVIDER=ollama (the default for Electron)
   const envVars = python.buildServiceEnv();
@@ -132,7 +132,7 @@ async function stopAll() {
   try { await python.stopProcessingServer(); } catch (e) { _log(`[MANAGER] Processing server stop error: ${e.message}`); }
   try { await python.stopAppServer(); } catch (e) { _log(`[MANAGER] App server stop error: ${e.message}`); }
   try { await ollama.stop(); } catch (e) { _log(`[MANAGER] Ollama stop error: ${e.message}`); }
-  try { await minio.stop(); } catch (e) { _log(`[MANAGER] MinIO stop error: ${e.message}`); }
+  try { await objectStore.stop(); } catch (e) { _log(`[MANAGER] Object store stop error: ${e.message}`); }
   try { await postgres.stop(); } catch (e) { _log(`[MANAGER] PostgreSQL stop error: ${e.message}`); }
 
   // Force-kill anything still on our resolved ports (safety net for detached processes)
@@ -141,7 +141,7 @@ async function stopAll() {
     resolved.appServer,
     resolved.processingServerWs,
     resolved.client,
-    resolved.minio,
+    resolved.objectStore,
   ].filter(Boolean);
   for (const port of portsToClean) {
     if (isPortListening(port)) {

@@ -40,7 +40,7 @@ function EngineName({ href, className }: { href: string | undefined; className: 
 
 /**
  * What the DMG bundles, and under which licenses. Linked beside the download
- * button: the app carries MinIO, PostgreSQL and other third-party software.
+ * button: the app carries Versity Gateway, PostgreSQL and other third-party software.
  */
 const NOTICES_URL =
     'https://github.com/mitmedialab/latent-lab/blob/main/electron-app/THIRD-PARTY-NOTICES.md';

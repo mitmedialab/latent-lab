@@ -17,8 +17,7 @@ const { isPortListening } = require('./process-utils');
  */
 const DEFAULTS = {
   postgres:             5433,
-  minio:                9000,
-  minioConsole:         9001,
+  objectStore:          9000,
   ollama:               11434,
   appServer:            8000,
   processingServerWs:   8765,
@@ -66,13 +65,12 @@ function findAvailable(preferred, claimed) {
 function resolveAll() {
   const claimed = new Set();
 
-  // Resolution order matters — resolve infrastructure first (postgres, minio,
+  // Resolution order matters — resolve infrastructure first (postgres, the object store,
   // ollama), then application services, so that if ports shift, the more
   // "visible" ports (client, app server) get priority for their defaults.
   const order = [
     'postgres',
-    'minio',
-    'minioConsole',
+    'objectStore',
     'ollama',
     'appServer',
     'processingServerWs',

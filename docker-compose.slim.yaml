@@ -42,7 +42,7 @@ services:
     profiles: ["local-models"]
 
   app-server:
-    # Multiple workers to prevent single-worker deadlocks from blocking MinIO calls
+    # Multiple workers to prevent single-worker deadlocks from blocking object-storage calls
     command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "3"]
     ports:
       - "8000:8000"
@@ -75,7 +75,6 @@ services:
     ports:
       - "5432:5432"
 
-  minio:
+  object-store:
     ports:
       - "9000:9000"
-      - "9001:9001"

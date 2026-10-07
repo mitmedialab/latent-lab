@@ -1,6 +1,6 @@
 # Python test suite for the shared library and processing-server helpers.
 #
-# Runs on every PR and on every push to `dev`. The base job installs only
+# Runs on every PR and on every push to `main`. The base job installs only
 # the lightweight deps that ``tests/README.md`` documents. A second step
 # pulls in torch + transformers (≈600 MB) ONLY when the CLIP / SigLIP2 code
 # paths or the vision-factory tests changed in this commit, so day-to-day
@@ -13,7 +13,7 @@ name: Tests
 
 on:
   push:
-    branches: [dev]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -62,6 +62,11 @@ jobs:
           pip install numpy scipy scikit-learn hdbscan pandas \
             sqlalchemy pgvector pg8000 python-dotenv pyjwt cryptography \
             beautifulsoup4
+          # shared/storage/operations.py imports google.api_core.retry and
+          # the S3 (minio) / GCS SDKs at module level. Without them
+          # tests/test_mirror_preprocessing_progress.py errors at import and
+          # tests/test_storage_upload_csv.py is skipped by its importorskip.
+          pip install minio google-api-core google-cloud-storage
 
       - name: Install torch + transformers (CLIP/SigLIP2 paths touched)
         if: steps.changes.outputs.vision == 'true'
@@ -155,3 +160,46 @@ jobs:
             echo "::endgroup::"
           done
           exit $status
+
+  # ---------------------------------------------------------------------
+  # The self-hosted object store, for real (ADR-076): shared.storage's
+  # bootstrap and every operation against a live Versity Gateway — the
+  # image the compose stacks run — plus the anonymous GET that browsers
+  # make on generate_public_url's links. Pin the image here in step with
+  # docker-compose.yaml / docker-compose.base.yaml.
+  object-store:
+    runs-on: ubuntu-latest
+
+    services:
+      object-store:
+        image: versity/versitygw:v1.8.0
+        env:
+          ROOT_ACCESS_KEY: minioadmin
+          ROOT_SECRET_KEY: minioadmin
+          VGW_BACKEND: posix
+          VGW_BACKEND_ARG: /tmp
+          VGW_ARGS: --port :9000 --health /health --quiet
+        ports:
+          - 9000:9000
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: pip
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # shared/__init__.py imports the AI client eagerly, so the provider
+          # SDKs come along even though nothing here calls them.
+          pip install pytest aiohttp requests python-dateutil
+          pip install openai cohere tiktoken anthropic google-genai huggingface_hub
+          pip install minio google-api-core google-cloud-storage python-dotenv
+
+      - name: Run the live object-store suite
+        env:
+          TEST_S3_ENDPOINT: localhost:9000
+        run: pytest tests/test_object_store_live.py tests/test_storage_bootstrap.py --tb=short -ra -v

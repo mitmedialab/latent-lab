@@ -176,6 +176,18 @@ app = FastAPI(
     version="0.1.0",
 )
 
+# Self-hosted object store: make sure the bucket exists and its objects are
+# publicly readable before the first upload (no-op on GCS). The wait is
+# LATENTLAB_OBJECT_STORE_WAIT — the compose stacks and the desktop launcher
+# set it, so a store still booting is waited for; tests leave it at 0.
+from shared.storage.bootstrap import ensure_bucket as _ensure_object_store_bucket  # noqa: E402
+
+
+@app.on_event("startup")
+def _prepare_object_store() -> None:
+    _ensure_object_store_bucket()
+
+
 from api.v1.router import api_router
 from api.v1.tenants.router import (
     auth_router as tenant_auth_router,
@@ -4372,7 +4384,7 @@ async def upload_folder(
 
         # Create the dataset record on a FRESH session — the original one's
         # connection is stale after the long upload (see note above).
-        folder_path = f"data/{slug}/content/"  # This is where files are stored in MinIO
+        folder_path = f"data/{slug}/content/"  # This is where files are stored in object storage
         with next(get_database()) as fresh_session:
             DatasetTable().create_record(
                 fresh_session,
@@ -4383,7 +4395,7 @@ async def upload_folder(
                 owner_email=owner_email,
                 public=public,
                 data_type="folder",
-                folder_path=folder_path,  # Set the folder path to the MinIO path
+                folder_path=folder_path,  # Set the folder path to the object-storage path
                 settings=settings_seed,
             )
             fresh_session.commit()

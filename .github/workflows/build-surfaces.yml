@@ -18,7 +18,7 @@
 #   electron-unit   the electron-app node:test suite.
 #   dmg             the real macOS packaging on an arm64 runner: `build:mac`
 #                   (Latent Lab.app) and `build:mac:filescape` (filescape.app).
-#                   Bundles PostgreSQL 16 with pgvector compiled in, MinIO,
+#                   Bundles PostgreSQL 16 with pgvector compiled in, Versity Gateway,
 #                   Ollama, uv and the electron-surface client, then checks
 #                   the .dmg, the staged pgvector module, the brand pin in
 #                   the packaged package.json, and that the bundle's seal
@@ -28,22 +28,24 @@
 #                   (CSC_IDENTITY_AUTO_DISCOVERY=false): this proves the
 #                   build, not a release.
 #
-# Cost: macOS minutes bill at 10x on private repositories and a DMG build
-# takes roughly 15–25 minutes, so the `dmg` jobs run on every push to `dev`
-# and on workflow_dispatch, but on pull requests only when the packaging
-# layer (electron-app/**) changed or the PR carries the `build-dmg` label.
-# On a push, only Latent Lab.app is built here: filescape.app is built,
-# verified and published by release-filescape.yml on the same push, and
-# building it twice would double the most expensive job in the repo
-# (unless FILESCAPE_RELEASES=off, in which case it is built here again).
-# Set the repository variable DMG_BUILDS=off to switch them off entirely.
-# Everything else runs on Linux on every PR and every push to `dev`.
+# Cost: a DMG build takes roughly 15–25 minutes on a macOS runner, by far the
+# longest job here, so the `dmg` jobs run on every push to `main` and on
+# workflow_dispatch, but on pull requests only when the packaging layer
+# (electron-app/**) changed or the PR carries the `build-dmg` label.
+# A push builds both apps. The exception is a repository that has switched
+# the filescape release channel on (repository variable
+# FILESCAPE_RELEASES=on): there release-filescape.yml builds, verifies and
+# publishes filescape.app on the same push, so only Latent Lab.app is built
+# here and the most expensive job is not run twice.
+# Set the repository variable DMG_BUILDS=off to switch the DMG jobs off
+# entirely. Everything else runs on Linux on every PR and every push to
+# `main`.
 
 name: Build
 
 on:
   push:
-    branches: [dev]
+    branches: [main]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -302,15 +304,15 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           RELEASES: ${{ vars.FILESCAPE_RELEASES }}
-        # On a push to `dev`, release-filescape.yml already packages AND
-        # verifies filescape (then publishes it), so building it here too
-        # would be the same 10x-billed macOS build twice. Pull requests and
-        # manual runs still build both; so does a push when the release
-        # workflow is switched off.
+        # With the release channel on (FILESCAPE_RELEASES=on), a push to
+        # `main` already has release-filescape.yml package AND verify
+        # filescape (then publish it), so building it here too would run the
+        # same long macOS build twice. In every other case — the channel off
+        # (the default), pull requests, manual runs — both apps are built.
         run: |
           latentlab='{"app":"Latent Lab","script":"build:mac","brand":""}'
           filescape='{"app":"filescape","script":"build:mac:filescape","brand":"filescape"}'
-          if [ "$EVENT" = push ] && [ "$RELEASES" != off ]; then
+          if [ "$EVENT" = push ] && [ "$RELEASES" = on ]; then
             echo "matrix={\"include\":[$latentlab]}" >> "$GITHUB_OUTPUT"
             echo "push: Latent Lab only (filescape is built by release-filescape.yml)"
           else
@@ -364,7 +366,7 @@ jobs:
         run: npm ci
 
       - name: Package ${{ matrix.app }}.app
-        # prebuild: download MinIO / Ollama / uv, assemble PostgreSQL 16 +
+        # prebuild: download Versity Gateway / Ollama / uv, assemble PostgreSQL 16 +
         # pgvector, build the electron-surface client (+ brand icon).
         working-directory: electron-app
         run: npm run ${{ matrix.script }}
@@ -383,7 +385,7 @@ jobs:
             "$res/bin/pgsql/bin/postgres" \
             "$res/bin/pgsql/lib/postgresql/vector.dylib" \
             "$res/bin/pgsql/share/postgresql@16/extension/vector.control" \
-            "$res/bin/minio" "$res/bin/uv" "$res/bin/ollama-dist/ollama" \
+            "$res/bin/versitygw" "$res/bin/uv" "$res/bin/ollama-dist/ollama" \
             "$res/latentlab/client-standalone/server.js" \
             "$res/latentlab/env.electron.template" \
             "$res/THIRD-PARTY-NOTICES.md" \

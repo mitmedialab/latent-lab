@@ -45,7 +45,7 @@ def list_files_in_folder(folder_name):
     
     # Filter out the directory itself and get only file paths
     files = [obj.object_name for obj in objects if obj.object_name != folder_name]
-    logger.debug(f"Found files in MinIO: {files}")  # Debug print
+    logger.debug(f"Found files in object store: {files}")  # Debug print
     return files
 
 

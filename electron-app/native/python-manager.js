@@ -389,16 +389,16 @@ function buildServiceEnv() {
     }
   }
 
-  // Electron always uses local PostgreSQL and MinIO — ensure these critical
+  // Electron always uses local PostgreSQL and the bundled object store — ensure these critical
   // vars are set even if the .env file is missing or incomplete.
   // Use resolved ports from the port registry (dynamic port allocation).
   const postgres = require('./postgres-manager');
-  const minio = require('./minio-manager');
+  const objectStore = require('./object-store-manager');
   const ollama = require('./ollama-manager');
   const client = require('./client-manager');
 
   const pgPort = postgres.getPort();
-  const minioPort = minio.getPort();
+  const storePort = objectStore.getPort();
   const ollamaPort = ollama.getPort();
   const clientPort = client.getPort();
   let appServerPort, procWsPort, procHttpPort, parserPort;
@@ -424,10 +424,13 @@ function buildServiceEnv() {
 
   // Storage
   if (!env.OBJECT_STORAGE_TYPE) env.OBJECT_STORAGE_TYPE = 'minio';
-  env.STORAGE_HOST = `localhost:${minioPort}`;  // Always override
-  if (!env.STORAGE_USER) env.STORAGE_USER = minio.MINIO_USER;
-  if (!env.STORAGE_PASSWORD) env.STORAGE_PASSWORD = minio.MINIO_PASSWORD;
-  if (!env.STORAGE_NAME) env.STORAGE_NAME = minio.BUCKET_NAME;
+  env.STORAGE_HOST = `localhost:${storePort}`;  // Always override
+  if (!env.STORAGE_USER) env.STORAGE_USER = objectStore.STORAGE_USER;
+  if (!env.STORAGE_PASSWORD) env.STORAGE_PASSWORD = objectStore.STORAGE_PASSWORD;
+  if (!env.STORAGE_NAME) env.STORAGE_NAME = objectStore.BUCKET_NAME;
+  // The servers create the bucket themselves; give a store that is still
+  // starting up to a minute before giving up.
+  if (!env.LATENTLAB_OBJECT_STORE_WAIT) env.LATENTLAB_OBJECT_STORE_WAIT = '60';
 
   // Ollama
   env.OLLAMA_BASE_URL = `http://localhost:${ollamaPort}`;

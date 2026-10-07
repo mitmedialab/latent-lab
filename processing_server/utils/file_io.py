@@ -66,7 +66,7 @@ def _fetch_cloud_bytes(
     """Download object bytes from cloud storage on demand.
 
     Imports :mod:`shared.storage.operations` lazily so this module remains
-    importable in environments without the MinIO / GCS SDKs (e.g. CI for the
+    importable in environments without the S3 (minio) / GCS SDKs (e.g. CI for the
     routing/dispatch tests).
     """
     try:
@@ -146,7 +146,7 @@ def _get_item_bytes(item: dict) -> Optional[bytes]:
     Recognised item shapes (checked in order):
 
     1. ``{"path": "<filesystem path>"}``      — live folder
-    2. ``{"cloud_key": "<storage object key>"}`` — MinIO / GCS
+    2. ``{"cloud_key": "<storage object key>"}`` — S3 / GCS
     3. ``{"content": <bytes | blob>}``          — already-resolved
     """
     if "path" in item and item["path"]:

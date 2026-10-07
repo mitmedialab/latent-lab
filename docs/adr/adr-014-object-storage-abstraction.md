@@ -1,7 +1,7 @@
 # ADR-014: Object Storage Abstraction (MinIO / GCP)
 
 ## Status
-Accepted
+Accepted — the `minio` path now names the S3 client code path; the self-hosted server behind it is Versity Gateway since [ADR-076](adr-076-object-store-versity-gateway.md).
 
 ## Date
 2026-02-19

@@ -35,15 +35,9 @@ services:
     ports: # Optionally expose postgres for direct debugging on host
        - "5432:5432" 
 
-  minio:
+  object-store:
     extends:
       file: docker-compose.base.yaml
-      service: minio
-    ports: # Optionally expose minio ports for direct debugging on host
+      service: object-store
+    ports: # Optionally expose the S3 port for direct access from the host
        - "9000:9000"
-       - "9001:9001"
-
-  createbuckets:
-    extends:
-      file: docker-compose.base.yaml
-      service: createbuckets 

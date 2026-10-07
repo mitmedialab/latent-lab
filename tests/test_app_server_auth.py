@@ -12,7 +12,7 @@ Justified proxies (each scoped and stated):
 - Heavy ML/browser libs are stubbed — endpoints under test never touch
   them; two compute endpoints (lapjv, manipulate) therefore only assert
   the AUTH outcome (401/403 vs not) rather than compute results.
-- No MinIO server: the storage SDK is importable but unused — only
+- No object store: the storage SDK is importable but unused — only
   endpoints that don't touch object storage assert success bodies.
 
 Requires TEST_DATABASE_URL (pgvector Postgres with CREATE DATABASE).

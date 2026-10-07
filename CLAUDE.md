@@ -14,7 +14,7 @@ Latent Lab is a platform for analyzing and visualizing high-dimensional datasets
 - **App Server (FastAPI)**: REST API on port 8000 - handles dataset CRUD, file uploads, Google Sheets integration, thumbnail generation, search, JWT authentication
 - **Processing Server (Python WebSocket)**: Port 8765 - 12-step dataset processing pipeline, AI embedding generation, topic extraction, clustering, real-time progress updates
 - **Database**: PostgreSQL (local via Docker or GCP Cloud SQL) - stores datasets, metadata, embeddings, clusters
-- **Storage**: MinIO (local) or Google Cloud Storage - stores uploaded files, thumbnails, embeddings
+- **Storage**: a bundled S3-compatible store (Versity Gateway, local) or Google Cloud Storage - stores uploaded files, thumbnails, embeddings
 - **Ollama (Optional)**: Local LLM server on port 11434 - runs chat and embedding models locally
 
 **Key directories:**
@@ -31,7 +31,7 @@ Latent Lab is a platform for analyzing and visualizing high-dimensional datasets
 
 ```bash
 # Generate environment files
-make env dev          # Backend development (local PostgreSQL + MinIO)
+make env dev          # Backend development (local PostgreSQL + object store)
 make env dev-cloud    # Backend development (cloud PostgreSQL + GCP Storage)
 make env client-dev   # Client development
 
@@ -266,14 +266,26 @@ The `/shared/storage` module provides unified storage interface:
 from shared.storage import get_storage_client
 
 # Factory pattern - automatically uses storage from OBJECT_STORAGE_TYPE env var
-storage = get_storage_client()  # Returns MinioClient or GCPClient
+storage = get_storage_client()  # Returns a MinIO-SDK S3 client or a GCS client
 
-# Common interface for both MinIO and GCP
+# Common interface for both S3 and GCP
 storage.upload_file(bucket_name, object_name, file_path)
 url = storage.get_presigned_url(bucket_name, object_name)
 ```
 
-Supported storage: `minio`, `gcp`
+Supported storage: `minio` (any S3-compatible endpoint, spoken through the
+MinIO SDK; `s3` is accepted as a synonym), `gcp`. The self-hosted stacks run
+**Versity Gateway** (`versity/versitygw`, Apache-2.0) as that endpoint —
+service `object-store` in compose, a bundled binary in Electron — after MinIO's
+community edition was archived upstream (ADR-076). Objects are plain files
+under the data directory (`<bucket>/<key>`). `shared/storage/bootstrap.py`
+creates `STORAGE_NAME` and sets anonymous `GetObject` on it; every service
+calls it at start-up (waiting `LATENTLAB_OBJECT_STORE_WAIT` seconds for a
+store that is still booting), and `python -m shared.storage.bootstrap` runs it
+by hand. `generate_public_url` relies on that policy: it hands browsers plain
+`http://STORAGE_HOST/<bucket>/<key>` links. The one POSIX-backend rule to keep
+in mind: a key cannot be both a file and a prefix (`a/b` and `a/b/c` cannot
+coexist — the store answers `ObjectParentIsFile`).
 
 ### Live Source Registry (URL-sourced datasets)
 
@@ -466,8 +478,12 @@ end:
   seconds for the metadata — all GIL-bound, which is why two viewers used
   to slow each other down. `APP_SERVER_WORKERS` (→ uvicorn's
   `WEB_CONCURRENCY`, default 1; every in-process guard is already
-  cross-process safe; compose default 2) lets concurrent loads overlap at
-  ~1–2 GB RSS per worker.
+  cross-process safe) lets concurrent loads overlap at ~1–2 GB RSS per
+  worker. Only `docker-compose.base.yaml` (the proxy stack) and
+  `docker-compose.cloud.yaml` read it, defaulting to 2;
+  `docker-compose.prod-local.yaml` and `docker-compose.slim.yaml` start
+  uvicorn with an explicit `--workers 3`, which wins over the variable, and
+  the dev stack runs a single worker.
 - **Metadata is lazy.** `/metadata?fields=summary` returns every field
   WITHOUT values but with `count`, numeric `min`/`max`/`all_integers`,
   `unique_values` and a `sample` of ≤ `SAMPLE_SIZE` (200) values;
@@ -956,7 +972,7 @@ summary panel. Tests: `components/brand/mirror/__tests__/mapChrome.test.tsx`
 
 ### Local vs Cloud Deployments
 
-- **Local storage profile** (`make run dev`): Uses Docker PostgreSQL + MinIO, includes Ollama
+- **Local storage profile** (`make run dev`): Uses Docker PostgreSQL + the object-store container, includes Ollama
 - **Cloud storage profile** (`make run dev-cloud`): Uses GCP Cloud SQL + Cloud Storage
 - **Production profiles**: `local-prod` (test locally), `prod` (behind proxy), `cloud` (full GCP)
 
@@ -1132,7 +1148,7 @@ origin than the page adds its public origin(s) with `CORS_ORIGINS`
 
 ## Docker Compose Profiles
 
-- `local-storage`: PostgreSQL + MinIO + Ollama (default for dev)
+- `local-storage`: PostgreSQL + object store + Ollama (default for dev)
 - `cloud-storage`: Uses GCP Cloud SQL + Cloud Storage (for dev-cloud)
 
 Services are duplicated with `-cloud` suffix for cloud profile (e.g., `app-server` vs `app-server-cloud`).
@@ -1216,7 +1232,7 @@ The Electron app (`/electron-app`) runs all services natively on macOS without D
 
 Instead of Docker Compose, Electron manages native processes:
 - **PostgreSQL**: System-installed (Postgres.app or Homebrew), private data dir on port 5433
-- **MinIO**: Bundled binary, private data dir on port 9000
+- **Object store**: bundled Versity Gateway binary, private data dir on port 9000
 - **App Server**: uvicorn in a managed Python venv
 - **Processing Server**: Python in the same managed venv
 - **Client**: Pre-built Next.js standalone server
@@ -1230,7 +1246,7 @@ Instead of Docker Compose, Electron manages native processes:
 - `/electron-app/native/` - Service manager modules:
   - `service-manager.js` - Top-level orchestrator (startup/shutdown order)
   - `postgres-manager.js` - PostgreSQL pg_ctl wrapper
-  - `minio-manager.js` - MinIO binary lifecycle
+  - `object-store-manager.js` - Versity Gateway binary lifecycle (the bucket itself is prepared by `shared/storage/bootstrap.py`)
   - `python-manager.js` - Venv creation, app-server and processing-server spawning
   - `client-manager.js` - Next.js standalone server
   - `port-registry.js` - Dynamic port allocation (scans upward from preferred defaults if a port is busy)
@@ -1256,8 +1272,8 @@ cd electron-app && npm start
 ```bash
 cd electron-app
 
-# 1. Download MinIO binary
-./scripts/download-binaries.sh minio
+# 1. Download the object store (Versity Gateway) and Ollama
+./scripts/download-binaries.sh object-store
 ./scripts/download-binaries.sh ollama
 
 # 2. Build the Next.js client (runs automatically via prebuild:mac)
@@ -1281,7 +1297,7 @@ Every binary the DMG bundles is listed with its license and source location
 in `electron-app/THIRD-PARTY-NOTICES.md`, which ships inside the app and is
 pinned to `scripts/download-binaries.sh` by
 `test/third-party-notices.test.js` — change a pin there and update the notices
-in the same commit. MinIO and `mc` are AGPL-3.0, `libreadline` is GPL-3.0 and
+in the same commit. `libreadline` is GPL-3.0 and
 `libintl` is LGPL-2.1, so publishing a DMG is redistribution of copyleft
 software; `NOTICE` at the repository root covers the rest of the tree.
 
@@ -1309,7 +1325,7 @@ spctl -a -vv "dist/mac-arm64/Latent Lab.app"               # accepted, source=No
 ```
 
 Notarization uploads the app to Apple and waits (typically 1–10 min).
-The bundled binaries (PostgreSQL, MinIO, Ollama, uv) are re-signed with
+The bundled binaries (PostgreSQL, Versity Gateway, Ollama, uv) are re-signed with
 the discovered identity during the build; if Apple rejects a submission,
 `xcrun notarytool log <submission-id>` names the offending file.
 
@@ -1339,7 +1355,7 @@ a not-yet-published object renders "Download coming soon", never a 404. Unit tes
 Uses `env.electron.template`. Key differences from Docker templates:
 - `DB_PORT=5433` (private port to avoid conflicts)
 - `DB_HOST=localhost` (not `postgres` Docker service name)
-- `STORAGE_HOST=localhost:9000` (not `minio` Docker service name)
+- `STORAGE_HOST=localhost:9000` (not the `object-store` Docker service name)
 - `OLLAMA_BASE_URL=http://localhost:11434` (not `ollama` Docker service name)
 
 ### Why No Docker?
@@ -1371,12 +1387,16 @@ The packaged desktop app targets end users who may not have Docker installed. Ru
   run on pushes to the default branch and, on PRs, only when
   `electron-app/**` changed or the PR carries the `build-dmg` label (repo
   variable `DMG_BUILDS=off` disables them); the `changes` job plans the
-  matrix. Locally: `pnpm build` then
+  matrix — both apps, except that a push skips filescape when the release
+  channel below is on, because that workflow builds it. Locally: `pnpm
+  build` then
   `scripts/smoke-surface.sh <app> <surface>` from `client/`.
   `release-filescape.yml` is an optional filescape release channel and is
-  **opt-in in this repository**: it stays off until a release bucket is
-  provisioned and the channel is switched on with the `FILESCAPE_RELEASES`
-  repository variable (the one-time setup is in the workflow header). When
+  **opt-in in this repository**: the job is skipped unless the repository
+  variable `FILESCAPE_RELEASES` is `on`, which should happen only after a
+  release bucket is provisioned and `FILESCAPE_DMG_URL` in
+  `env.filescape.template` points at it (the one-time setup is in the
+  workflow header). When
   enabled, a push to the default branch whose paths intersect what the DMG
   contains (mirrors the `files` filter in `electron-app/package.json`)
   packages `filescape.app` on `macos-15`, signs + notarizes when the

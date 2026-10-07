@@ -1,4 +1,4 @@
-.PHONY: run down logs db env help dev prod local-prod cloud client-dev electron-dev create-migration migrate init reset run-parser stop-parser test test-infra test-api test-e2e test-all tenant user promote demote encryption rotate backfill-author-chunks backfill-trajectory-alignment migrate-v2 render-arch
+.PHONY: run down logs db env help dev prod local-prod cloud client-dev electron-dev create-migration migrate init reset run-parser stop-parser test test-unit test-db test-mirror test-client test-all tenant user promote demote encryption rotate backfill-author-chunks backfill-trajectory-alignment migrate-v2 render-arch
 
 # Default target
 help:
@@ -11,7 +11,7 @@ help:
 	@echo "  logs <env>           - View logs for environment"
 	@echo ""
 	@echo "Development modes:"
-	@echo "  make run dev         - Development with local PostgreSQL + MinIO (Docker)"
+	@echo "  make run dev         - Development with local PostgreSQL + object store (Docker)"
 	@echo "  make run dev-cloud   - Development with cloud PostgreSQL + GCP Storage (Docker)"
 	@echo "  make run electron-dev - Electron development (native, no Docker)"
 	@echo ""
@@ -36,11 +36,12 @@ help:
 	@echo "  db reset                        - Reset database and run migrations"
 	@echo ""
 	@echo "Testing commands:"
-	@echo "  test infra           - Layer 1: Infrastructure (Docker, DB, MinIO)"
-	@echo "  test api             - Layer 2: API tests (auth, CRUD, upload, search)"
-	@echo "  test e2e             - Layer 3: Playwright browser tests"
-	@echo "  test all             - All layers (stop on first failure)"
-	@echo "  test-infra / test-api / test-e2e / test-all  - Direct targets"
+	@echo "  test                 - pytest -m 'not live' (no database needed)"
+	@echo "  test database        - TEST_DATABASE_URL-gated suites, one process per file (needs pgvector Postgres)"
+	@echo "  test mirror          - Algorithmic Mirror door suites (missing deps fail, not skip)"
+	@echo "  test client          - client type-check, ESLint and vitest"
+	@echo "  test all             - all of the above"
+	@echo "  test-unit / test-db / test-mirror / test-client / test-all  - Direct targets"
 	@echo ""
 	@echo "More examples:"
 	@echo "  make env cloud                   - Generate cloud .env"
@@ -464,50 +465,57 @@ stop-parser:
 # ============================================
 # Testing
 # ============================================
+# The Python suites are plain pytest (tests/README.md lists what to pip
+# install). CI runs them as .github/workflows/tests.yml and
+# mirror-upload.yml; these targets run the same commands locally.
+#
+#   make test            # pytest -m "not live": everything that needs no database
+#   make test database   # the TEST_DATABASE_URL-gated suites. They SKIP silently
+#                        # without a database, and each module drops/creates a
+#                        # shared schema, so this runs ONE pytest process per file.
+#   make test mirror     # the Algorithmic Mirror door suites; a missing
+#                        # dependency fails the run instead of skipping it
+#   make test client     # client type-check, ESLint and vitest
+#   make test all        # all of the above
+#
+# The database suites need a pgvector Postgres. The default URL matches:
+#   docker run -d --name latentlab-test-pg -e POSTGRES_PASSWORD=postgres \
+#     -p 55432:5432 pgvector/pgvector:pg15
+TEST_DATABASE_URL ?= postgresql+pg8000://postgres:postgres@localhost:55432/postgres
+PYTEST ?= pytest
 
-test-infra:
-	@echo "Running Layer 1: Infrastructure tests..."
-	@pytest tests/layer1_infrastructure -v
+test-unit:
+	@$(PYTEST) -m "not live" --tb=short -ra
 
-test-api:
-	@echo "Running Layer 2: API tests..."
-	@pytest tests/layer2_api -v --timeout=600
+test-db:
+	@status=0; \
+	for f in $$(grep -l TEST_DATABASE_URL tests/*.py | grep -v conftest.py | sort); do \
+		echo "=== $$f"; \
+		DB_LOCAL=true AUTH_SECRET=$${AUTH_SECRET:-local-test-secret} \
+			TEST_DATABASE_URL="$(TEST_DATABASE_URL)" \
+			$(PYTEST) "$$f" -m "not live" --tb=short -ra || status=1; \
+	done; \
+	exit $$status
 
-test-e2e:
-	@echo "Running Layer 3: E2E Playwright tests..."
-	@pytest tests/layer3_e2e -v --timeout=600
+test-mirror:
+	@LATENTLAB_REQUIRE_MIRROR_TESTS=1 DB_LOCAL=true AUTH_SECRET=$${AUTH_SECRET:-local-test-secret} \
+		$(PYTEST) tests/test_mirror_upload.py tests/test_mirror_preprocessing_progress.py -m "not live" --tb=short -ra
 
-test-all:
-	@echo "Running all tests (stop on first failure)..."
-	@pytest tests/ -v --timeout=600 -x --html=tests/report.html --self-contained-html
+test-client:
+	@cd client && pnpm type-check && pnpm exec eslint 'src/**/*.{js,jsx,ts,tsx}' && pnpm test
+
+test-all: test-unit test-db test-mirror test-client
 
 test:
-	@if [ "$(filter-out $@,$(MAKECMDGOALS))" = "infra" ]; then \
-		echo "Running Layer 1: Infrastructure tests..."; \
-		pytest tests/layer1_infrastructure -v; \
-	elif [ "$(filter-out $@,$(MAKECMDGOALS))" = "api" ]; then \
-		echo "Running Layer 2: API tests..."; \
-		pytest tests/layer2_api -v --timeout=600; \
-	elif [ "$(filter-out $@,$(MAKECMDGOALS))" = "e2e" ]; then \
-		echo "Running Layer 3: E2E Playwright tests..."; \
-		pytest tests/layer3_e2e -v --timeout=600; \
-	elif [ "$(filter-out $@,$(MAKECMDGOALS))" = "all" ]; then \
-		echo "Running all tests (stop on first failure)..."; \
-		pytest tests/ -v --timeout=600 -x --html=tests/report.html --self-contained-html; \
-	else \
-		echo "Usage: make test <layer>"; \
-		echo "  make test infra    # Layer 1: Infrastructure (Docker, DB, MinIO)"; \
-		echo "  make test api      # Layer 2: API tests (auth, CRUD, upload, search)"; \
-		echo "  make test e2e      # Layer 3: Playwright browser tests"; \
-		echo "  make test all      # All layers (stop on first failure)"; \
-		echo ""; \
-		echo "Or use direct targets:"; \
-		echo "  make test-infra    # Same as 'make test infra'"; \
-		echo "  make test-api      # Same as 'make test api'"; \
-		echo "  make test-e2e      # Same as 'make test e2e'"; \
-		echo "  make test-all      # Same as 'make test all'"; \
-	fi
+	@case "$(filter-out $@,$(MAKECMDGOALS))" in \
+		""|unit) $(MAKE) --no-print-directory test-unit ;; \
+		database) $(MAKE) --no-print-directory test-db ;; \
+		mirror) $(MAKE) --no-print-directory test-mirror ;; \
+		client) $(MAKE) --no-print-directory test-client ;; \
+		all) $(MAKE) --no-print-directory test-all ;; \
+		*) echo "Usage: make test [unit|database|mirror|client|all]"; exit 2 ;; \
+	esac
 
 # Catch-all for test subcommands
-infra api e2e all:
+unit database mirror client all:
 	@:

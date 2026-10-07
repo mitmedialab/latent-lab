@@ -32,7 +32,14 @@ Python tests for the shared library and processing server. Uses `pytest`.
 | `test_data_stream_endpoint.py` | `/dataset/slug/{slug}/data?sort=stream` + `/data/bounds` against the real app on Postgres (reuses `test_app_server_auth`'s world): `stream_max` / `median_x,y` / `overview_clusters`, a concurrent-safe range walk that index-pairs with the overview, `fields=map`, legacy `offset` paging unchanged, gzip on JSON bodies, ACL on the new params, v2 bounds; parity of the PostgreSQL-built documents (`get_stream_page_map_json`, `get_metadata_fields_json`) with their Python counterparts over awkward metadata shapes; the `MAX_UNIQUE_VALUES` cap (`unique_count`, `unique_values_truncated`) in the summary, single-field and full views. |
 | `test_metadata_summary.py` | The summary / single-field views of the metadata document (`app_server/metadata_summary.py`): numeric stats + sample, capped samples, categorical unique values and the `MAX_UNIQUE_VALUES` cap with its true `unique_count`, empty fields, `pick_field`, the query-param mode resolution. |
 | `test_processing_server_recovery.py` | Processing-server liveness: a dead main loop exits for a Docker restart instead of waiting forever on a wedged build (never under Electron), the bounded `wait_for_completion`, the `LATENTLAB_MAX_CONCURRENT_DATASETS` poller cap, Mirror builds `processing` from enrichment on and `error` (not `pending`) on failure — and that every other door's success / failure / incremental / pre-build-retry outcome is unchanged. SQLite-backed, real `Dataset` model. |
-| `test_storage_upload_csv.py` | `upload_csv` stores GCS objects with `Cache-Control: no-store` (a read right after an overwrite can return the cached old version from a publicly readable bucket); MinIO uploads unchanged. |
+| `test_storage_upload_csv.py` | `upload_csv` stores GCS objects with `Cache-Control: no-store` (a read right after an overwrite can return the cached old version from a publicly readable bucket); S3 uploads unchanged. |
+| `test_storage_bootstrap.py` | `shared/storage/bootstrap.py` (ADR-076) — the bucket + anonymous-`GetObject` policy every self-hosted service applies at start-up: idempotent, a no-op on GCS, `s3` as a synonym for the `minio` client path, and the `LATENTLAB_OBJECT_STORE_WAIT` contract (no wait → one logged attempt; a wait → retry, then raise). Fake client, no network. |
+| `test_object_store_live.py` | `shared.storage` end to end against a REAL S3-compatible store — every `operations.py` call, multipart-sized and non-ASCII keys, and the anonymous GET browsers make on `generate_public_url` links (reads allowed, listing and writes 403). Skips without `TEST_S3_ENDPOINT`; CI's `object-store` job runs it against a `versity/versitygw` service container. |
+| `test_mirror_preprocessing_progress.py` | Algorithmic Mirror preprocessing on the processing server — the Enrich and Harmonise stages report monotonic progress, never block the event loop, batch the chat calls, stop rewriting when a provider rejects every row, and hand their rows to the pipeline in memory (`preloaded_rows`). The per-platform network pipelines are stubbed. |
+| `test_ingest_memory.py` | Memory-bounded embedding loading for the legacy pipeline — `get_object_embedding_matrix` streams one float32 matrix with the same row set, order and validation the DataFrame path gave UMAP and clustering; with `TEST_DATABASE_URL`, every whole-dataset read is keyset-paged (`_iter_object_pages`) rather than one statement. |
+| `test_embedding_pair_resolution.py` | `resolve_embedding_space` — the embedding provider/model PAIR is resolved as a pair across the dataset and deployment tiers, an incompatible pair raises `EmbeddingConfigError` with an actionable message, and the settings endpoints refuse one. |
+| `test_generate_records.py` | `shared/generate/records` — a JSON / XML / CSV response becomes one item per record (found where APIs usually put it, or at `records_path`), nested values flatten to dotted field names, pagination hints are surfaced. Pure functions: no network, no database. |
+| `test_generate_web_fetch.py` | The Generate `web_fetch` collector over canned HTTP — one item per record for API responses, `max_pages` pagination, every skipped URL counted with a classified reason, fall-through to the next resolved address, and `CapReached` propagating. The SSRF resolver is stubbed; no DNS, no network. |
 | `conftest.py` | Stubs out `processing_server.utils.data` so tests don't need Google Cloud / PyMuPDF / Docling installed. |
 
 ## Running the tests
@@ -49,6 +56,13 @@ pytest -m live                      # live tests only
 pytest -m "not live"                # skip live tests (default CI behaviour)
 pytest tests/test_embedding_routing.py -v
 ```
+
+`make test` runs `pytest -m "not live"`; `make test database`, `make test
+mirror` and `make test client` run the other suites described below and in
+`CONTRIBUTING.md`.
+
+This table lists the suites whose scope is not obvious from the file name;
+every other `test_*.py` opens with a docstring saying what it pins.
 
 ### Database-backed suites
 
@@ -69,6 +83,7 @@ pip install fastapi python-multipart email-validator bcrypt gspread \
 export TEST_DATABASE_URL=postgresql+pg8000://postgres:postgres@localhost:55432/postgres
 export DB_LOCAL=true AUTH_SECRET=local-test-secret
 pytest tests/test_redesign_p1.py                # one file at a time
+make test database                              # every gated file, one process each
 ```
 
 Run these **one file per pytest process**. Each module owns the schema it

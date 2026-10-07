@@ -9,10 +9,10 @@
     "start": "electron .",
     "test": "node --test 'test/**/*.test.js'",
     "build:mac": "electron-builder --mac dmg",
-    "prebuild:mac": "bash scripts/download-binaries.sh minio && bash scripts/download-binaries.sh ollama && bash scripts/download-binaries.sh uv && bash scripts/download-binaries.sh pgsql && bash scripts/build-client.sh",
+    "prebuild:mac": "bash scripts/download-binaries.sh object-store && bash scripts/download-binaries.sh ollama && bash scripts/download-binaries.sh uv && bash scripts/download-binaries.sh pgsql && bash scripts/build-client.sh",
     "build:icons": "node scripts/build-icons.js",
     "build:mac:filescape": "electron-builder --mac dmg -c.appId=com.filescape.app -c.productName=filescape -c.mac.icon=build/icons/filescape.icns -c.extraMetadata.brand=filescape",
-    "prebuild:mac:filescape": "bash scripts/download-binaries.sh minio && bash scripts/download-binaries.sh ollama && bash scripts/download-binaries.sh uv && bash scripts/download-binaries.sh pgsql && LATENTLAB_APP=filescape bash scripts/build-client.sh && node scripts/build-icons.js --brand filescape"
+    "prebuild:mac:filescape": "bash scripts/download-binaries.sh object-store && bash scripts/download-binaries.sh ollama && bash scripts/download-binaries.sh uv && bash scripts/download-binaries.sh pgsql && LATENTLAB_APP=filescape bash scripts/build-client.sh && node scripts/build-icons.js --brand filescape"
   },
   "dependencies": {},
   "devDependencies": {
