@@ -496,7 +496,7 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                 className: `${styles.tile} ${styles.errorTile}`,
                 clickable: false,
                 tooltip:
-                    'There was an error processing this dataset, please try again or email team@latentlab.ai.',
+                    'There was an error processing this dataset, please try again or email viral-grads@media.mit.edu.',
             };
         }
         // Mid-delete (the server marks 'deleting' before the cascade). Not

@@ -8,7 +8,7 @@ interface LimitBannerProps {
   className?: string;
 }
 
-const CONTACT_EMAIL = 'team@latentlab.ai';
+const CONTACT_EMAIL = 'viral-grads@media.mit.edu';
 
 
 export function LimitBanner({ className }: LimitBannerProps) {
