@@ -529,6 +529,13 @@ def main() -> None:
             pass
         return
 
+    # Self-hosted object store: bucket + public-read policy (no-op on GCS);
+    # the collectors write dataset content there. Waits
+    # LATENTLAB_OBJECT_STORE_WAIT seconds for a store that is still starting.
+    from shared.storage.bootstrap import ensure_bucket
+
+    ensure_bucket()
+
     if not _wait_for_database():
         sys.exit(1)
 

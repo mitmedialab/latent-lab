@@ -92,14 +92,17 @@ This document catalogues the key architectural decisions made in Latent Lab. Eac
 |-----|-------|--------|
 | [ADR-012](adr-012-postgresql-json-embeddings.md) | PostgreSQL with JSON Embeddings (no vector DB) | Accepted |
 | [ADR-013](adr-013-sqlalchemy-alembic.md) | SQLAlchemy 2.0 ORM + Alembic Migrations | Accepted |
-| [ADR-014](adr-014-object-storage-abstraction.md) | Object Storage Abstraction (MinIO / GCP) | Accepted |
+| [ADR-014](adr-014-object-storage-abstraction.md) | Object Storage Abstraction (S3-compatible / GCP) | Accepted |
 | [ADR-015](adr-015-flat-text-chunks-sister-index.md) | Flat Text Chunks with Sister Index | Accepted |
+| [ADR-076](adr-076-object-store-versity-gateway.md) | Versity Gateway as the Self-hosted Object Store | Accepted |
 
 **ADR-012: PostgreSQL with JSON Embeddings (no vector DB)** — Store raw embedding vectors as JSON arrays in PostgreSQL rather than using a dedicated vector database. In-memory cosine similarity via sklearn is adequate for target dataset sizes (~15,000 rows per dataset).
 
 **ADR-013: SQLAlchemy 2.0 ORM + Alembic Migrations** — Use SQLAlchemy 2.0 with pg8000 pure-Python driver (no C compilation in Docker) and Alembic for schema migrations. Connection pooling configured with pre-ping and recycling.
 
-**ADR-014: Object Storage Abstraction (MinIO / GCP)** — Abstract object storage behind a `StorageConnector` supporting MinIO (local dev, S3-compatible) and Google Cloud Storage (production). Switched via environment variable.
+**ADR-014: Object Storage Abstraction (S3-compatible / GCP)** — Abstract object storage behind a `StorageConnector` supporting any S3-compatible store through the MinIO SDK (`OBJECT_STORAGE_TYPE=minio`; the bundled server is Versity Gateway since ADR-076) and Google Cloud Storage (production). Switched via environment variable.
+
+**ADR-076: Versity Gateway as the Self-hosted Object Store** — MinIO's community edition was archived upstream and its binaries and images withdrawn, so the Docker stacks and the desktop app run Versity Gateway (Apache-2.0) instead: an S3 server over a plain directory, pinned by version in compose and by version + sha256 in the DMG download script. `shared/storage/bootstrap.py` creates the bucket and its anonymous-read policy from every service at start-up, replacing the `mc` helper container. Existing MinIO data is copied through S3 with `scripts/migrate-object-store.py`.
 
 **ADR-015: Flat Text Chunks with Sister Index** — Store long documents as multiple sibling `Object` records sharing a `sisters` field. Chunking preserves semantic granularity for embedding and similarity search while allowing full document reassembly in the UI.
 

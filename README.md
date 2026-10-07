@@ -20,12 +20,12 @@ Reading the diagram: solid lines are REST/HTTP, dashed is the bidirectional WebS
 
 ### Two embodiments, six run modes
 
-Docker Compose and the Electron desktop app run the exact same application code — only the orchestration layer swaps. GCS and Cloud SQL are the shipped cloud-compose defaults, not requirements: object storage speaks S3 to any compatible bucket (AWS, R2, MinIO, …) or GCS natively, and the database engine connects to any hosted PostgreSQL via host/port. The v2 job workers are OS processes spawned *inside* the processing server — never a compose service.
+Docker Compose and the Electron desktop app run the exact same application code — only the orchestration layer swaps. GCS and Cloud SQL are the shipped cloud-compose defaults, not requirements: object storage speaks S3 to any compatible bucket (AWS, R2, the bundled Versity Gateway, …) or GCS natively, and the database engine connects to any hosted PostgreSQL via host/port. The v2 job workers are OS processes spawned *inside* the processing server — never a compose service.
 
 | Service | dev | dev-cloud | local-prod | prod (proxy) | cloud | Electron .dmg |
 |---|---|---|---|---|---|---|
 | **PostgreSQL** | **container** :5432 | managed PG | **container** | **container** | managed PG | **native** :5433 · bundled-first |
-| **Object storage** | MinIO :9000 | cloud bucket | MinIO | MinIO | cloud bucket | **native** MinIO · bundled |
+| **Object storage** | Versity Gateway :9000 | cloud bucket | Versity Gateway | Versity Gateway | cloud bucket | **native** Versity Gateway · bundled |
 | **Ollama** | container :11434 | **container — still in** | container | container | — external URL only | native · if provider=ollama |
 | **App server** | container :8000 | container | container | container | container | uvicorn · managed venv |
 | **Processing server** | container :8765/:8766 | container | container | container | container | python · same venv |
@@ -226,19 +226,19 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 ### Development (`make env dev` + `make run dev`)
 - **Purpose**: Local development with hot-reloading
-- **Infrastructure**: Local PostgreSQL + MinIO containers
+- **Infrastructure**: Local PostgreSQL + object-store (Versity Gateway) containers
 - **Client**: Run separately
 - **Features**: Live code reloading, development tools
 
 ### Local Production (`make env local-prod` + `make run local-prod`)
 - **Purpose**: Test production builds locally
-- **Infrastructure**: PostgreSQL + MinIO containers
+- **Infrastructure**: PostgreSQL + object-store (Versity Gateway) containers
 - **Client**: Production build with direct localhost access
 - **Access**: Direct URLs (localhost:3000, localhost:8000, etc.)
 
 ### Proxy Deployment (`make env prod` + `make run prod`)
 - **Purpose**: Production deployment behind external proxy
-- **Infrastructure**: PostgreSQL + MinIO containers
+- **Infrastructure**: PostgreSQL + object-store (Versity Gateway) containers
 - **Client**: Production build with relative URLs
 - **Setup**: Requires external NGINX/Apache configuration
 - **Access**: Public domain through proxy
@@ -277,10 +277,11 @@ DB_NAME=your-database
 
 ### Storage Configuration
 ```bash
-# Local and proxy deployments (MinIO)
+# Local and proxy deployments (the bundled S3-compatible store, Versity Gateway;
+# OBJECT_STORAGE_TYPE=minio names the client code path — the MinIO SDK)
 OBJECT_STORAGE_TYPE=minio
 STORAGE_NAME=latent-lab-dataset-bucket
-STORAGE_HOST=minio:9000
+STORAGE_HOST=object-store:9000
 STORAGE_USER=minioadmin
 STORAGE_PASSWORD=minioadmin
 
@@ -669,15 +670,39 @@ docker-compose -f docker-compose.cloud.yaml exec processing-server python remove
 - `make env client-dev` - Generate client environment file
 - `make run client-dev` - Start client development server (pnpm dev)
 
+### Testing Commands
+- `make test` - Python tests that need no database (`pytest -m "not live"`)
+- `make test database` - Database-backed suites, one process per file (needs a pgvector Postgres)
+- `make test mirror` - Algorithmic Mirror upload suites
+- `make test client` - Client type-check, ESLint and vitest
+- `make test all` - All of the above
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the dependencies each one needs.
+
 ## Additional Documentation
 
 - [Architecture Diagram](docs/architecture-diagram.html) - Interactive system overview (rendered figures at the [top of this README](#architecture); print PDF at [`docs/architecture-figure.pdf`](docs/architecture-figure.pdf))
 - [Data sources & third-party terms](docs/third-party-terms.md) - What the Algorithmic Mirror enrichment and the Generate collectors call, and what those providers' terms ask of an operator
 - [Third-party notices (desktop app)](electron-app/THIRD-PARTY-NOTICES.md) and [`NOTICE`](NOTICE) - Bundled and vendored software, with licenses and source locations
 
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the
+checks to run before opening a pull request, and the workflows that are easy to
+miss: the per-brand client builds, the database-backed test suites and the
+Algorithmic Mirror suites. Please report security problems privately, as
+described in [SECURITY.md](SECURITY.md).
+
 ## Credits
 
 Latent Lab is the work of many people. See [CONTRIBUTORS.md](CONTRIBUTORS.md).
+
+## License
+
+Latent Lab is released under the [MIT License](LICENSE). That license covers
+Latent Lab's own code; the third-party software it depends on, vendors or
+bundles stays under its own licenses, listed in
+[Third-Party Components](#third-party-components) below and in [`NOTICE`](NOTICE).
 
 ## Third-Party Components
 
@@ -712,8 +737,7 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 |---|---|---|
 | [PostgreSQL](https://github.com/postgres/postgres) | Primary datastore for datasets, objects, topics, reducers and auth | PostgreSQL |
 | [pgvector](https://github.com/pgvector/pgvector) | `vector` column type and ANN indexes for the v2 embedding plane | PostgreSQL |
-| [MinIO](https://github.com/minio/minio) | S3-compatible object storage for uploads, thumbnails and embeddings (local, prod and Electron) | **AGPL-3.0** |
-| [MinIO Client (`mc`)](https://github.com/minio/mc) | One-shot bucket creation and public-policy setup at startup | **AGPL-3.0** |
+| [Versity Gateway](https://github.com/versity/versitygw) | S3-compatible object store for uploads, thumbnails and embeddings (local, prod and Electron); objects are plain files on disk | Apache-2.0 |
 | [Ollama](https://github.com/ollama/ollama) | Local chat, embedding and vision model server on port 11434 | MIT |
 | [Docker / Moby](https://github.com/moby/moby) | Container runtime for all six Compose deployment modes | Apache-2.0 |
 | [Python](https://github.com/python/cpython) | Runtime for the app server, processing server and OCR parser | PSF-2.0 |
@@ -765,7 +789,7 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [lap](https://github.com/gatagat/lap) | Jonker-Volgenant assignment behind the /lapjv grid-snap layout endpoint | BSD-2-Clause |
 | [lxml](https://github.com/lxml/lxml) | XML parsing in vendored docling's DOCX/JATS/METS document backends | BSD-3-Clause |
 | [mcp](https://github.com/modelcontextprotocol/python-sdk) | Anthropic MCP SDK serving latentlab's stdio agent tool server | MIT |
-| [minio](https://github.com/minio/minio-py) | S3 client for the MinIO object store holding uploads, thumbnails, embeddings | Apache-2.0 |
+| [minio](https://github.com/minio/minio-py) | S3 client for the self-hosted object store holding uploads, thumbnails, embeddings | Apache-2.0 |
 | [mlx](https://github.com/ml-explore/mlx) | Apple-silicon GPU array backend for the native macOS parser's VLM captioning | MIT |
 | [mlx-vlm](https://github.com/Blaizzy/mlx-vlm) | Local Apple-Silicon vision-language captioning of images and PDF pages | MIT |
 | [notion-client](https://github.com/ramnes/notion-sdk-py) | Creates Notion pages from the /email-to-notion endpoint | MIT |
@@ -813,7 +837,7 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [tqdm](https://github.com/tqdm/tqdm) | Progress bars for pipeline loops: embedding, topics, dates, dataset removal | MPL-2.0 AND MIT |
 | [transformers](https://github.com/huggingface/transformers) | Loads HF CLIP/SigLIP2/nomic-vision models and AutoTokenizer for Ollama chunking | Apache 2.0 License |
 | [umap-learn](https://github.com/lmcinnes/umap) | UMAP reduction producing the 2D/3D embedding map coordinates | MIT |
-| [urllib3](https://github.com/urllib3/urllib3) | Pooled retrying HTTP transport injected into the MinIO storage client | MIT |
+| [urllib3](https://github.com/urllib3/urllib3) | Pooled retrying HTTP transport injected into the S3 storage client | MIT |
 | [uvicorn](https://github.com/Kludex/uvicorn) | ASGI server running app-server, processing-server HTTP API, and OCR parser | BSD-3-Clause |
 | [watchdog](https://github.com/gorakhargosh/watchdog) | Filesystem observer powering live_folder dataset auto-sync watchers | Apache-2.0 |
 | [websockets](https://github.com/python-websockets/websockets) | Processing server's port-8765 progress socket; app server connects as client | BSD-3-Clause |
@@ -955,8 +979,12 @@ Licenses reflect the **pinned** version of each package, which is not always the
 same as the current release. Most of the tree is MIT, Apache-2.0 or BSD-3-Clause;
 the exceptions worth tracking:
 
-- **MinIO server and client are AGPL-3.0** — shipped as container images in the
-  dev, local-prod, prod and slim modes, and as binaries inside the macOS `.dmg`.
+- **The bundled object store is [Versity Gateway](https://github.com/versity/versitygw)
+  (Apache-2.0)** — a container image in the dev, local-prod, prod and slim
+  modes and a binary inside the macOS `.dmg`. It replaced MinIO, whose
+  community edition was archived upstream and whose binaries and images are no
+  longer published; see ADR-076 and the migration notes in
+  `docs/deployment-runbook.md`.
 - **[PyMuPDF](https://github.com/pymupdf/PyMuPDF) is AGPL-3.0 or an Artifex
   commercial license** — it is a dependency of the optional OCR parser service
   only, where it covers two cases PDFium does not (see "Licensing: PyMuPDF" in

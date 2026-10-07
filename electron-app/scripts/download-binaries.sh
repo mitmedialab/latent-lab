@@ -1,13 +1,13 @@
 #!/bin/bash
 # ============================================
-# Download MinIO and PostgreSQL binaries for Electron packaging
+# Download the object store, Ollama, uv and PostgreSQL for Electron packaging
 # ============================================
 # Downloads platform-specific binaries into electron-app/bin/ for bundling
 # into the macOS .app package.
 #
 # Usage:
-#   ./download-binaries.sh          # Download all binaries
-#   ./download-binaries.sh minio    # Download MinIO only
+#   ./download-binaries.sh               # Download all binaries
+#   ./download-binaries.sh object-store  # Download Versity Gateway only
 #   ./download-binaries.sh uv       # Download uv only
 #   ./download-binaries.sh pgsql    # Download PostgreSQL only
 # ============================================
@@ -19,23 +19,40 @@ BIN_DIR="$SCRIPT_DIR/../bin"
 
 ARCH=$(uname -m)
 if [ "$ARCH" = "arm64" ]; then
-  MINIO_ARCH="darwin-arm64"
+  VGW_ARCH="Darwin_arm64"
 else
-  MINIO_ARCH="darwin-amd64"
+  VGW_ARCH="Darwin_x86_64"
 fi
 
 mkdir -p "$BIN_DIR"
 
-download_minio() {
-  echo "Downloading MinIO server for $MINIO_ARCH..."
-  curl -fSL "https://dl.min.io/server/minio/release/${MINIO_ARCH}/minio" -o "$BIN_DIR/minio"
-  chmod +x "$BIN_DIR/minio"
-  echo "  -> $BIN_DIR/minio"
+download_object_store() {
+  # Versity Gateway (Apache-2.0): the S3-compatible object store the app
+  # bundles. One static binary; objects are plain files under the data dir.
+  # Pinned by version and by the sha256 from the release's checksums.txt.
+  local VGW_VERSION="${VGW_VERSION:-v1.8.0}"
+  local sha256
+  case "$VGW_ARCH" in
+    Darwin_arm64)  sha256="4953096f65a9c0d62ab184fb6b2ba7c2435229205cf00a56cb62cd4bf6b216ca" ;;
+    Darwin_x86_64) sha256="104bd978e80ef0173554cfd8630ccc5bac24b00da440510b60365a3b6b6ab134" ;;
+  esac
+  local tgz="/tmp/versitygw_${VGW_VERSION}_${VGW_ARCH}.tar.gz"
+  local url="https://github.com/versity/versitygw/releases/download/${VGW_VERSION}/versitygw_${VGW_VERSION}_${VGW_ARCH}.tar.gz"
 
-  echo "Downloading MinIO client (mc) for $MINIO_ARCH..."
-  curl -fSL "https://dl.min.io/client/mc/release/${MINIO_ARCH}/mc" -o "$BIN_DIR/mc"
-  chmod +x "$BIN_DIR/mc"
-  echo "  -> $BIN_DIR/mc"
+  echo "Downloading Versity Gateway ${VGW_VERSION} for ${VGW_ARCH}..."
+  curl -fSL "$url" -o "$tgz"
+  echo "${sha256}  ${tgz}" | shasum -a 256 -c - >/dev/null || {
+    echo "ERROR: checksum mismatch for $url" >&2; rm -f "$tgz"; exit 1; }
+  local extract="/tmp/versitygw_${VGW_ARCH}"
+  rm -rf "$extract"; mkdir -p "$extract"
+  tar -xzf "$tgz" -C "$extract"
+  # The tarball unpacks to versitygw_<version>_<arch>/{versitygw,LICENSE,NOTICE,README.md}.
+  mv "$extract"/versitygw_*/versitygw "$BIN_DIR/versitygw"
+  mv "$extract"/versitygw_*/LICENSE "$BIN_DIR/versitygw.LICENSE"
+  mv "$extract"/versitygw_*/NOTICE "$BIN_DIR/versitygw.NOTICE"
+  rm -rf "$extract" "$tgz"
+  chmod +x "$BIN_DIR/versitygw"
+  echo "  -> $BIN_DIR/versitygw ($("$BIN_DIR/versitygw" --version 2>/dev/null | head -1))"
 }
 
 download_ollama() {
@@ -429,8 +446,8 @@ if modified:
 }
 
 case "${1:-all}" in
-  minio)
-    download_minio
+  object-store)
+    download_object_store
     ;;
   ollama)
     download_ollama
@@ -442,13 +459,13 @@ case "${1:-all}" in
     download_pgsql
     ;;
   all)
-    download_minio
+    download_object_store
     download_ollama
     download_uv
     download_pgsql
     ;;
   *)
-    echo "Usage: $0 [minio|ollama|uv|pgsql|all]"
+    echo "Usage: $0 [object-store|ollama|uv|pgsql|all]"
     exit 1
     ;;
 esac

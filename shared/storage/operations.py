@@ -22,10 +22,10 @@ def delete_file(source_file_name: str) -> bool:
             client = get_storage_client()
             bucket_name = get_bucket_name()
             client.remove_object(bucket_name, source_file_name)
-            logger.info(f"Deleted MinIO file: {source_file_name}")
+            logger.info(f"Deleted object store file: {source_file_name}")
             return True
         except Exception as e:
-            logger.error(f"Failed to delete MinIO file {source_file_name}: {e}")
+            logger.error(f"Failed to delete object store file {source_file_name}: {e}")
             return False
             
     elif storage_type == 'gcp':
@@ -60,10 +60,10 @@ def list_files_in_folder(folder_name: str) -> List[str]:
             
             # Filter out the directory itself and get only file paths
             files = [obj.object_name for obj in objects if obj.object_name != folder_name]
-            logger.info(f"Found {len(files)} files in MinIO folder: {folder_name}")
+            logger.info(f"Found {len(files)} files in object store folder: {folder_name}")
             return files
         except Exception as e:
-            logger.error(f"Failed to list MinIO files in {folder_name}: {e}")
+            logger.error(f"Failed to list object store files in {folder_name}: {e}")
             return []
             
     elif storage_type == 'gcp':
@@ -104,7 +104,7 @@ def get_file_with_metadata(source_file_name: str, folder_path: Optional[str] = N
                 "size": obj_stat.size if obj_stat else None,
             }
         except Exception as e:
-            logger.error(f"Failed to get MinIO file with metadata {source_file_name}: {e}")
+            logger.error(f"Failed to get object store file with metadata {source_file_name}: {e}")
             raise
             
     elif storage_type == 'gcp':
@@ -147,10 +147,10 @@ def file_exists(source_file_name: str) -> bool:
             return True
         except S3Error as e:
             if e.code != 'NoSuchKey':
-                logger.error(f"MinIO error checking file existence {source_file_name}: {e}")
+                logger.error(f"S3 error checking file existence {source_file_name}: {e}")
             return False
         except Exception as e:
-            logger.error(f"Error checking MinIO file existence {source_file_name}: {e}")
+            logger.error(f"Error checking object store file existence {source_file_name}: {e}")
             return False
             
     elif storage_type == 'gcp':
@@ -188,7 +188,7 @@ def get_file_metadata_only(source_file_name: str) -> Dict[str, Any]:
                 "size": obj_stat.size if obj_stat else None,
             }
         except Exception as e:
-            logger.error(f"Failed to stat MinIO file {source_file_name}: {e}")
+            logger.error(f"Failed to stat object store file {source_file_name}: {e}")
             raise
 
     elif storage_type == 'gcp':
@@ -230,10 +230,10 @@ def get_file(source_file_name: str) -> Optional[bytes]:
             response = client.get_object(bucket_name, source_file_name)
             return response.read()
         except S3Error as e:
-            logger.error(f"MinIO S3 error getting file {source_file_name}: {e}")
+            logger.error(f"S3 error getting file {source_file_name}: {e}")
             return None
         except Exception as e:
-            logger.error(f"Error getting MinIO file {source_file_name}: {e}")
+            logger.error(f"Error getting object store file {source_file_name}: {e}")
             return None
             
     elif storage_type == 'gcp':
@@ -270,10 +270,10 @@ def upload_csv(csv_string: str, destination_file_name: str) -> bool:
                 length=len(value),
                 content_type="text/csv",
             )
-            logger.info(f"Uploaded CSV to MinIO: {destination_file_name}")
+            logger.info(f"Uploaded CSV to object store: {destination_file_name}")
             return True
         except Exception as e:
-            logger.error(f"Failed to upload CSV to MinIO {destination_file_name}: {e}")
+            logger.error(f"Failed to upload CSV to object store {destination_file_name}: {e}")
             return False
             
     elif storage_type == 'gcp':
@@ -327,10 +327,10 @@ def upload_file(
                 content_type=content_type,
                 metadata=normalized_metadata,
             )
-            logger.info(f"Uploaded file to MinIO: {destination_file_name}")
+            logger.info(f"Uploaded file to object store: {destination_file_name}")
             return True
         except Exception as e:
-            logger.error(f"Failed to upload file to MinIO {destination_file_name}: {e}")
+            logger.error(f"Failed to upload file to object store {destination_file_name}: {e}")
             return False
             
     elif storage_type == 'gcp':
@@ -373,10 +373,10 @@ def upload_pickle(python_object: Any, destination_file_name: str) -> bool:
                 length=len(serialized_data),
                 content_type="application/octet-stream",
             )
-            logger.info(f"Uploaded pickle to MinIO: {destination_file_name}")
+            logger.info(f"Uploaded pickle to object store: {destination_file_name}")
             return True
         except Exception as e:
-            logger.error(f"Failed to upload pickle to MinIO {destination_file_name}: {e}")
+            logger.error(f"Failed to upload pickle to object store {destination_file_name}: {e}")
             return False
             
     elif storage_type == 'gcp':
@@ -407,7 +407,8 @@ def generate_public_url(file_path: str) -> str:
     bucket_name = get_bucket_name()
     
     if storage_type == 'minio':
-        # MinIO URL generation
+        # Self-hosted S3 store: a plain link, readable anonymously thanks to
+        # the bucket policy shared/storage/bootstrap.py applies
         storage_host = os.environ.get("STORAGE_HOST", "localhost:9000")
         ssl_mode = os.environ.get("STORAGE_SSL_MODE", "false").lower() == "true"
         protocol = "https" if ssl_mode else "http"

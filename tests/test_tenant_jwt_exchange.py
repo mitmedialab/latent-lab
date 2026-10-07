@@ -93,7 +93,7 @@ def keypair_b():
 
 
 def _mint(private_pem, *, iss="acme", sub="user-123", aud="latentlab", exp_delta_s=300, **extra):
-    now = _dt.datetime.utcnow()
+    now = _dt.datetime.now(_dt.timezone.utc)
     payload = {
         "iss": iss,
         "sub": sub,
@@ -162,7 +162,7 @@ def test_expired_token_is_rejected(keypair_a):
 
 def test_missing_required_claim_is_rejected(keypair_a):
     """No `sub` claim ⇒ verification fails because we mark sub required."""
-    now = _dt.datetime.utcnow()
+    now = _dt.datetime.now(_dt.timezone.utc)
     private, public = keypair_a
     token = jwt.encode(
         {
@@ -188,7 +188,7 @@ def test_nextauth_jwt_round_trip():
     """The HS256 JWT minted by tenant_exchange must verify with the same
     secret that ``verify_next_auth_jwt`` uses."""
     secret = "test-auth-secret"
-    now = _dt.datetime.utcnow()
+    now = _dt.datetime.now(_dt.timezone.utc)
     payload = {
         "sub": "42",
         "id": "42",
@@ -205,7 +205,7 @@ def test_nextauth_jwt_round_trip():
 def test_nextauth_jwt_with_wrong_secret_is_rejected():
     secret_a = "secret-a"
     secret_b = "secret-b"
-    payload = {"sub": "1", "exp": int(_dt.datetime.utcnow().timestamp()) + 60}
+    payload = {"sub": "1", "exp": int(_dt.datetime.now(_dt.timezone.utc).timestamp()) + 60}
     token = jwt.encode(payload, secret_a, algorithm="HS256")
     with pytest.raises(jwt.InvalidSignatureError):
         jwt.decode(token, secret_b, algorithms=["HS256"])

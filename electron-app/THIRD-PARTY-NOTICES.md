@@ -18,8 +18,7 @@ own license.
 
 | Component | Version bundled | License | Upstream |
 |---|---|---|---|
-| MinIO server (`bin/minio`) | latest release at build time (`minio --version` prints it) | AGPL-3.0 | https://github.com/minio/minio |
-| MinIO client (`bin/mc`) | latest release at build time (`mc --version` prints it) | AGPL-3.0 | https://github.com/minio/mc |
+| Versity Gateway (`bin/versitygw`, the S3-compatible object store; its own `LICENSE` and `NOTICE` ship beside it) | v1.8.0 | Apache-2.0 | https://github.com/versity/versitygw |
 | Ollama (`bin/ollama-dist/`) | v0.18.2 | MIT | https://github.com/ollama/ollama |
 | uv (`bin/uv`) | 0.7.12 | MIT OR Apache-2.0 | https://github.com/astral-sh/uv |
 | PostgreSQL (`bin/pgsql/`) | 16 (Homebrew bottle `postgresql@16`) | PostgreSQL | https://www.postgresql.org/ftp/source/ |
@@ -52,13 +51,10 @@ to its `fetch_bottle` line in `scripts/download-binaries.sh`.
 
 ## Source code for the copyleft components
 
-Three of the components above are distributed under copyleft licenses that
+Two of the components above are distributed under copyleft licenses that
 require the Corresponding Source to be available to anyone who receives the
-binary (GNU AGPL-3.0 §6, GNU GPL-3.0 §6, GNU LGPL-2.1 §6):
+binary (GNU GPL-3.0 §6, GNU LGPL-2.1 §6):
 
-- **MinIO server and MinIO client** (AGPL-3.0) — unmodified upstream release
-  binaries. Source for every release: https://github.com/minio/minio and
-  https://github.com/minio/mc (check out the tag reported by `--version`).
 - **GNU readline** (GPL-3.0-or-later) — unmodified, from the Homebrew
   `readline` bottle. Source: https://ftp.gnu.org/gnu/readline/
 - **GNU gettext runtime, `libintl`** (LGPL-2.1-or-later) — unmodified, from the

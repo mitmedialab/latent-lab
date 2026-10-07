@@ -39,58 +39,36 @@ services:
       retries: 5
       start_period: 15s
 
-  # MinIO object storage (S3-compatible)
-  minio:
+  # Object storage: Versity Gateway, an S3-compatible store that keeps every
+  # object as a plain file under the volume (<bucket>/<key>). The services
+  # talk to it with the MinIO SDK (OBJECT_STORAGE_TYPE=minio) and create the
+  # bucket + its public-read policy themselves at start-up
+  # (shared/storage/bootstrap.py), so no helper container is needed.
+  object-store:
     logging: *default-logging
-    image: minio/minio
-    container_name: latentlab_minio
+    image: versity/versitygw:v1.8.0
+    container_name: latentlab_object_store
     restart: always
     environment:
-      MINIO_ROOT_USER: ${STORAGE_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${STORAGE_PASSWORD:-minioadmin}
+      ROOT_ACCESS_KEY: ${STORAGE_USER:-minioadmin}
+      ROOT_SECRET_KEY: ${STORAGE_PASSWORD:-minioadmin}
     volumes:
-      - minio_data:/data
-    command: server /data --console-address ":9001"
+      - object_store_data:/data
+    command: ["--port", ":9000", "--health", "/health", "--quiet", "posix", "/data"]
     # Port exposure handled in specific override files if needed for direct access
     # ports:
     #   - "9000:9000"
-    #   - "9001:9001"
     networks:
-      - latentlab_network
+      latentlab_network:
+        # `minio` kept as a hostname alias so older .env files and scripts
+        # that still point STORAGE_HOST at minio:9000 keep working.
+        aliases: [minio]
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/ready"]
-      interval: 30s
-      timeout: 20s
-      retries: 3
-
-  # Helper service to create MinIO buckets on startup
-  createbuckets:
-    logging: *default-logging
-    image: minio/mc
-    container_name: latentlab_create_buckets
-    depends_on:
-      minio:
-        condition: service_healthy
-    environment:
-      BUCKET_NAME: ${STORAGE_NAME:-latent-lab-dataset-bucket}
-      MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${STORAGE_USER:-minioadmin}
-      MINIO_SECRET_KEY: ${STORAGE_PASSWORD:-minioadmin}
-    entrypoint: >
-      /bin/sh -c "
-      echo 'Waiting for MinIO to be ready...';
-      until mc alias set myminio $$MINIO_ENDPOINT $$MINIO_ACCESS_KEY $$MINIO_SECRET_KEY; do
-        echo 'Waiting for MinIO...';
-        sleep 2;
-      done;
-      echo 'MinIO is ready, creating bucket...';
-      mc mb myminio/$$BUCKET_NAME --ignore-existing;
-      echo 'Setting bucket policy to public...';
-      mc anonymous set public myminio/$$BUCKET_NAME;
-      echo 'Bucket setup complete!';
-      "
-    networks:
-      - latentlab_network
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
 
   db-init:
     logging: *default-logging
@@ -129,20 +107,19 @@ services:
       # Depends on migrations finishing successfully
       db-init:
         condition: service_completed_successfully
-      minio:
-        condition: service_started
-      createbuckets:
-        condition: service_completed_successfully
+      object-store:
+        condition: service_healthy
     environment:
       # uvicorn worker processes (read natively by uvicorn). Each page of a
       # map load costs GIL-bound CPU (gzip, DB driver), so one worker serves
       # concurrent viewers one page at a time; 2+ lets them overlap. Each
       # worker imports torch (RSS ~1-2 GB), hence the conservative default.
       - WEB_CONCURRENCY=${APP_SERVER_WORKERS:-2}
-      # Storage configuration - MinIO
+      # Storage configuration - the bundled S3 store (object-store service)
       - OBJECT_STORAGE_TYPE=minio
       - STORAGE_NAME=${STORAGE_NAME:-latent-lab-dataset-bucket}
-      - STORAGE_HOST=minio:9000
+      - STORAGE_HOST=object-store:9000
+      - LATENTLAB_OBJECT_STORE_WAIT=60
       - STORAGE_USER=${STORAGE_USER:-minioadmin}
       - STORAGE_PASSWORD=${STORAGE_PASSWORD:-minioadmin}
       - STORAGE_SSL_MODE=false
@@ -169,6 +146,8 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - COHERE_API_KEY=${COHERE_API_KEY}
       - HUGGINGFACE_API_TOKEN=${HUGGINGFACE_API_TOKEN}
+      - HUGGINGFACE_ENDPOINT_URL=${HUGGINGFACE_ENDPOINT_URL:-}
+      - HUGGINGFACE_BASE_URL=${HUGGINGFACE_BASE_URL:-https://api-inference.huggingface.co}
       - CHAT_PROVIDER=${CHAT_PROVIDER:-}
       - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-}
       - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
@@ -224,6 +203,8 @@ services:
       # Extra browser origins for CORS (comma-separated); local and
       # Docker-internal origins are always allowed.
       - CORS_ORIGINS=${CORS_ORIGINS:-}
+      # Promoted to admin on sign-in (shared/auth/roles.py); unset = nobody.
+      - BOOTSTRAP_ADMIN_EMAIL=${BOOTSTRAP_ADMIN_EMAIL:-}
 
       # Transactional email (password reset). SendGrid first, then SMTP;
       # unset = reset links are printed to this container's logs.
@@ -270,15 +251,14 @@ services:
       # Depends on migrations finishing successfully
       db-init:
         condition: service_completed_successfully
-      minio:
-        condition: service_started
-      createbuckets:
-        condition: service_completed_successfully
+      object-store:
+        condition: service_healthy
     environment:
-      # Storage configuration - MinIO
+      # Storage configuration - the bundled S3 store (object-store service)
       - OBJECT_STORAGE_TYPE=minio
       - STORAGE_NAME=${STORAGE_NAME:-latent-lab-dataset-bucket}
-      - STORAGE_HOST=minio:9000
+      - STORAGE_HOST=object-store:9000
+      - LATENTLAB_OBJECT_STORE_WAIT=60
       - STORAGE_USER=${STORAGE_USER:-minioadmin}
       - STORAGE_PASSWORD=${STORAGE_PASSWORD:-minioadmin}
       - STORAGE_SSL_MODE=false
@@ -320,6 +300,8 @@ services:
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - COHERE_API_KEY=${COHERE_API_KEY}
       - HUGGINGFACE_API_TOKEN=${HUGGINGFACE_API_TOKEN}
+      - HUGGINGFACE_ENDPOINT_URL=${HUGGINGFACE_ENDPOINT_URL:-}
+      - HUGGINGFACE_BASE_URL=${HUGGINGFACE_BASE_URL:-https://api-inference.huggingface.co}
       - CHAT_PROVIDER=${CHAT_PROVIDER:-}
       - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-}
       - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
@@ -398,10 +380,8 @@ services:
       # Depends on migrations finishing successfully
       db-init:
         condition: service_completed_successfully
-      minio:
-        condition: service_started
-      createbuckets:
-        condition: service_completed_successfully
+      object-store:
+        condition: service_healthy
     environment:
       # Generate (ADR-073): worker pool + server-enforced collection caps
       - LATENTLAB_GENERATE_WORKERS=${LATENTLAB_GENERATE_WORKERS:-1}
@@ -412,10 +392,11 @@ services:
       - LATENTLAB_SEARCH_PROVIDER=${LATENTLAB_SEARCH_PROVIDER:-tavily}
       - LATENTLAB_SEARCH_API_KEY=${LATENTLAB_SEARCH_API_KEY:-}
 
-      # Storage configuration - MinIO
+      # Storage configuration - the bundled S3 store (object-store service)
       - OBJECT_STORAGE_TYPE=minio
       - STORAGE_NAME=${STORAGE_NAME:-latent-lab-dataset-bucket}
-      - STORAGE_HOST=minio:9000
+      - STORAGE_HOST=object-store:9000
+      - LATENTLAB_OBJECT_STORE_WAIT=60
       - STORAGE_USER=${STORAGE_USER:-minioadmin}
       - STORAGE_PASSWORD=${STORAGE_PASSWORD:-minioadmin}
       - STORAGE_SSL_MODE=false
@@ -538,6 +519,6 @@ networks:
 # Persistent volumes
 volumes:
   postgres_data:
-  minio_data:
+  object_store_data:
   ollama_models:
   ollama_cache:

@@ -200,8 +200,11 @@ a conversation-status endpoint and the standard tile polling.
 Guardrails are enforced server-side: no collector runs before the
 stored plan is approved; `LATENTLAB_GENERATE_MAX_ITEMS` /
 `_MAX_BYTES` / `_MAX_COST_USD` caps halt the build into an explicit
-`partial` outcome; `web_fetch`/scraping honor robots.txt and a
-ToS deny-list; provenance (collectors, source URLs, estimates vs
+`partial` outcome; `web_fetch`/scraping honor robots.txt (fail-open
+when it cannot be fetched) behind an SSRF guard that is re-run on every
+redirect hop — terms-of-service routing is a system-prompt instruction
+to the planning agent, not a server-enforced list; provenance
+(collectors, source URLs, estimates vs
 actuals) is recorded on the plan, the `Source.config`, and the event
 feed. The builder honors the full delete-while-processing protocol
 (claim guard in the worker loop; `_dataset_liveness` re-check after

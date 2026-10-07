@@ -1174,7 +1174,7 @@ def get_data_from_folder(dataset, new_files=None):
                     "size_bytes": size_bytes,
                 })
     else:
-        # For regular folder datasets, use cloud storage (MinIO/GCS).
+        # For regular folder datasets, use object storage (S3/GCS).
         # Fetch metadata only — bytes are downloaded on demand per parser
         # batch / legacy handler so we never hold the full dataset in RAM.
         folder_path = "data/" + dataset.slug + "/content/"
@@ -1220,7 +1220,7 @@ def get_data_from_folder(dataset, new_files=None):
             stored_type = item.get("type")
             
             # IMPORTANT: Always use extension-based detection for parser eligibility
-            # Storage systems (MinIO) may not preserve accurate MIME types
+            # Object stores may not preserve accurate MIME types
             resolved_type = get_mime_type(filename, stored_type)
             
             # Debug logging to trace file processing

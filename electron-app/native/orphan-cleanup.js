@@ -1,7 +1,7 @@
 /**
  * Detects and kills orphaned Latent Lab service processes from a previous run.
  *
- * The Electron app spawns its services (Postgres, MinIO, Ollama, app-server,
+ * The Electron app spawns its services (Postgres, the object store, Ollama, app-server,
  * processing-server, client, parser) as detached children that survive a crash
  * or force-quit of the main process. Without cleanup, the next launch's port
  * registry routes around the orphans and they keep running indefinitely —

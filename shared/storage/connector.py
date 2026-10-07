@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 class StorageConnector:
-    """Storage connector supporting MinIO and Google Cloud Storage."""
+    """Storage connector supporting any S3-compatible store (via the MinIO SDK) and Google Cloud Storage."""
     
     def __init__(self):
         self._storage_client = None
@@ -29,6 +29,12 @@ class StorageConnector:
     def _get_storage_config(self) -> Dict[str, Any]:
         """Get storage configuration from environment variables."""
         storage_type = os.environ.get("OBJECT_STORAGE_TYPE", "gcp").lower()
+        # ``minio`` is the historical name of the self-hosted S3 client path
+        # (the SDK is still the ``minio`` package; the server behind it is
+        # whatever S3-compatible store the deployment runs). ``s3`` is accepted
+        # as a synonym so new deployments need not know that history.
+        if storage_type == "s3":
+            storage_type = "minio"
         
         return {
             'type': storage_type,
@@ -80,7 +86,7 @@ class StorageConnector:
         return self._storage_client
     
     def _get_minio_client(self):
-        """Create and return a MinIO client."""
+        """Create and return an S3 client (the MinIO SDK, pointed at STORAGE_HOST)."""
         config = self._get_storage_config()
         required_vars = ['STORAGE_HOST', 'STORAGE_USER', 'STORAGE_PASSWORD']
         self._validate_environment_variables(required_vars)
@@ -105,7 +111,7 @@ class StorageConnector:
             http_client=http_client
         )
         
-        logger.info(f"Created MinIO client for endpoint: {endpoint}")
+        logger.info(f"Created S3 client for endpoint: {endpoint}")
         return client
     
     def _get_gcp_client(self):
@@ -156,7 +162,7 @@ class StorageConnector:
                 bucket_name = self.get_bucket_name()
                 # Test by listing buckets
                 client.list_buckets()
-                logger.info(f"MinIO storage test successful. Bucket: {bucket_name}")
+                logger.info(f"S3 storage test successful. Bucket: {bucket_name}")
                 return True
                 
             elif storage_type == 'gcp':

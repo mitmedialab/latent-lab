@@ -20,7 +20,7 @@ flowchart LR
   %% ============ DEPLOYMENT SCENARIOS (top horizontal strip) ============
   subgraph DEPLOY["Deployment scenarios"]
     direction LR
-    DDEV["dev — Docker:<br/>PG + MinIO + Ollama"]
+    DDEV["dev — Docker:<br/>PG + object store + Ollama"]
     DDEVC["dev-cloud — Docker<br/>+ managed PG + cloud bucket"]
     DLPROD["local-prod —<br/>Docker multi-worker"]
     DPROD["prod — Docker<br/>behind NGINX"]
@@ -84,7 +84,7 @@ flowchart LR
   subgraph DATAEXT["Data layer & external APIs"]
     direction TB
     PG[("PostgreSQL :5432 / :5433 — pgvector/pgvector:pg15<br/>or any managed PG (Cloud SQL connector)<br/>legacy: embeddings JSON, similarity in Python<br/>v2: vector cols + HNSW · job queue · event log")]
-    BLOB[("MinIO :9000 / any S3-compatible<br/>or GCS bucket<br/>+ v2 raw batches · UMAP model.pkl")]
+    BLOB[("Versity Gateway :9000 / any S3-compatible<br/>or GCS bucket<br/>+ v2 raw batches · UMAP model.pkl")]
     EGSHEETS["Google Sheets"]
     EGITHUB["GitHub repos"]
     ETMDB["TMDB"]
