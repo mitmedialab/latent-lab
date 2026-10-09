@@ -647,6 +647,30 @@ main-thread time, React commits and CPU-profile attribution per
 interaction (`client/perf/README.md`); `perf/diagnose.mjs` lists which
 deck.gl attributes one interaction invalidates.
 
+### Legend search dims the map
+
+Typing in the legend's search box (`client/src/components/Legend`) does
+more than filter the rows: every category that survives the search keeps
+its colour on the map and every other point grays out, the same treatment
+metadata filters and keyword search give their non-matches. The row filter
+and the published key set share one set of predicates
+(`Legend/legendSearch.ts` — `buildLegendSearchKeys` for the mode the legend
+is rendering: discrete, metadata-discrete, or hybrid `datasetId:category`;
+null = no search), stored as `legendSearchKeys` on
+`useVisualizationSelectionStore` (reference-stable for equal sets, so
+deck.gl's update triggers don't churn). The map (`Visualization/index.tsx`,
+`isDimmedByLegendSearch`) checks it FIRST in the dot, thumbnail and title
+colour getters so the search intersects with every other highlight; a point
+already invisible (legend circle toggled off, or outside a selected topic's
+members) stays invisible rather than reappearing gray. Continuous colouring
+has no rows and never dims. The Legend clears the key set on unmount.
+`getLegendKeyForPoint` is the single per-point → legend-row resolver (hover
+lift and search share it): hybrid composite keys only while the legend
+lists hybrid rows, sub-cluster labels only in the single-dataset list.
+Tests: `client/src/components/Legend/__tests__/legendSearch.test.ts` and the
+legend-search scenarios in
+`client/src/components/Visualization/utils/__tests__/pointBuffers.test.ts`.
+
 ### Renaming a dataset
 
 Owners rename from the home screen: the pencil-in-circle button beside

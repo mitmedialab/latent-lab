@@ -18,7 +18,12 @@ interface VisualizationSelectionState {
     // hovered on the map. Drives the legend lifting that entry to the top.
     hoveredLegendKey: string | number | null;
 
-     geometryMode: GeometryMode;
+    // Legend search state — the legend keys that survive the legend's search
+    // box, or null when no search is active. The map grays out every point
+    // whose legend key is not in the set (see Legend/legendSearch.ts).
+    legendSearchKeys: Set<string> | null;
+
+    geometryMode: GeometryMode;
 }
 
 interface VisualizationSelectionStore extends VisualizationSelectionState {
@@ -57,6 +62,9 @@ interface VisualizationSelectionStore extends VisualizationSelectionState {
     // Legend hover action
     setHoveredLegendKey: (key: string | number | null) => void;
 
+    // Legend search action
+    setLegendSearchKeys: (keys: Set<string> | null) => void;
+
     // Bulk operations
     clearAllSelections: () => void;
     selectMultipleGroups: (groups: (string | number)[]) => void;
@@ -82,6 +90,7 @@ export const useVisualizationSelectionStore =
         objectsInList: new Set(),
         sidebarObject: undefined,
         hoveredLegendKey: null,
+        legendSearchKeys: null,
 
         geometryMode: 'centroid',
 
@@ -241,6 +250,7 @@ export const useVisualizationSelectionStore =
                 objectsInList: new Set(),
                 sidebarObject: undefined,
                 hoveredLegendKey: null,
+                legendSearchKeys: null,
             }),
 
         selectMultipleGroups: (groups) =>
@@ -263,6 +273,23 @@ export const useVisualizationSelectionStore =
             set((state) =>
                 state.hoveredLegendKey === key ? state : { hoveredLegendKey: key }
             ),
+
+        // Legend search action — a no-op when nothing changed so the Legend's
+        // sync effect can't churn the map's colour update triggers.
+        setLegendSearchKeys: (keys) =>
+            set((state) => {
+                const prev = state.legendSearchKeys;
+                if (prev === keys) return state;
+                if (
+                    prev !== null &&
+                    keys !== null &&
+                    prev.size === keys.size &&
+                    Array.from(keys).every((k) => prev.has(k))
+                ) {
+                    return state;
+                }
+                return { legendSearchKeys: keys === null ? null : new Set(keys) };
+            }),
 
         // Sidebar object actions
         setSidebarObject: (object) => set({ sidebarObject: object }),

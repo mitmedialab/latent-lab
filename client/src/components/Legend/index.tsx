@@ -35,6 +35,12 @@ import { ACTIVE_BRAND } from '@/lib/brand/registry';
 // platform rows carry their brand glyph, and the swatch glows in its hue.
 // Presentation only; the colouring itself is the same code path.
 const IS_MIRROR = ACTIVE_BRAND.slug === 'mirror';
+import {
+    buildLegendSearchKeys,
+    hybridEntryMatches,
+    legendEntryMatches,
+    normalizeLegendQuery,
+} from './legendSearch';
 
 // Legend keys that map onto HDBSCAN noise (-1 cluster id, or the explicit
 // "noise" sentinel set in createColorMap) get a friendlier display label.
@@ -175,6 +181,14 @@ const Legend = ({ groupByDataset, allDatasets, colorSchemes, metadata, continuou
         [hybridColorMap, datasetBaseColors, useClusterTopic, useClustering, groupByDataset]
     );
 
+    const idToName = useMemo(() => {
+        const map = new Map<number, string>();
+        allDatasets.forEach((dataset) => {
+            map.set(dataset.id, dataset.name);
+        });
+        return map;
+    }, [allDatasets]);
+
     // Visualization Selection store
     const {
         selectedGroups,
@@ -182,7 +196,42 @@ const Legend = ({ groupByDataset, allDatasets, colorSchemes, metadata, continuou
         setSelectedGroups,
         toggleSelectedGroup,
         hoveredLegendKey,
+        setLegendSearchKeys,
     } = useVisualizationSelectionStore();
+
+    // Legend search also drives the map: every category that survives the
+    // search box keeps its colour, everything else grays out (the same
+    // treatment metadata filters and keyword search give non-matches). The
+    // published key set is built from the SAME predicates that filter the
+    // rows below, in whichever mode the legend is currently rendering, so
+    // the list and the map can never disagree. Continuous colouring has no
+    // rows (and no search box), so it never dims anything.
+    const normalizedSearch = normalizeLegendQuery(searchQuery);
+    const searchKeys = useMemo(() => {
+        if (!normalizedSearch) return null;
+        if (isMetadataMode && isContinuous) return null;
+        if (groupByDataset && !isMetadataMode) {
+            return buildLegendSearchKeys(normalizedSearch, {
+                groupByDataset: true,
+                entries: [],
+                hybridEntries: hybridLegendEntries,
+                datasetName: (id) => idToName.get(id) || String(id),
+            });
+        }
+        return buildLegendSearchKeys(normalizedSearch, {
+            groupByDataset: false,
+            entries: legendMap.entries(),
+            formatKey: isMetadataMode ? undefined : formatLegendKey,
+        });
+    }, [normalizedSearch, isMetadataMode, isContinuous, groupByDataset, hybridLegendEntries, legendMap, idToName]);
+
+    useEffect(() => {
+        setLegendSearchKeys(searchKeys);
+    }, [searchKeys, setLegendSearchKeys]);
+
+    // A legend that goes away (dataset switch, panel unmount) must not leave
+    // the map dimmed by a search box nobody can see any more.
+    useEffect(() => () => setLegendSearchKeys(null), [setLegendSearchKeys]);
 
     // Resting legend order is alphabetical (numeric-aware so cluster ids sort
     // 1,2,…,10 instead of 1,10,2). When the user has drag-reordered entries
@@ -318,14 +367,6 @@ const Legend = ({ groupByDataset, allDatasets, colorSchemes, metadata, continuou
         clearNewUserTopic,
         clearAllPendingTopics,
     } = useTopicManagementStore();
-
-    const idToName = useMemo(() => {
-        const map = new Map<number, string>();
-        allDatasets.forEach((dataset) => {
-            map.set(dataset.id, dataset.name);
-        });
-        return map;
-    }, [allDatasets]);
 
     // Build color-by options from metadata
     const colorByOptions = useMemo(() => {
@@ -765,14 +806,13 @@ const Legend = ({ groupByDataset, allDatasets, colorSchemes, metadata, continuou
                         legendMap &&
                         legendMap.size > 1 &&
                         orderedLegendEntries
-                            .filter(([key]) => {
-                                if (!searchQuery.trim()) return true;
-                                const q = searchQuery.toLowerCase().trim();
-                                return (
-                                    String(key).toLowerCase().includes(q) ||
-                                    formatLegendKey(String(key)).toLowerCase().includes(q)
-                                );
-                            })
+                            .filter(([key]) =>
+                                legendEntryMatches(
+                                    normalizedSearch,
+                                    key,
+                                    formatLegendKey(String(key))
+                                )
+                            )
                             .map(([key, val]) => {
                             const isSelected = selectedGroups.has(key);
                             const rgb = `rgb(${val[0]}, ${val[1]}, ${val[2]})`;
@@ -849,10 +889,7 @@ const Legend = ({ groupByDataset, allDatasets, colorSchemes, metadata, continuou
                         legendMap &&
                         legendMap.size > 0 &&
                         orderedLegendEntries
-                            .filter(([key]) => {
-                                if (!searchQuery.trim()) return true;
-                                return String(key).toLowerCase().includes(searchQuery.toLowerCase().trim());
-                            })
+                            .filter(([key]) => legendEntryMatches(normalizedSearch, key))
                             .map(([key, val]) => {
                             const isSelected = selectedGroups.has(key);
                             const rgb = `rgb(${val[0]}, ${val[1]}, ${val[2]})`;
@@ -888,10 +925,7 @@ const Legend = ({ groupByDataset, allDatasets, colorSchemes, metadata, continuou
                         })}
 
                     {(!isMobileLandscape || !colorByCollapsed) && allowTopicEditing && Array.from(pendingNewUserTopics)
-                        .filter((key) => {
-                            if (!searchQuery.trim()) return true;
-                            return String(key).toLowerCase().includes(searchQuery.toLowerCase().trim());
-                        })
+                        .filter((key) => legendEntryMatches(normalizedSearch, key))
                         .map((key) => (
                         <div className={styles.element} key={key}>
                             <div
@@ -916,19 +950,15 @@ const Legend = ({ groupByDataset, allDatasets, colorSchemes, metadata, continuou
                     {(!isMobileLandscape || !colorByCollapsed) && groupByDataset && !isMetadataMode &&
                         hybridLegendEntries.length > 0 &&
                         hybridLegendEntries
-                            .filter((entry) => {
-                                if (!searchQuery.trim()) return true;
-                                if (entry.isDatasetHeader) {
-                                    const name = idToName.get(entry.datasetId) || String(entry.datasetId);
-                                    return name.toLowerCase().includes(searchQuery.toLowerCase().trim());
-                                }
-                                // Show category if its text or its parent dataset name matches
-                                const datasetName = idToName.get(entry.datasetId) || String(entry.datasetId);
-                                return (
-                                    entry.category.toLowerCase().includes(searchQuery.toLowerCase().trim()) ||
-                                    datasetName.toLowerCase().includes(searchQuery.toLowerCase().trim())
-                                );
-                            })
+                            // A header matches on the dataset name; a category
+                            // matches on its text or its parent dataset's name.
+                            .filter((entry) =>
+                                hybridEntryMatches(
+                                    normalizedSearch,
+                                    entry,
+                                    idToName.get(entry.datasetId) || String(entry.datasetId)
+                                )
+                            )
                             .map((entry, index) => {
                                 if (entry.isDatasetHeader) {
                                     // Dataset header - show with base color and dataset name
