@@ -923,14 +923,30 @@ credentials on a public host. The filescape landing credits the engine by
 name; `NEXT_PUBLIC_LATENTLAB_ENGINE_URL` (build-time, no default) turns
 those two mentions into links to a Latent Lab deployment, and they are
 plain text when it is unset. The platform's root page is the project's
-research landing (`client/src/components/brand/platform/Landing.tsx`: hero
-over the timeline recording, three use cases with product recordings,
-about, the Media Lab consortium-member logo carousel, publications, "Join
-the team", contact footer). Its content is data in
-`client/src/lib/brand/platform/landing.ts` — contact mailbox, socials,
-publications, resources, members — so a fork edits one file; the
-recordings are MP4s under `client/public/brand/platform/` and the member
-and institution logos ship with their owners' permission. Algorithmic Mirror
+public research landing (`client/src/components/brand/platform/Landing.tsx`,
+design handoff v2): a nav with the Human / Agent switch and a light/dark
+toggle (both persisted per browser, `AudienceContext.tsx`; `?as=agent`
+forces agent mode), the hero over the latent-landscape canvas
+(`ScrollField.tsx`), the For-agents MCP band (`AgentMcpPanel.tsx`, which
+derives "this deployment" from `window.location.origin`), three
+investigations whose visuals are live engine views drawn on canvas
+(`demos/EngineDemos.tsx`, content in `demos/content.ts`; the handoff's
+beat timing, no video files), About, the consortium partner strip,
+Publications, Join the team with the contact card, Learn more and the
+footer. Type is a human / machine split: Geist for the hero statement, nav,
+buttons and chips, Geist Mono for captions and code, Cormorant Garamond
+(loaded in `app/layout.tsx`) for every other heading and paragraph; no
+italics. Theme tokens are scoped to `.llRoot` in `tokens.css`; a module
+rule that depends on the theme must be written
+`:global(.llRoot[data-ll-theme='light']) .x`. Every string, link and member
+logo is data in `client/src/lib/brand/platform/landing.ts`, so a fork edits
+one file; the logo PNGs under `brand/platform/assets/` are normalised to a
+black mark on white so one filter + blend rule renders them mono in both
+themes. Two Chromium quirks the code works around: a `backdrop-filter`
+element over a `<canvas>` or inside a transformed frame paints its blur but
+not its content unless it has its own compositing layer (`transform:
+translateZ(0)` beside every blur), and a blended logo needs
+`isolation: isolate` on its cell. Algorithmic Mirror
 opens only the social-media door; its landing offers "Explore a sample map"
 only when `MIRROR_SAMPLE_DATASET_SLUG` names a public dataset. The client
 bakes `NEXT_PUBLIC_LATENTLAB_APP` / `NEXT_PUBLIC_LATENTLAB_SURFACE` at build

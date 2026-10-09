@@ -1,0 +1,65 @@
+/* Latent Lab public-surface theme tokens.
+ * Both data-theme="dark" (default) and data-theme="light" are wired —
+ * every surface flips in lockstep. Scoped to .llRoot so it doesn't
+ * collide with app-shell theming. */
+
+.llRoot {
+    --ll-bg: #000;
+    --ll-canvas: #000;
+    --ll-panel: rgba(255, 255, 255, 0.04);
+    --ll-panel-hi: rgba(255, 255, 255, 0.07);
+    --ll-line: rgba(255, 255, 255, 0.1);
+    --ll-line-hi: rgba(255, 255, 255, 0.18);
+    --ll-ink: #ffffff;
+    --ll-ink2: rgba(255, 255, 255, 0.78);
+    --ll-mute: rgba(255, 255, 255, 0.46);
+    --ll-mute-dim: rgba(255, 255, 255, 0.3);
+    --ll-invert-bg: #ffffff;
+    --ll-invert-fg: #000000;
+    --ll-ok: #5dd58f;
+    --ll-glass: rgba(0, 0, 0, 0.85);
+    --ll-veil: linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.1),
+        rgba(0, 0, 0, 0.55) 70%,
+        rgba(0, 0, 0, 0.85)
+    );
+    --ll-sans:
+        'Geist', ui-sans-serif, -apple-system, 'Helvetica Neue', Arial,
+        sans-serif;
+    --ll-mono:
+        'Geist Mono', ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo,
+        monospace;
+    --ll-serif: 'Cormorant Garamond', 'Cormorant', Garamond, Georgia, serif;
+    --ll-rail: #000;
+    --ll-field-track: rgba(255, 255, 255, 0.12);
+    --ll-field-fill: rgba(255, 255, 255, 0.4);
+    color-scheme: dark;
+}
+
+.llRoot[data-ll-theme='light'] {
+    --ll-bg: #f6f4ef;
+    --ll-canvas: #efece4;
+    --ll-panel: rgba(20, 18, 14, 0.04);
+    --ll-panel-hi: rgba(20, 18, 14, 0.07);
+    --ll-line: rgba(20, 18, 14, 0.12);
+    --ll-line-hi: rgba(20, 18, 14, 0.24);
+    --ll-ink: #111111;
+    --ll-ink2: rgba(17, 17, 17, 0.78);
+    --ll-mute: rgba(17, 17, 17, 0.52);
+    --ll-mute-dim: rgba(17, 17, 17, 0.34);
+    --ll-invert-bg: #111111;
+    --ll-invert-fg: #ffffff;
+    --ll-ok: #2f9d63;
+    --ll-glass: rgba(246, 244, 239, 0.92);
+    --ll-rail: #efece4;
+    --ll-field-track: rgba(20, 18, 14, 0.14);
+    --ll-field-fill: rgba(20, 18, 14, 0.45);
+    --ll-veil: linear-gradient(
+        180deg,
+        rgba(246, 244, 239, 0),
+        rgba(246, 244, 239, 0.5) 70%,
+        rgba(246, 244, 239, 0.9)
+    );
+    color-scheme: light;
+}

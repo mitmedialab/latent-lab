@@ -1,119 +1,119 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 
 // Vitest resolves static image imports to plain URL strings, which next/image
 // rejects for lack of width/height; render a bare <img> instead.
 vi.mock('next/image', () => ({
-    default: ({ src, alt, className }: { src: string | { src: string }; alt: string; className?: string }) =>
-        React.createElement('img', { src: typeof src === 'string' ? src : src.src, alt, className }),
+    default: ({ src, alt, className, style }: { src: string | { src: string }; alt: string; className?: string; style?: React.CSSProperties }) =>
+        React.createElement('img', { src: typeof src === 'string' ? src : src.src, alt, className, style }),
 }));
 
 import PlatformLanding from '../Landing';
-import {
-    CONTACT_EMAIL,
-    PARTNERS,
-    PUBLICATIONS,
-    RESOURCES,
-    SOCIAL,
-    USE_CASES,
-} from '@/lib/brand/platform/landing';
+import { CONTACT_EMAIL, HERO, INVESTIGATIONS, LEARN, PARTNERS, PUBLICATIONS, SOCIAL } from '@/lib/brand/platform/landing';
 
 describe('platform landing', () => {
+    beforeEach(() => {
+        window.localStorage.clear();
+    });
     afterEach(() => {
         vi.restoreAllMocks();
     });
 
-    it('carries the brand and the tagline the smoke test looks for', () => {
-        render(<PlatformLanding />);
-        expect(screen.getAllByRole('heading', { name: 'Latent Lab' }).length).toBeGreaterThan(0);
-        expect(screen.getByText(/Knowledge exploration powered by artificial intelligence/)).toBeTruthy();
+    it('carries the brand, the v2 hero statement and the gradient on "Negative Space" only', () => {
+        const { container } = render(<PlatformLanding />);
+        // The smoke test greps the HTML for the display name.
+        expect(container.textContent).toContain('Latent Lab');
+        const h1 = container.querySelector('h1')!;
+        expect(h1.textContent).toBe(`${HERO.h1Line1}${HERO.h1Line2Prefix}${HERO.h1Gradient}`);
+        expect(h1.querySelector('br')).toBeTruthy();
+        const gradient = h1.querySelector('span');
+        expect(gradient?.textContent).toBe('Negative Space');
+        expect(h1.textContent?.trim().endsWith('.')).toBe(false);
+        expect(screen.getByText(HERO.lead)).toBeTruthy();
+        expect(screen.getByText(HERO.version)).toBeTruthy();
     });
 
-    it('every contact action is the team mailbox, and no personal address appears', () => {
+    it('uses no italics anywhere on the page', () => {
         const { container } = render(<PlatformLanding />);
-        const mailtos = Array.from(container.querySelectorAll('a[href^="mailto:"]')).map(
-            (a) => a.getAttribute('href'),
-        );
-        expect(mailtos.length).toBeGreaterThanOrEqual(USE_CASES.length + 2); // use-case CTAs, footer icon, footer line
+        expect(container.querySelectorAll('em, i')).toHaveLength(0);
+        expect(container.innerHTML).not.toMatch(/italicAccent/);
+    });
+
+    it('every contact action is the group mailbox; no individual, no old product mailbox, no other deployment', () => {
+        const { container } = render(<PlatformLanding />);
+        const mailtos = Array.from(container.querySelectorAll('a[href^="mailto:"]')).map((a) => a.getAttribute('href'));
+        expect(mailtos.length).toBeGreaterThanOrEqual(INVESTIGATIONS.length + 3); // bands, nav CTA, Join CTA, footer, card
         expect(new Set(mailtos)).toEqual(new Set([`mailto:${CONTACT_EMAIL}`]));
         expect(CONTACT_EMAIL).toBe('viral-grads@media.mit.edu');
-        // The original page carried an individual's address and an older
-        // product mailbox; the port carries only the group's.
         expect(container.innerHTML).not.toMatch(/@mit\.edu/);
         expect(container.innerHTML).not.toMatch(/latentlab\.ai/);
+        // The only media.mit.edu links are the public group and project pages —
+        // never a deployment host.
+        const mitLinks = Array.from(container.querySelectorAll('a[href^="http"][href*="media.mit.edu"]')).map((a) => a.getAttribute('href')!);
+        expect(mitLinks.length).toBeGreaterThan(0);
+        for (const href of mitLinks) expect(href).toMatch(/^https:\/\/www\.media\.mit\.edu(\/|$)/);
+        expect(container.innerHTML).not.toMatch(/analytics/i);
     });
 
-    it('"Start Exploring" opens the app on a landscape viewport', () => {
-        const assign = vi.fn();
-        const original = window.location;
-        // jsdom's location is not writable; swap in a stub for the click.
-        Object.defineProperty(window, 'location', { configurable: true, value: { ...original, href: '' } });
-        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
-        Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
-        render(<PlatformLanding />);
-        fireEvent.click(screen.getByRole('button', { name: /Start Exploring/ }));
-        expect(window.location.href).toBe('/app');
-        Object.defineProperty(window, 'location', { configurable: true, value: original });
-        void assign;
-    });
-
-    it('warns on a small portrait screen and still lets the visitor through', () => {
-        const original = window.location;
-        Object.defineProperty(window, 'location', { configurable: true, value: { ...original, href: '' } });
-        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
-        Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
-        render(<PlatformLanding />);
-        fireEvent.click(screen.getByRole('button', { name: /Start Exploring/ }));
-        expect(window.location.href).toBe('');
-        expect(screen.getByRole('dialog')).toBeTruthy();
-        fireEvent.click(screen.getByRole('button', { name: /Continue Anyway/ }));
-        expect(window.location.href).toBe('/app');
-        Object.defineProperty(window, 'location', { configurable: true, value: original });
-    });
-
-    it('shows each consortium member once with a name, and loops the strip', () => {
+    it('shows the three investigations with their v2 titles as live engine views, not recordings', () => {
         const { container } = render(<PlatformLanding />);
-        const strip = container.querySelector('[aria-label="Media Lab consortium members"]')!;
-        const named = strip.querySelectorAll('img[alt$=" logo"]');
-        expect(Array.from(named).map((img) => img.getAttribute('alt'))).toEqual(
-            PARTNERS.map((p) => `${p.name} logo`),
-        );
-        // The second copy of the strip is decorative (empty alt) so screen
-        // readers hear each member once.
-        expect(strip.querySelectorAll('img[alt=""]')).toHaveLength(PARTNERS.length);
+        for (const inv of INVESTIGATIONS) {
+            expect(screen.getByRole('heading', { name: inv.title })).toBeTruthy();
+            expect(screen.getByText(inv.body)).toBeTruthy();
+        }
+        expect(INVESTIGATIONS.map((i) => i.title)).toEqual(['Information Overlays', 'Data Evolution', 'White Space Exploration']);
+        expect(container.querySelectorAll('video')).toHaveLength(0);
+        for (const caption of ['MultiDataset · engine view', 'LandscapeEvolution · engine view', 'IdeaSynthesis · engine view']) {
+            expect(screen.getByRole('img', { name: caption })).toBeTruthy();
+        }
+        // Each demo carries the app chrome: dataset badge, chat input, legend, year slider.
+        expect(screen.getAllByText('MIT Media Lab Projects').length).toBeGreaterThanOrEqual(3);
+        expect(screen.getAllByText('What ideas are you looking for?')).toHaveLength(3); // the synthesis demo types its query later in the loop
+        expect(screen.getAllByText('Color by')).toHaveLength(3);
     });
 
-    it('publications and resources open in a new tab with noopener', () => {
+    it('the Agent switch reveals the MCP band for this deployment, never a fixed host', () => {
+        const { container } = render(<PlatformLanding />);
+        const panel = container.querySelector('#audience-panel-agent')!;
+        expect(panel.className).toMatch(/agentPanelHidden/);
+        fireEvent.click(screen.getByRole('tab', { name: /Agent/ }));
+        expect(panel.className).not.toMatch(/agentPanelHidden/);
+        expect(screen.getByRole('link', { name: /Get MCP key/ })).toHaveAttribute('href', '/device');
+        const config = within(panel as HTMLElement).getByText(/mcpServers/).textContent!;
+        expect(config).toContain(`"LATENTLAB_API_URL": "${window.location.origin}/api"`);
+        expect(window.localStorage.getItem('ll.audience')).toBe('agent');
+        fireEvent.click(screen.getByRole('tab', { name: /Human/ }));
+        for (const link of screen.getAllByRole('link', { name: /Contact us/ })) {
+            expect(link).toHaveAttribute('href', `mailto:${CONTACT_EMAIL}`);
+        }
+    });
+
+    it('the theme toggle flips the token scope and persists', () => {
+        const { container } = render(<PlatformLanding />);
+        const root = container.querySelector('.llRoot')!;
+        expect(root.getAttribute('data-ll-theme')).toBe('dark');
+        fireEvent.click(screen.getByRole('button', { name: 'light', pressed: false }));
+        expect(root.getAttribute('data-ll-theme')).toBe('light');
+        expect(window.localStorage.getItem('ll.public.theme')).toBe('light');
+    });
+
+    it('shows each consortium member by name and the institution logos', () => {
         render(<PlatformLanding />);
-        for (const item of [...PUBLICATIONS, ...RESOURCES]) {
-            const link = screen.getByRole('link', { name: item.title });
+        const strip = screen.getByRole('region', { name: 'Partners and sponsors' });
+        expect(within(strip).getAllByRole('img').map((img) => img.getAttribute('alt'))).toEqual(PARTNERS.map((p) => p.name));
+        expect(screen.getByAltText('Viral Communications')).toBeTruthy();
+        expect(screen.getByAltText('MIT Media Lab')).toBeTruthy();
+    });
+
+    it('publications, resources and socials open in a new tab with noopener', () => {
+        render(<PlatformLanding />);
+        for (const item of [...PUBLICATIONS, ...LEARN]) {
+            const link = screen.getByRole('link', { name: new RegExp(item.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) });
             expect(link).toHaveAttribute('href', item.href);
             expect(link).toHaveAttribute('target', '_blank');
             expect(link.getAttribute('rel')).toContain('noopener');
         }
-    });
-
-    it('links the X and LinkedIn accounts and the institution pages', () => {
-        const { container } = render(<PlatformLanding />);
-        expect(screen.getByRole('link', { name: SOCIAL.x.handle })).toHaveAttribute('href', 'https://x.com/LatentLab');
-        expect(screen.getByRole('link', { name: 'Latent Lab on X' })).toHaveAttribute('href', 'https://x.com/LatentLab');
-        expect(screen.getByRole('link', { name: 'LinkedIn' })).toHaveAttribute('href', SOCIAL.linkedin.href);
-        expect(screen.getByAltText('MIT Media Lab')).toBeTruthy();
-        expect(screen.getByAltText('Viral Communications Group')).toBeTruthy();
-        // No analytics: the original page called a hosted tracker on every CTA.
-        expect(container.innerHTML).not.toMatch(/vercel/i);
-    });
-
-    it('plays the product recordings as muted looping video with poster frames', () => {
-        const { container } = render(<PlatformLanding />);
-        const videos = Array.from(container.querySelectorAll('video'));
-        expect(videos).toHaveLength(USE_CASES.length + 1); // + the hero background
-        for (const v of videos) {
-            expect(v.muted || v.hasAttribute('muted') || v.defaultMuted).toBe(true);
-            expect(v.hasAttribute('loop')).toBe(true);
-            expect(v.getAttribute('poster')).toMatch(/^\/brand\/platform\/.+\.jpg$/);
-            expect(v.getAttribute('src')).toMatch(/^\/brand\/platform\/.+\.mp4$/);
-        }
+        expect(screen.getByRole('link', { name: `X · ${SOCIAL.x.handle}` })).toHaveAttribute('href', 'https://x.com/LatentLab');
     });
 });
