@@ -31,6 +31,12 @@ const points = [point(1), point(2), point(3), point(4, { sizeScale: 0.5 })];
 const legacyFill = (d: FormattedData, inputs: PointColorInputs): number[] => {
     const [r, g, b] = inputs.resolveColor(d);
     const color = [r, g, b, 255];
+    if (inputs.isDimmedByLegendSearch(d)) {
+        const invisible =
+            inputs.isPointHidden(d) ||
+            (inputs.selectedObjectIds.size > 0 && !inputs.selectedObjectIds.has(d.id));
+        return invisible ? [0, 0, 0, 0] : [213, 213, 213, 150];
+    }
     if (
         inputs.qaHighlightSet !== null ||
         inputs.keywordMatchSet !== null ||
@@ -66,6 +72,7 @@ const baseInputs = (over: Partial<PointColorInputs> = {}): PointColorInputs => (
     // Shade the base colour so the test can tell "resolved" from "base".
     resolveColor: (d) => [d.color[0] + 100, d.color[1] + 100, d.color[2] + 100],
     isPointHidden: (d) => d.id === 3,
+    isDimmedByLegendSearch: () => false,
     qaHighlightSet: null,
     keywordMatchSet: null,
     objectsInListIds: new Set<number>(),
@@ -92,6 +99,29 @@ const scenarios: Array<[string, PointColorInputs]> = [
     [
         'filter beats selection',
         baseInputs({ metadataFilteredIds: new Set([2]), selectedObjectIds: new Set([1, 2]) }),
+    ],
+    // Legend search: 1 and 3 are outside the search; 3 is also hidden.
+    ['legend search', baseInputs({ isDimmedByLegendSearch: (d) => d.id === 1 || d.id === 3 })],
+    [
+        'legend search beats highlight',
+        baseInputs({
+            isDimmedByLegendSearch: (d) => d.id === 1,
+            keywordMatchSet: new Set([1, 2]),
+        }),
+    ],
+    [
+        'legend search beats filter',
+        baseInputs({
+            isDimmedByLegendSearch: (d) => d.id === 2,
+            metadataFilteredIds: new Set([1, 2]),
+        }),
+    ],
+    [
+        'legend search keeps topic-excluded points invisible',
+        baseInputs({
+            isDimmedByLegendSearch: (d) => d.id === 1 || d.id === 2,
+            selectedObjectIds: new Set([2, 4]),
+        }),
     ],
 ];
 

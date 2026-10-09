@@ -43,6 +43,12 @@ export interface PointColorInputs {
     resolveColor: (d: FormattedData) => RGB;
     /** Legend category hidden for this point (`isPointHidden`). */
     isPointHidden: (d: FormattedData) => boolean;
+    /**
+     * Legend search active and this point's category not among the
+     * matches (`isDimmedByLegendSearch`). Checked before everything else so
+     * the search intersects with every other highlight.
+     */
+    isDimmedByLegendSearch: (d: FormattedData) => boolean;
     /** Q&A citation highlight (null = inactive). */
     qaHighlightSet: ReadonlySet<number> | null;
     /** Keyword search matches (null = inactive). */
@@ -91,6 +97,7 @@ export function buildFillColors(
     const {
         resolveColor,
         isPointHidden,
+        isDimmedByLegendSearch,
         qaHighlightSet,
         keywordMatchSet,
         objectsInListIds,
@@ -104,6 +111,25 @@ export function buildFillColors(
     for (let i = from, j = from * 4; i < points.length; i++, j += 4) {
         const d = points[i];
         const id = d.id;
+        // 0. Legend search: a category outside the search greys out — unless
+        //    the point is already invisible (legend circle toggled off, or
+        //    outside a selected topic's members), in which case it stays so.
+        if (isDimmedByLegendSearch(d)) {
+            const invisible =
+                isPointHidden(d) || (topicSelected && !selectedObjectIds.has(id));
+            if (invisible) {
+                out[j] = 0;
+                out[j + 1] = 0;
+                out[j + 2] = 0;
+                out[j + 3] = 0;
+            } else {
+                out[j] = GRAY_FILTERED_OUT[0];
+                out[j + 1] = GRAY_FILTERED_OUT[1];
+                out[j + 2] = GRAY_FILTERED_OUT[2];
+                out[j + 3] = GRAY_FILTERED_OUT[3];
+            }
+            continue;
+        }
         // 1. An active highlight set (Q&A / keyword / list) keeps members
         //    coloured and greys out everything else.
         if (highlightActive) {

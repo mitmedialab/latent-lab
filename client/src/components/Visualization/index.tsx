@@ -30,6 +30,7 @@ import ViewState from './types/ViewState';
 import { useContourData } from './hooks/useContourData';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import { createFormattedData, getLapJVCenter, getTimeAxisTimestamp, onDataClick, mapClusterFields, NOISE_LABEL, subKeyToLabel, resolveDiscreteCategory } from './utils/data';
+import { isOutsideLegendSearch } from '@/components/Legend/legendSearch';
 import { createdFormattedTopics, createFormattedHierarchyLabels, computeSubClusterAssignments, buildSubClusterColorMap, computeLineageLabelIds } from './utils/topics';
 import { createScaleFunctions } from './utils/transform';
 import { appendedRange, useIncrementalArrayMemo, useIncrementalFold } from './utils/incremental';
@@ -542,6 +543,9 @@ const Visualization = ({
     const setHoveredLegendKey = useVisualizationSelectionStore(
         (s) => s.setHoveredLegendKey
     );
+    const legendSearchKeys = useVisualizationSelectionStore(
+        (s) => s.legendSearchKeys
+    );
     const geometryMode = useVisualizationSelectionStore((s) => s.geometryMode);
 
     // Stable primitive signature of the active highlight set (Q&A results,
@@ -894,67 +898,6 @@ const Visualization = ({
         layerId === 'data-layer' ||
         layerId === 'previews-layer' ||
         (layerId?.startsWith('thumbnail-layer-') ?? false);
-
-    // Resolve the legend category key a datapoint belongs to, mirroring the
-    // color/selection resolution in createFormattedData / isPointHidden so the
-    // key matches an entry actually rendered in the legend.
-    const getLegendKeyForPoint = (dataPoint: {
-        id?: number;
-        group?: string;
-        cluster_topic?: string;
-        cluster?: number;
-        dataset_id?: number;
-    }): string | number | null => {
-        // HDBSCAN hierarchy: when zoomed into a sub-cluster level the legend
-        // lists sub-cluster label *text* (createSubClusterLegendMap), not the
-        // top-level cluster id. Mirror resolveColor's gate and map the point's
-        // per-level assignment (L{level}_{labelId}) back to that label's text.
-        if (
-            colorByField === 'cluster' &&
-            clusteringViewMethod === 'hdbscan' &&
-            activeHierarchyLevel > 0 &&
-            subClusterAssignments.size > 0 &&
-            dataPoint.id != null
-        ) {
-            const subKey = subClusterAssignments
-                .get(activeHierarchyLevel)
-                ?.get(dataPoint.id);
-            if (!subKey) return null;
-            // Resolve against the key's own level: a point not subdivided at the
-            // active level carries an ancestor key, and that ancestor's label is
-            // what the legend lists for it. Outliers resolve to the "noise" row.
-            return subKeyToLabel(subKey, clusterLabels ?? []);
-        }
-
-        const isMetadataMode =
-            colorByField !== 'group' &&
-            colorByField !== 'cluster_topic' &&
-            colorByField !== 'cluster';
-
-        let category: string;
-        if (isMetadataMode) {
-            if (!metadataValueMap || dataPoint.id == null) return null;
-            const v = metadataValueMap.get(dataPoint.id);
-            if (v == null) return null;
-            category = String(v);
-        } else if (colorByField === 'group') {
-            category = dataPoint.group ?? '';
-        } else if (useClusterTopic) {
-            category = dataPoint.cluster_topic || '';
-            // Noise points carry no topic; the legend lists them under "noise".
-            if (!category && dataPoint.cluster === -1) category = NOISE_LABEL;
-        } else if (useClustering) {
-            category = String(dataPoint.cluster);
-        } else {
-            category = dataPoint.group ?? '';
-        }
-
-        // Hybrid (multi-dataset) legend keys are "datasetId:category".
-        if (groupByDataset && dataPoint.dataset_id != null) {
-            return `${dataPoint.dataset_id}:${category}`;
-        }
-        return category;
-    };
 
     const handleHover = (info) => {
         // Sister geometry (centroid / lines / polygon / single point): record
@@ -1827,6 +1770,105 @@ const Visualization = ({
         return [data.color[0], data.color[1], data.color[2]];
     }, [colorByField, clusteringViewMethod, activeHierarchyLevel, subClusterAssignments, subClusterColorMap]);
 
+    // Resolve the legend category key a datapoint belongs to, mirroring the
+    // color/selection resolution in createFormattedData / isPointHidden so the
+    // key matches an entry actually rendered in the legend.
+    // Memoised (and declared after everything it reads) so it can feed the
+    // dot layer's typed-array colour inputs without rebuilding them per render.
+    const getLegendKeyForPoint = useCallback((dataPoint: {
+        id?: number;
+        group?: string;
+        cluster_topic?: string;
+        cluster?: number;
+        dataset_id?: number;
+    }): string | number | null => {
+        // HDBSCAN hierarchy: when zoomed into a sub-cluster level the legend
+        // lists sub-cluster label *text* (createSubClusterLegendMap), not the
+        // top-level cluster id. Mirror resolveColor's gate and map the point's
+        // per-level assignment (L{level}_{labelId}) back to that label's text.
+        // (Only for the single-dataset list — the hybrid legend never renders
+        // sub-cluster rows, so there the key stays "datasetId:category".)
+        if (
+            !groupByDataset &&
+            colorByField === 'cluster' &&
+            clusteringViewMethod === 'hdbscan' &&
+            activeHierarchyLevel > 0 &&
+            subClusterAssignments.size > 0 &&
+            dataPoint.id != null
+        ) {
+            const subKey = subClusterAssignments
+                .get(activeHierarchyLevel)
+                ?.get(dataPoint.id);
+            if (!subKey) return null;
+            // Resolve against the key's own level: a point not subdivided at the
+            // active level carries an ancestor key, and that ancestor's label is
+            // what the legend lists for it. Outliers resolve to the "noise" row.
+            return subKeyToLabel(subKey, clusterLabels ?? []);
+        }
+
+        const isMetadataMode =
+            colorByField !== 'group' &&
+            colorByField !== 'cluster_topic' &&
+            colorByField !== 'cluster';
+
+        let category: string;
+        if (isMetadataMode) {
+            if (!metadataValueMap || dataPoint.id == null) return null;
+            const v = metadataValueMap.get(dataPoint.id);
+            if (v == null) return null;
+            category = String(v);
+        } else if (colorByField === 'group') {
+            category = dataPoint.group ?? '';
+        } else if (useClusterTopic) {
+            category = dataPoint.cluster_topic || '';
+            // Noise points carry no topic; the legend lists them under "noise".
+            if (!category && dataPoint.cluster === -1) category = NOISE_LABEL;
+        } else if (useClustering) {
+            category = String(dataPoint.cluster);
+        } else {
+            category = dataPoint.group ?? '';
+        }
+
+        // Hybrid (multi-dataset) legend keys are "datasetId:category" — but
+        // only while the legend renders its hybrid rows; in metadata mode it
+        // lists plain metadata values even with several datasets loaded.
+        if (groupByDataset && !isMetadataMode && dataPoint.dataset_id != null) {
+            return `${dataPoint.dataset_id}:${category}`;
+        }
+        return category;
+    }, [
+        groupByDataset,
+        colorByField,
+        clusteringViewMethod,
+        activeHierarchyLevel,
+        subClusterAssignments,
+        clusterLabels,
+        metadataValueMap,
+        useClusterTopic,
+        useClustering,
+    ]);
+
+    // Legend search: when the legend's search box is non-empty, only the
+    // categories still listed keep their colour and every other point grays
+    // out (the same treatment metadata filters / keyword search give their
+    // non-matches). The colour getters and the dot layer's typed-array
+    // builder (utils/pointBuffers.ts) ask this first, so the search
+    // intersects with every other highlight rather than being overridden by
+    // one — but a point that is already invisible (legend circle toggled off,
+    // or outside a selected topic's members) stays invisible rather than
+    // reappearing as gray.
+    const isDimmedByLegendSearch = useCallback((dataPoint: {
+        id?: number;
+        group?: string;
+        cluster_topic?: string;
+        cluster?: number;
+        dataset_id?: number;
+    }): boolean =>
+        legendSearchKeys !== null &&
+        isOutsideLegendSearch(legendSearchKeys, getLegendKeyForPoint(dataPoint)),
+    [legendSearchKeys, getLegendKeyForPoint]);
+
+
     // object_id → the color the point renders with under the ACTIVE color-by
     // setting (metadata column, cluster topic, cluster, group, hybrid — plus
     // HDBSCAN sub-cluster hierarchy shading via resolveColor). The sisters
@@ -2234,6 +2276,7 @@ const Visualization = ({
         () => ({
             resolveColor,
             isPointHidden,
+            isDimmedByLegendSearch,
             qaHighlightSet,
             keywordMatchSet,
             objectsInListIds,
@@ -2243,6 +2286,7 @@ const Visualization = ({
         [
             resolveColor,
             isPointHidden,
+            isDimmedByLegendSearch,
             qaHighlightSet,
             keywordMatchSet,
             objectsInListIds,
@@ -2372,6 +2416,15 @@ const Visualization = ({
                     const [r, g, b] = resolveColor(data);
                     let color: [number, number, number, number] = [r, g, b, 255];
 
+                    // 1. Legend search: non-matching categories gray out
+                    // (hidden / topic-excluded points stay invisible).
+                    if (isDimmedByLegendSearch(data)) {
+                        const invisible =
+                            isPointHidden(data) ||
+                            (isTopicSelected && !selectedObjectIds.has(data.id));
+                        return invisible ? [0, 0, 0, 0] : [213, 213, 213, 150];
+                    }
+
                     // Hover highlight is handled by deck.gl's autoHighlight
                     // (GPU uniform) so hovering never triggers an 800k-point
                     // color-attribute recompute here.
@@ -2494,6 +2547,7 @@ const Visualization = ({
                         useClusterTopic,
                         useClustering,
                         metadataFilteredIds,
+                        isDimmedByLegendSearch,
                         groupByDataset,
                         activeHierarchyLevel,
                         clusteringViewMethod,
@@ -2547,6 +2601,7 @@ const Visualization = ({
             objectsInListIds,
             selectedGroups,
             metadataFilteredIds,
+            isDimmedByLegendSearch,
             searchResult,
             cursorSelected,
             addSelected,
@@ -3724,6 +3779,12 @@ const alignedAxesLayers = useMemo(() => {
         // and titles.
         const getColor = (data: FormattedData) => {
             const [cr, cg, cb] = resolveColor(data);
+            if (isDimmedByLegendSearch(data)) {
+                const invisible =
+                    isPointHidden(data) ||
+                    (isTopicSelected && !selectedObjectIds.has(data.id));
+                return invisible ? [0, 0, 0, 0] : [169, 169, 169, 100];
+            }
             if (
                 qaHighlightSet !== null ||
                 keywordMatchSet !== null ||
@@ -3752,6 +3813,12 @@ const alignedAxesLayers = useMemo(() => {
 
         const getBorderColor = (data: FormattedData) => {
             const [cr, cg, cb] = resolveColor(data);
+            if (isDimmedByLegendSearch(data)) {
+                const invisible =
+                    isPointHidden(data) ||
+                    (isTopicSelected && !selectedObjectIds.has(data.id));
+                return invisible ? [0, 0, 0, 0] : [169, 169, 169, 100];
+            }
             if (
                 qaHighlightSet !== null ||
                 keywordMatchSet !== null ||
@@ -3920,6 +3987,7 @@ const alignedAxesLayers = useMemo(() => {
                         qaSearchResults,
                         qaHighlightSig,
                         keywordMatchSet,
+                        isDimmedByLegendSearch,
                         activeHierarchyLevel,
                         clusteringViewMethod,
                         subClusterColorMap,
@@ -3932,6 +4000,7 @@ const alignedAxesLayers = useMemo(() => {
                         qaSearchResults,
                         qaHighlightSig,
                         keywordMatchSet,
+                        isDimmedByLegendSearch,
                         activeHierarchyLevel,
                         clusteringViewMethod,
                         subClusterColorMap,
@@ -3961,6 +4030,7 @@ const alignedAxesLayers = useMemo(() => {
         objectsInListIds,
         qaSearchResults,
         keywordMatchSet,
+        isDimmedByLegendSearch,
         cursorSelected,
         addSelected,
         snapResult,
@@ -4367,6 +4437,12 @@ const alignedAxesLayers = useMemo(() => {
                     // Dim titles of docs outside the active search / keyword /
                     // list set, mirroring the dot and thumbnail layers so the
                     // highlight is consistent across all three zoom levels.
+                    if (isDimmedByLegendSearch(data)) {
+                        const invisible =
+                            isPointHidden(data) ||
+                            (isTopicSelected && !selectedObjectIds.has(data.id));
+                        return invisible ? [0, 0, 0, 0] : [213, 213, 213, 213];
+                    }
                     if (
                         qaHighlightSet !== null ||
                         keywordMatchSet !== null ||
@@ -4390,6 +4466,12 @@ const alignedAxesLayers = useMemo(() => {
                 background: true,
                 getBackgroundColor: (data: FormattedData) => {
                     const [cr, cg, cb] = resolveColor(data);
+                    if (isDimmedByLegendSearch(data)) {
+                        const invisible =
+                            isPointHidden(data) ||
+                            (isTopicSelected && !selectedObjectIds.has(data.id));
+                        return invisible ? [0, 0, 0, 0] : [213, 213, 213, 213];
+                    }
                     if (
                         qaHighlightSet !== null ||
                         keywordMatchSet !== null ||
@@ -4411,6 +4493,12 @@ const alignedAxesLayers = useMemo(() => {
                     return isPointHidden(data) ? [0, 0, 0, 0] : [cr, cg, cb, 255];
                 },
                 getBorderColor: (data: FormattedData) => {
+                    if (isDimmedByLegendSearch(data)) {
+                        const invisible =
+                            isPointHidden(data) ||
+                            (isTopicSelected && !selectedObjectIds.has(data.id));
+                        return invisible ? [0, 0, 0, 0] : [213, 213, 213, 213];
+                    }
                     if (
                         qaHighlightSet !== null ||
                         keywordMatchSet !== null ||
@@ -4551,6 +4639,7 @@ const alignedAxesLayers = useMemo(() => {
                         objectsInListIds,
                         qaSearchResults,
                         keywordMatchSet,
+                        isDimmedByLegendSearch,
                         highlightSignature,
                         qaHighlightSig,
                     ],
@@ -4563,6 +4652,7 @@ const alignedAxesLayers = useMemo(() => {
                         subClusterColorMap,
                         qaSearchResults,
                         keywordMatchSet,
+                        isDimmedByLegendSearch,
                         highlightSignature,
                         qaHighlightSig,
                     ],
@@ -4572,6 +4662,7 @@ const alignedAxesLayers = useMemo(() => {
                         objectsInListIds,
                         qaSearchResults,
                         keywordMatchSet,
+                        isDimmedByLegendSearch,
                         highlightSignature,
                         qaHighlightSig,
                     ],
@@ -4615,6 +4706,7 @@ const alignedAxesLayers = useMemo(() => {
             subClusterColorMap,
             qaSearchResults,
             keywordMatchSet,
+            isDimmedByLegendSearch,
             highlightSignature,
             isTopicSelected,
         ]
