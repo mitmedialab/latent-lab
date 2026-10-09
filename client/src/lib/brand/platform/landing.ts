@@ -3,11 +3,9 @@
  *
  * Everything on the platform's `/` page that is data rather than layout lives
  * here, so a deployment that forks the project edits one file: the contact
- * address, the social accounts, the publications and resources, and the
- * consortium members whose logos the page shows. The MIT Media Lab and Viral
- * Communications group ship these as the project's own attribution; the
- * member logos are shown with the members' permission as Media Lab consortium
- * members.
+ * mailbox, the social accounts, publications and resources, and the Media Lab
+ * consortium members whose logos the partner strip shows (with their
+ * permission). Copy strings follow the design handoff v2 verbatim.
  */
 
 import type { StaticImageData } from 'next/image';
@@ -19,80 +17,79 @@ import deloitte from '@/components/brand/platform/assets/Deloitte.png';
 import dsta from '@/components/brand/platform/assets/dsta.png';
 import hp from '@/components/brand/platform/assets/hp.png';
 
-export interface LandingLink {
-    title: string;
-    href: string;
-}
+/** The team's mailbox: every "Contact us" and "Explore investigations" action. */
+export const CONTACT_EMAIL = 'viral-grads@media.mit.edu';
+export const MAILTO = `mailto:${CONTACT_EMAIL}`;
+
+export const SOCIAL = {
+    x: { handle: '@LatentLab', href: 'https://x.com/LatentLab' },
+    linkedin: { handle: 'latentlab-ai', href: 'https://www.linkedin.com/company/latentlab-ai/' },
+} as const;
+
+export const PROJECT_PAGE = {
+    label: 'media.mit.edu/projects/latent-lab',
+    href: 'https://www.media.mit.edu/projects/latent-lab/overview/',
+} as const;
+
+export const ORG = {
+    eyebrow: 'MIT Media Lab · Viral Communications',
+    contactSub: 'viral comm · media lab',
+    groupUrl: 'https://www.media.mit.edu/groups/viral-communications/overview/',
+    mediaLabUrl: 'https://www.media.mit.edu',
+} as const;
+
+export const HERO = {
+    h1Line1: 'See the Big Picture',
+    h1Line2Prefix: '& ',
+    h1Gradient: 'Negative Space',
+    lead:
+        'Latent Lab turns a body of knowledge into a navigable semantic landscape. Where a chat ' +
+        'interface answers one question at a time, the map shows the whole space at once: how ' +
+        'ideas cluster, how they move over time, and where the open ground lies. Overlay datasets, ' +
+        'steer the view with a phrase, and synthesize new ideas from the regions you select.',
+    version: 'v0.7.3 · engine ready',
+    sources: ['file', 'csv', 'folder', 'api', 'mcp'],
+} as const;
+
+export const INVESTIGATIONS = [
+    {
+        n: '01',
+        title: 'Information Overlays',
+        body:
+            'Overlay diverse datasets, creating a unified, coherent data landscape. Align and ' +
+            'reconcile information from varied sources for analysis and decision-making.',
+    },
+    {
+        n: '02',
+        title: 'Data Evolution',
+        body:
+            'Analyze vast amounts of data to uncover emerging patterns and trends for strategic ' +
+            'planning and innovation.',
+    },
+    {
+        n: '03',
+        title: 'White Space Exploration',
+        body:
+            'Identify gaps and uncover new areas of opportunity that were previously overlooked. ' +
+            'Surface the questions no one has asked yet.',
+    },
+] as const;
+
+export const ABOUT = {
+    heading: 'An instrument for latent knowledge.',
+    paragraphs: [
+        'We build cartographies of meaning: interactive maps that let researchers, designers, and ' +
+            'strategists see what a body of text, code, or imagery is shaped like.',
+        'Latent Lab is a research project of the Viral Communications group at the MIT Media Lab, ' +
+            'with pilots across publishing, energy, telecom, defense, and consulting.',
+    ],
+} as const;
 
 export interface PartnerLogo {
     name: string;
     src: StaticImageData;
 }
-
-/** The team's mailbox: every "Contact us" and "Explore use cases" button. */
-export const CONTACT_EMAIL = 'viral-grads@media.mit.edu';
-
-export const SOCIAL = {
-    x: { handle: '@LatentLab', href: 'https://x.com/LatentLab' },
-    linkedin: { label: 'LinkedIn', href: 'https://www.linkedin.com/company/latentlab-ai/' },
-} as const;
-
-export const ORG = {
-    name: 'Viral Communications Group at MIT Media Lab',
-    mediaLabUrl: 'https://www.media.mit.edu',
-    groupUrl: 'https://www.media.mit.edu/groups/viral-communications/overview/',
-} as const;
-
-export const TAGLINE = 'Knowledge exploration powered by artificial intelligence';
-
-export const USE_CASES = [
-    {
-        id: 'harmonization',
-        title: 'Data Harmonization',
-        body:
-            'Overlay diverse datasets, creating a unified, coherent data landscape. ' +
-            'Align and reconcile information from varied sources for analysis and decision-making.',
-        video: '/brand/platform/multi-dataset.mp4',
-        poster: '/brand/platform/multi-dataset.jpg',
-        alt: 'Several datasets overlaid on one Latent Lab map',
-    },
-    {
-        id: 'trends',
-        title: 'Trend Analysis',
-        body:
-            'Analyze vast amounts of data to uncover emerging patterns and trends for ' +
-            'strategic planning and innovation.',
-        video: '/brand/platform/landscape-evolution.mp4',
-        poster: '/brand/platform/landscape-evolution.jpg',
-        alt: 'A Latent Lab map changing as the timeline is scrubbed',
-    },
-    {
-        id: 'whitespace',
-        title: 'White Space Exploration',
-        body: 'Identify gaps and uncover new areas of opportunity that were previously overlooked.',
-        video: '/brand/platform/idea-synthesis.mp4',
-        poster: '/brand/platform/idea-synthesis.jpg',
-        alt: 'Latent Lab synthesising a new idea from two selected points',
-    },
-] as const;
-
-export const HERO_VIDEO = {
-    src: '/brand/platform/timeline-evolution.mp4',
-    poster: '/brand/platform/timeline-evolution.jpg',
-} as const;
-
-export const ABOUT =
-    'Latent Lab is an AI-driven graphical knowledge exploration system designed to help ' +
-    'visualize and understand complex datasets. The platform enables users to explore idea ' +
-    'spaces, simulate alternate realities with speculative AI, and extract insights from ' +
-    'high-dimensional data.';
-
-export const JOIN =
-    'Are you intrigued by the future of human-AI interaction? Help us upgrade our channels ' +
-    'of thinking and refine the way people engage with complex systems. Join us in exposing ' +
-    'latent knowledge and expanding the human capacity to grasp higher dimensions of information.';
-
-/** Media Lab consortium members shown in the logo carousel. */
+/** Media Lab consortium members shown in the partner strip. */
 export const PARTNERS: readonly PartnerLogo[] = [
     { name: 'BP', src: bp },
     { name: 'Comcast', src: comcast },
@@ -102,24 +99,49 @@ export const PARTNERS: readonly PartnerLogo[] = [
     { name: 'HP', src: hp },
 ];
 
-export const PUBLICATIONS: readonly LandingLink[] = [
-    { title: "Master's Thesis", href: 'https://dspace.mit.edu/handle/1721.1/151986' },
+export interface Publication {
+    kind: string;
+    title: string;
+    meta: string;
+    href: string;
+}
+export const PUBLICATIONS: readonly Publication[] = [
     {
-        title: "ICCC'23 Paper",
+        kind: 'Master’s thesis',
+        title: 'Latent Lab: Large language models for knowledge exploration',
+        meta: 'MIT DSpace · 2023',
+        href: 'https://dspace.mit.edu/handle/1721.1/151986',
+    },
+    {
+        kind: 'Conference paper',
+        title: 'Embedding-driven creative coordination across collaborators',
+        meta: 'ICCC ’23 · paper 127',
         href: 'https://computationalcreativity.net/iccc23/papers/ICCC-2023_paper_127.pdf',
     },
     {
-        title: 'Forbes Article',
+        kind: 'Press',
+        title: 'How AI Is Making Text And Multimodal Data More Interactive',
+        meta: 'Forbes · John Werner · May 2024',
         href: 'https://www.forbes.com/sites/johnwerner/2024/05/21/maybe-we-can-use-ai-to-make-text-more-interactive/',
     },
 ];
 
-export const RESOURCES: readonly LandingLink[] = [
-    { title: 'Media Lab Project Page', href: 'https://www.media.mit.edu/projects/latent-lab/overview/' },
-    { title: 'Demo Video', href: 'https://youtu.be/iI3Oyc2t76Y' },
-    { title: 'MIT GenAI Talk', href: 'https://www.youtube.com/watch?v=bL9KF5iXb4I&t=7m38s' },
-    {
-        title: 'How to Upload Your Own Data',
-        href: 'https://drive.google.com/file/d/1LmsZ1DNCuxeteYZwm7CmNoLCeEgVlFHy/view?usp=sharing',
-    },
+export const JOIN = {
+    heading: 'Help us upgrade the channels of thinking.',
+    body:
+        'We’re looking for researchers, designers, and engineers intrigued by the future of ' +
+        'human–AI interaction, people who want to expose latent knowledge and expand the human ' +
+        'capacity to grasp higher dimensions of information.',
+} as const;
+
+export interface Resource {
+    kind: string;
+    title: string;
+    meta: string;
+    href: string;
+}
+export const LEARN: readonly Resource[] = [
+    { kind: 'project page', title: 'Media Lab · Latent Lab overview', meta: 'media.mit.edu', href: PROJECT_PAGE.href },
+    { kind: 'demo video', title: 'Latent Lab in motion', meta: 'youtu.be/iI3Oyc2t76Y', href: 'https://youtu.be/iI3Oyc2t76Y' },
+    { kind: 'talk', title: 'MIT GenAI talk — 7:38', meta: 'youtube.com', href: 'https://www.youtube.com/watch?v=bL9KF5iXb4I&t=7m38s' },
 ];

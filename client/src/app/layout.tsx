@@ -51,7 +51,7 @@ export default function RootLayout({
                     rel="stylesheet"
                     href={
                         ACTIVE_BRAND.fontsHref ||
-                        'https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap'
+                        'https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&family=Cormorant+Garamond:wght@500;600&display=swap'
                     }
                 />
                 <script

@@ -1,328 +1,452 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import ArrowOutwardIcon from '@mui/icons-material/ArrowOutward';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
+import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import Image from 'next/image';
+import React, { useEffect, type ReactNode } from 'react';
 
-import Logo from '@/assets/ll_logo_black.png';
+import {
+    ABOUT, CONTACT_EMAIL, HERO, INVESTIGATIONS, JOIN, LEARN, MAILTO, ORG, PARTNERS, PROJECT_PAGE, PUBLICATIONS, SOCIAL,
+} from '@/lib/brand/platform/landing';
+import AgentMcpPanel from './AgentMcpPanel';
+import { LandingProvider, useLanding, type Audience, type LLTheme } from './AudienceContext';
 import mediaLabLogo from './assets/media_lab_logo.png';
 import viralCommLogo from './assets/viral_comm_logo.png';
-import {
-    ABOUT,
-    CONTACT_EMAIL,
-    HERO_VIDEO,
-    JOIN,
-    ORG,
-    PARTNERS,
-    PUBLICATIONS,
-    RESOURCES,
-    SOCIAL,
-    TAGLINE,
-    USE_CASES,
-} from '@/lib/brand/platform/landing';
-import DeviceModal from './DeviceModal';
+import { EvolutionDemo, OverlayDemo, SynthesisDemo } from './demos/EngineDemos';
+import DotLogo from './DotLogo';
 import styles from './Landing.module.css';
+import ScrollField from './ScrollField';
+import './tokens.css';
 
 /**
- * Latent Lab landing (ADR-074, platform brand) — the project's research
- * landing page: hero over the timeline recording, three use cases with
- * product recordings, about, the consortium-member logo carousel,
- * publications, "Join the team" and the contact footer.
+ * Latent Lab landing (ADR-074, platform brand) — the project's public
+ * research landing: nav with the Human / Agent switch and theme toggle, hero
+ * over the latent-landscape canvas, the For-agents MCP band, three
+ * investigations with live engine views, About, the consortium partner strip,
+ * Publications, Join the team with the contact card, Learn more, footer.
  *
- * Every piece of content is data in `@/lib/brand/platform/landing.ts`; this
- * file is layout. The recordings are MP4s under `public/brand/platform/`
- * (re-encoded from the original GIFs), so they play as muted, looping
- * `<video>`s with a poster frame.
+ * Layout lives here; every string, link and member logo is data in
+ * `@/lib/brand/platform/landing.ts`. Light/dark and the audience choice
+ * persist per browser (AudienceContext); the theme tokens are scoped to
+ * `.llRoot` (tokens.css) so they never touch the app shell.
  */
 
-const MAILTO = `mailto:${CONTACT_EMAIL}`;
+/* --- shared bits ---------------------------------------------------- */
 
-function openMail() {
-    window.location.href = MAILTO;
-}
+const Wordmark: React.FC<{ size?: number }> = ({ size = 14 }) => (
+    <div className={styles.wordmark}>
+        <DotLogo size={size + 10} />
+        <span style={{ fontSize: size }}>latent lab</span>
+    </div>
+);
 
-/** A muted, looping product recording with its first frame as the poster. */
-function Recording({ src, poster, alt }: { src: string; poster: string; alt: string }) {
-    return (
-        <video
-            className={styles.images}
-            src={src}
-            poster={poster}
-            autoPlay
-            loop
-            muted
-            playsInline
-            preload="metadata"
-            aria-label={alt}
-        />
-    );
-}
+const Caret: React.FC = () => <ChevronRightIcon fontSize="small" style={{ marginRight: -4 }} />;
 
-/* Social glyphs drawn inline (the originals were icon-set bitmaps). */
-function MailIcon() {
-    return (
-        <svg viewBox="0 0 24 24" width="35" height="35" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-            <rect x="3" y="5" width="18" height="14" rx="2" />
-            <path d="m3 7 9 6 9-6" />
-        </svg>
-    );
-}
+const Dot: React.FC<{ color: string; glow?: boolean; opacity?: number }> = ({ color, glow = true, opacity }) => (
+    <span className={styles.dot} style={{ background: color, boxShadow: glow ? `0 0 6px ${color}` : undefined, opacity }} />
+);
 
-function XIcon() {
-    return (
-        <svg viewBox="0 0 24 24" width="35" height="35" fill="currentColor" aria-hidden="true">
-            <path d="M17.5 3h3l-7.1 8.1L21.7 21h-6.3l-4.9-6.4L4.8 21h-3l7.6-8.7L1.5 3h6.4l4.4 5.9L17.5 3Zm-1.1 16.2h1.7L7.1 4.7H5.3l11.1 14.5Z" />
-        </svg>
-    );
-}
+/* --- audience toggle ------------------------------------------------ */
 
-function LinkedInIcon() {
-    return (
-        <svg viewBox="0 0 24 24" width="35" height="35" fill="currentColor" aria-hidden="true">
-            <path d="M4.98 3.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5ZM3 9h4v12H3V9Zm7 0h3.8v1.7h.1c.5-1 1.8-2 3.8-2 4 0 4.8 2.6 4.8 6V21h-4v-5.5c0-1.3 0-3-1.9-3s-2.1 1.4-2.1 2.9V21h-4V9Z" />
-        </svg>
-    );
-}
-
-export default function PlatformLanding() {
-    const [deviceModalOpen, setDeviceModalOpen] = useState(false);
-    const [hamburgerOpen, setHamburgerOpen] = useState(false);
-
-    const startExploring = () => {
-        // Allow mobile landscape users through — only warn in portrait on small screens.
-        const isPortrait = window.innerHeight > window.innerWidth;
-        if (window.innerWidth <= 480 && isPortrait) {
-            setDeviceModalOpen(true);
-        } else {
-            window.location.href = '/app';
+const AudienceToggle: React.FC = () => {
+    const { audience, setAudience } = useLanding();
+    const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            setAudience('agent');
+        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            setAudience('human');
         }
     };
-
-    const toggleHamburger = () => setHamburgerOpen((open) => !open);
-
-    // Close the hamburger when the window grows past the breakpoint.
-    useEffect(() => {
-        const onResize = () => {
-            if (window.innerWidth > 768) setHamburgerOpen(false);
-        };
-        window.addEventListener('resize', onResize);
-        return () => window.removeEventListener('resize', onResize);
-    }, []);
-
-    const navLinks = (
-        <>
-            <a href="#Use-Case" onClick={() => setHamburgerOpen(false)}>Use Cases</a>
-            <a href="#Mission" onClick={() => setHamburgerOpen(false)}>About</a>
-            <a href="#Publications" onClick={() => setHamburgerOpen(false)}>Publications</a>
-            <a href="#Join-The-Team" onClick={() => setHamburgerOpen(false)}>Join The Team</a>
-            <section className={styles.launch}>
-                <button className={styles.launchButton} onClick={openMail}>
-                    Contact Us
-                </button>
-            </section>
-        </>
+    const option = (value: Audience, icon: ReactNode, label: string) => (
+        <button
+            type="button"
+            role="tab"
+            id={`audience-tab-${value}`}
+            aria-selected={audience === value}
+            aria-controls={`audience-panel-${value}`}
+            tabIndex={audience === value ? 0 : -1}
+            className={`${styles.audienceOption} ${audience === value ? styles.audienceOptionActive : ''}`}
+            onClick={() => setAudience(value)}
+        >
+            {icon}
+            <span>{label}</span>
+        </button>
     );
-
     return (
-        <div className={styles.landingPage}>
-            <div className={styles.frontPage}>
-                <video
-                    className={styles.heroVideo}
-                    src={HERO_VIDEO.src}
-                    poster={HERO_VIDEO.poster}
-                    autoPlay
-                    loop
-                    muted
-                    playsInline
-                    aria-hidden="true"
-                />
-                <header className={styles.header}>
-                    <Image src={Logo} alt="Latent Lab logo" className={styles.logo} />
-                    <h1 className={styles.title}>Latent Lab</h1>
+        <div className={styles.audienceToggle} role="tablist" aria-label="Viewer mode: human or agent" onKeyDown={onKey}>
+            <span className={`${styles.audienceThumb} ${audience === 'agent' ? styles.audienceThumbAgent : ''}`} aria-hidden="true" />
+            {option('human', <PersonOutlineIcon fontSize="small" />, 'Human')}
+            {option('agent', <SmartToyOutlinedIcon fontSize="small" />, 'Agent')}
+        </div>
+    );
+};
 
-                    <nav className={styles.navigation} aria-label="Sections">{navLinks}</nav>
+const ThemeToggle: React.FC = () => {
+    const { theme, setTheme } = useLanding();
+    return (
+        <div className={styles.themeToggle} role="group" aria-label="Theme">
+            {(['light', 'dark'] as LLTheme[]).map((t) => (
+                <button
+                    key={t}
+                    type="button"
+                    onClick={() => setTheme(t)}
+                    aria-pressed={theme === t}
+                    className={`${styles.themeOption} ${theme === t ? styles.themeOptionActive : ''}`}
+                >
+                    {t}
+                </button>
+            ))}
+        </div>
+    );
+};
 
-                    <button
-                        type="button"
-                        className={styles.hamburger}
-                        onClick={toggleHamburger}
-                        aria-label="Menu"
-                        aria-expanded={hamburgerOpen}
-                    >
-                        <div className={styles.burger} />
-                        <div className={styles.burger} />
-                        <div className={styles.burger} />
-                    </button>
+/* --- nav ------------------------------------------------------------ */
 
-                    {hamburgerOpen && <nav className={styles.open}>{navLinks}</nav>}
-                </header>
+const Nav: React.FC = () => {
+    const { audience } = useLanding();
+    const humanLinks: Array<[string, string]> = [
+        ['Investigations', '#use-cases'],
+        ['About', '#about'],
+        ['Publications', '#publications'],
+        ['Join the team', '#join'],
+    ];
+    const agentLinks: Array<[string, string]> = [
+        ['MCP', '#mcp'],
+        ['API discovery', '/api/'],
+        ['OpenAPI', '/api/openapi.json'],
+        ['Device login', '/device'],
+    ];
+    const links = audience === 'agent' ? agentLinks : humanLinks;
+    return (
+        <div className={styles.nav}>
+            <Wordmark size={14} />
+            <span className={styles.spacer} />
+            <nav className={styles.navLinks} aria-label="Primary">
+                {links.map(([label, href]) => (
+                    <a key={label} href={href} className={styles.navLink}>{label}</a>
+                ))}
+            </nav>
+            <span className={styles.navDivider} />
+            <AudienceToggle />
+            <a href={audience === 'agent' ? '/device' : MAILTO} className={styles.navCta}>
+                {audience === 'agent' ? 'Get MCP key' : 'Contact us'} <Caret />
+            </a>
+            <ThemeToggle />
+        </div>
+    );
+};
 
-                <div className={styles.main}>
-                    <h1>Latent Lab</h1>
-                    <p>{TAGLINE}</p>
-                    <button className={styles.mainButton} onClick={startExploring}>
-                        <b>Start Exploring</b>
-                    </button>
-                    {deviceModalOpen && <DeviceModal onClose={() => setDeviceModalOpen(false)} />}
-                </div>
+/* --- hero ----------------------------------------------------------- */
 
+const HumanHero: React.FC = () => (
+    <div id="audience-panel-human" role="tabpanel" aria-labelledby="audience-tab-human">
+        <div className={styles.eyebrow}>
+            <Dot color="var(--ll-ok)" />
+            {ORG.eyebrow}
+        </div>
+
+        <h1 className={styles.heroH1}>
+            {HERO.h1Line1}
+            <br />
+            {HERO.h1Line2Prefix}
+            <span className={styles.gradientHeadline}>{HERO.h1Gradient}</span>
+        </h1>
+
+        <p className={styles.heroBody}>{HERO.lead}</p>
+
+        <div className={styles.heroCtas}>
+            <a href="/app" className={styles.btnPrimary}>
+                Start exploring <Caret />
+            </a>
+            <a href="#use-cases" className={styles.btnGhost}>
+                Watch demo
+            </a>
+            <span className={styles.heroVersion}>{HERO.version}</span>
+        </div>
+
+        <div className={styles.heroKpis}>
+            <div className={styles.kpiCell}>
+                <div className={styles.kpiLabel}>source agnostic</div>
+                <div className={styles.kpiValue}>{HERO.sources.join(' · ')}</div>
             </div>
+        </div>
+    </div>
+);
 
-            <section className={styles.usecases}>
-                <h2 id="Use-Case" />
-                {USE_CASES.map((useCase, index) => {
-                    const copy = (
-                        <div className={styles.column} key="copy">
-                            <h2>{useCase.title}</h2>
-                            <p>{useCase.body}</p>
-                            <a href={MAILTO}>
-                                <button className={styles.exploreButton}>Explore Use Cases</button>
-                            </a>
-                        </div>
-                    );
-                    const media = (
-                        <div className={styles.column} key="media">
-                            <Recording src={useCase.video} poster={useCase.poster} alt={useCase.alt} />
-                        </div>
-                    );
-                    // Alternate copy/media sides, as the original page did.
-                    return (
-                        <div className={styles.useBlocks} key={useCase.id}>
-                            {index % 2 === 0 ? [copy, media] : [media, copy]}
-                        </div>
-                    );
-                })}
-            </section>
+const Hero: React.FC = () => {
+    const { audience, theme } = useLanding();
+    return (
+        <section className={styles.hero}>
+            <div className={styles.heroField}>
+                <ScrollField density={760} clusterCount={7} seed={71} theme={theme} />
+            </div>
+            <div className={styles.heroFieldMask} />
+            <div className={styles.container}>
+                {audience === 'human' ? <HumanHero /> : null}
+                <AgentMcpPanel visible={audience === 'agent'} />
+            </div>
+        </section>
+    );
+};
 
-            <section className={styles.about}>
-                <h2 id="Mission">About Latent Lab</h2>
-                <p>{ABOUT}</p>
-            </section>
+/* --- investigation bands --------------------------------------------- */
 
-            <section className={styles.partners} aria-label="Media Lab consortium members">
-                <div className={styles.carousel}>
-                    <div className={styles.carouselContent}>
-                        {/* The strip is rendered twice so the scroll animation loops seamlessly. */}
-                        {[0, 1].map((copy) =>
-                            PARTNERS.map((logo) => (
-                                <div key={`${copy}-${logo.name}`}>
-                                    <Image
-                                        src={logo.src}
-                                        alt={copy === 0 ? `${logo.name} logo` : ''}
-                                        className={styles.partnerLogo}
-                                    />
-                                </div>
-                            )),
-                        )}
-                    </div>
+const InvestigationBand: React.FC<{ n: string; title: string; body: string; visual: ReactNode; flip: boolean }> = ({
+    n, title, body, visual, flip,
+}) => (
+    <section className={styles.band}>
+        <div className={`${styles.container} ${styles.bandGrid} ${flip ? styles.bandGridFlip : ''}`}>
+            <div className={styles.bandCopy}>
+                <div className={styles.eyebrow}>
+                    <Dot color="#a06bff" />
+                    investigation · {n}
                 </div>
-            </section>
+                <h2 className={styles.bandH2}>{title}</h2>
+                <p className={styles.bandBody}>{body}</p>
+                <a href={MAILTO} className={styles.btnGhost}>
+                    Explore investigations <Caret />
+                </a>
+            </div>
+            <div className={styles.bandVisual}>{visual}</div>
+        </div>
+    </section>
+);
 
-            <section className={styles.publications}>
-                <h2 id="Publications">Publications</h2>
-                <div className={styles.pubContainer}>
-                    {PUBLICATIONS.map((publication) => (
-                        <div key={publication.href}>
-                            <a
-                                href={publication.href}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className={styles.pubBox}
-                            >
-                                {publication.title}
-                            </a>
-                        </div>
+/* --- about ---------------------------------------------------------- */
+
+const About: React.FC = () => (
+    <section id="about" className={styles.about}>
+        <div className={styles.container}>
+            <div className={styles.eyebrow}>
+                <Dot color="var(--ll-ink)" glow={false} opacity={0.7} />
+                About Latent Lab
+            </div>
+            <div className={styles.aboutGrid}>
+                <h2 className={styles.bandH2}>{ABOUT.heading}</h2>
+                <div>
+                    {ABOUT.paragraphs.map((text) => (
+                        <p key={text.slice(0, 24)} className={styles.aboutPara}>{text}</p>
                     ))}
                 </div>
-            </section>
-
-            <section className={styles.join}>
-                <h2 id="Join-The-Team">Join The Team</h2>
-                <p>{JOIN}</p>
-                <section className={styles.launch}>
-                    <button className={styles.launchButton} onClick={openMail}>
-                        Contact Us
-                    </button>
-                </section>
-            </section>
-
-            <footer className={styles.footer}>
-                <section className={styles.footerSocialMedia}>
-                    <a href={MAILTO} className={styles.smImage} aria-label="Email us">
-                        <MailIcon />
-                    </a>
-                    <a
-                        href={SOCIAL.x.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={styles.smImage}
-                        aria-label="Latent Lab on X"
-                    >
-                        <XIcon />
-                    </a>
-                    <a
-                        href={SOCIAL.linkedin.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={styles.smImage}
-                        aria-label="Latent Lab on LinkedIn"
-                    >
-                        <LinkedInIcon />
-                    </a>
-                </section>
-                <section className={styles.footerInfo}>
-                    <section className={styles.footerLeft}>
-                        <h3>Contact Us</h3>
-                        <p>{ORG.name}</p>
-                        <p>
-                            Email through{' '}
-                            <b>
-                                <a href={MAILTO}>{CONTACT_EMAIL}</a>
-                            </b>
-                        </p>
-                        <p>
-                            Follow us on X{' '}
-                            <b>
-                                <a href={SOCIAL.x.href} target="_blank" rel="noopener noreferrer">
-                                    {SOCIAL.x.handle}
-                                </a>
-                            </b>
-                        </p>
-                        <p>
-                            Connect with us on{' '}
-                            <b>
-                                <a href={SOCIAL.linkedin.href} target="_blank" rel="noopener noreferrer">
-                                    {SOCIAL.linkedin.label}
-                                </a>
-                            </b>
-                        </p>
-                    </section>
-                    <section className={styles.footerRight}>
-                        <h3>Learn More</h3>
-                        {RESOURCES.map((resource) => (
-                            <p key={resource.href}>
-                                <a href={resource.href} target="_blank" rel="noopener noreferrer">
-                                    {resource.title}
-                                </a>
-                            </p>
-                        ))}
-                    </section>
-                </section>
-                <section className={styles.footerBottom}>
-                    <div className={styles.footerLogo}>
-                        <p className={styles.copyright}>© {new Date().getFullYear()} Latent Lab</p>
-                        <a href={ORG.groupUrl} target="_blank" rel="noopener noreferrer">
-                            <Image
-                                src={viralCommLogo}
-                                alt="Viral Communications Group"
-                                className={styles.viralLogoImg}
-                            />
-                        </a>
-                        <a href={ORG.mediaLabUrl} target="_blank" rel="noopener noreferrer">
-                            <Image src={mediaLabLogo} alt="MIT Media Lab" className={styles.mediaLabLogoImg} />
-                        </a>
-                    </div>
-                </section>
-            </footer>
+            </div>
         </div>
+    </section>
+);
+
+/* --- partners ------------------------------------------------------- */
+
+const Partners: React.FC = () => (
+    <section className={styles.partners} aria-label="Partners and sponsors">
+        <div className={styles.container}>
+            <div className={styles.eyebrowPlain}>Partners &amp; sponsors</div>
+            <div className={styles.partnersGrid}>
+                {PARTNERS.map((logo) => (
+                    <div key={logo.name} className={styles.partnerCell}>
+                        <Image src={logo.src} alt={logo.name} />
+                    </div>
+                ))}
+            </div>
+        </div>
+    </section>
+);
+
+/* --- publications --------------------------------------------------- */
+
+const Publications: React.FC = () => (
+    <section id="publications" className={styles.band}>
+        <div className={styles.container}>
+            <div className={styles.bandHeader}>
+                <h2 className={styles.bandH2}>Publications</h2>
+                <span className={styles.bandMonoMeta}>{String(PUBLICATIONS.length).padStart(2, '0')} · selected</span>
+            </div>
+            <div className={styles.pubList}>
+                {PUBLICATIONS.map((p, i) => (
+                    <a key={p.href} href={p.href} target="_blank" rel="noopener noreferrer" className={styles.pubRow}>
+                        <span className={styles.pubIndex}>{String(i + 1).padStart(2, '0')}</span>
+                        <span className={styles.pubTitle}>{p.title}</span>
+                        <span className={styles.pubKind}>{p.kind}</span>
+                        <span className={styles.pubMeta}>
+                            {p.meta} <ArrowOutwardIcon fontSize="inherit" />
+                        </span>
+                    </a>
+                ))}
+            </div>
+        </div>
+    </section>
+);
+
+/* --- join ----------------------------------------------------------- */
+
+const ContactCard: React.FC = () => {
+    const rows: Array<[string, string, string]> = [
+        ['email', CONTACT_EMAIL, MAILTO],
+        ['x', SOCIAL.x.handle, SOCIAL.x.href],
+        ['linkedin', SOCIAL.linkedin.handle, SOCIAL.linkedin.href],
+        ['project', PROJECT_PAGE.label, PROJECT_PAGE.href],
+    ];
+    return (
+        <div className={styles.contactCard}>
+            <div className={styles.contactCardHead}>
+                <div className={styles.contactCardId}>
+                    <DotLogo size={22} />
+                    <div>
+                        <div className={styles.contactCardTitle}>Contact card</div>
+                        <div className={styles.contactCardSub}>{ORG.contactSub}</div>
+                    </div>
+                </div>
+                <span className={styles.contactCardStatus}>● online</span>
+            </div>
+            {rows.map(([k, v, href]) => (
+                <a
+                    key={k}
+                    href={href}
+                    target={href.startsWith('http') ? '_blank' : undefined}
+                    rel="noopener noreferrer"
+                    className={styles.contactRow}
+                >
+                    <span className={styles.contactRowKey}>{k}</span>
+                    <span className={styles.contactRowValue}>{v}</span>
+                    <span className={styles.contactRowMeta}>↗</span>
+                </a>
+            ))}
+        </div>
+    );
+};
+
+const Join: React.FC = () => {
+    const { theme } = useLanding();
+    return (
+        <section id="join" className={styles.join}>
+            <div className={styles.heroField} style={{ opacity: 0.4 }}>
+                <ScrollField density={380} clusterCount={4} seed={313} showContours={false} intensity={0.7} theme={theme} />
+            </div>
+            <div className={styles.heroFieldMask} />
+            <div className={`${styles.container} ${styles.joinGrid}`}>
+                <div>
+                    <div className={styles.eyebrow}>
+                        <Dot color="#5dd58f" />
+                        Join the team
+                    </div>
+                    <h2 className={styles.joinH2}>{JOIN.heading}</h2>
+                    <p className={styles.joinBody}>{JOIN.body}</p>
+                    <a href={MAILTO} className={styles.btnPrimary}>
+                        Contact us <Caret />
+                    </a>
+                </div>
+                <ContactCard />
+            </div>
+        </section>
+    );
+};
+
+/* --- learn more ----------------------------------------------------- */
+
+const LearnMore: React.FC = () => (
+    <section id="learn" className={styles.band}>
+        <div className={styles.container}>
+            <div className={styles.bandHeader}>
+                <h2 className={styles.bandH2}>Learn more.</h2>
+                <span className={styles.bandMonoMeta}>{String(LEARN.length).padStart(2, '0')} · resources</span>
+            </div>
+            <div className={styles.learnGrid}>
+                {LEARN.map((l) => (
+                    <a key={l.href} href={l.href} target="_blank" rel="noopener noreferrer" className={styles.learnCard}>
+                        <span className={styles.learnCardKind}>{l.kind}</span>
+                        <span className={styles.learnCardTitle}>{l.title}</span>
+                        <span className={styles.learnCardMeta}>
+                            <span>{l.meta}</span>
+                            <ArrowOutwardIcon fontSize="inherit" />
+                        </span>
+                    </a>
+                ))}
+            </div>
+        </div>
+    </section>
+);
+
+/* --- footer --------------------------------------------------------- */
+
+const SiteFooter: React.FC = () => (
+    <footer className={styles.footer}>
+        <div className={styles.container}>
+            <div className={styles.footerTop}>
+                <Wordmark size={13} />
+                <span className={styles.eyebrowPlain}>housed at</span>
+                <a href={ORG.groupUrl} target="_blank" rel="noopener noreferrer">
+                    <Image src={viralCommLogo} alt="Viral Communications" className={styles.footerLogo} style={{ height: 28, width: 'auto' }} />
+                </a>
+                <a href={ORG.mediaLabUrl} target="_blank" rel="noopener noreferrer">
+                    <Image src={mediaLabLogo} alt="MIT Media Lab" className={styles.footerLogo} style={{ height: 22, width: 'auto' }} />
+                </a>
+                <span className={styles.spacer} />
+                <a href={SOCIAL.x.href} target="_blank" rel="noopener noreferrer" className={styles.footerLink}>
+                    X · {SOCIAL.x.handle}
+                </a>
+                <a href={SOCIAL.linkedin.href} target="_blank" rel="noopener noreferrer" className={styles.footerLink}>
+                    LinkedIn
+                </a>
+                <a href={MAILTO} className={styles.footerLink}>{CONTACT_EMAIL}</a>
+            </div>
+            <div className={styles.footerBottom}>
+                <span className={styles.eyebrowPlain}>© {new Date().getFullYear()} · Latent Lab</span>
+                <span className={styles.spacer} />
+                <a href="/api/" className={styles.footerMute}>For agents</a>
+                <a href={PROJECT_PAGE.href} target="_blank" rel="noopener noreferrer" className={styles.footerMute}>
+                    Project page
+                </a>
+            </div>
+        </div>
+    </footer>
+);
+
+/* --- root ----------------------------------------------------------- */
+
+const LandingInner: React.FC = () => {
+    const { theme, audience } = useLanding();
+
+    useEffect(() => {
+        // A machine-readable hint agents can scrape from the rendered HTML: a
+        // <link rel="alternate"> to the discovery manifest, so headless
+        // crawlers find the API even when they render "human" mode.
+        if (typeof document === 'undefined') return;
+        const existing = document.querySelector('link[data-ll-mcp="api"]') as HTMLLinkElement | null;
+        const href = `${window.location.origin.replace(/\/$/, '')}/api/`;
+        const link = existing || document.createElement('link');
+        link.setAttribute('rel', 'alternate');
+        link.setAttribute('type', 'application/json');
+        link.setAttribute('title', 'Latent Lab API discovery (MCP)');
+        link.setAttribute('href', href);
+        link.setAttribute('data-ll-mcp', 'api');
+        if (!existing) document.head.appendChild(link);
+    }, []);
+
+    return (
+        <div className={`${styles.root} llRoot`} data-ll-theme={theme} data-ll-audience={audience}>
+            <Nav />
+            <Hero />
+            <section id="use-cases">
+                <InvestigationBand {...INVESTIGATIONS[0]} visual={<OverlayDemo />} flip={false} />
+                <InvestigationBand {...INVESTIGATIONS[1]} visual={<EvolutionDemo />} flip />
+                <InvestigationBand {...INVESTIGATIONS[2]} visual={<SynthesisDemo />} flip={false} />
+            </section>
+            <About />
+            <Partners />
+            <Publications />
+            <Join />
+            <LearnMore />
+            <SiteFooter />
+        </div>
+    );
+};
+
+export default function PlatformLanding() {
+    return (
+        <LandingProvider>
+            <LandingInner />
+        </LandingProvider>
     );
 }
