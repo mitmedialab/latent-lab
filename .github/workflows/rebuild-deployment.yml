@@ -1,20 +1,27 @@
 # One-click rebuild of a hosted deployment from the Actions tab.
 #
-#   Actions → "Rebuild deployment" → "Run workflow" → pick a target → Run
+#   Actions → "Rebuild deployment" → "Run workflow" → pick a target
+#   (and, optionally, a branch — default main) → Run
 #
 # The job SSHes into the chosen box and, from ~/github/latent-lab:
-#   1. fetches main from GitHub — authenticated with this run's own
-#      GITHUB_TOKEN (the repo is private; the box keeps no credential) —
+#   1. fetches the chosen branch from GitHub — authenticated with this run's
+#      own GITHUB_TOKEN (the repo is private; the box keeps no credential) —
 #      and hard-resets the checkout to it
 #   2. stops and removes every container
 #   3. `docker system prune -a --volumes -f`  (images, networks, volumes, cache)
-#   4. `make run <env>` — `cloud` for latentlab and mirror, `filescape` for filescape
+#   4. `make run <env>` — `cloud` for latentlab, latentlabdev and mirror,
+#      `filescape` for filescape
 # then polls the public URL until it answers (warning only, never fails the run).
 #
 # TARGETS
-#   latentlab   latentlab.media.mit.edu   make run cloud
-#   mirror      mirror.media.mit.edu      make run cloud
-#   filescape   filescape.media.mit.edu   make run filescape
+#   latentlab      latentlab.media.mit.edu      make run cloud
+#   latentlabdev   latentlabdev.media.mit.edu   make run cloud   (dev server)
+#   mirror         mirror.media.mit.edu         make run cloud
+#   filescape      filescape.media.mit.edu      make run filescape
+#
+# BRANCH
+#   `branch` is any branch name on this repo; it defaults to main. Typical
+#   use: production targets from main, latentlabdev from a feature branch.
 #
 # SECRETS  (repo → Settings → Secrets and variables → Actions)
 #   DEPLOY_USER       SSH login shared by all three boxes
@@ -42,8 +49,14 @@ on:
         required: true
         options:
           - latentlab
+          - latentlabdev
           - mirror
           - filescape
+      branch:
+        description: Branch to deploy
+        type: string
+        required: true
+        default: main
 
 concurrency:
   group: rebuild-${{ inputs.target }}
@@ -54,13 +67,14 @@ permissions:
 
 jobs:
   rebuild:
-    name: Rebuild ${{ inputs.target }}
+    name: Rebuild ${{ inputs.target }} from ${{ inputs.branch }}
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 90
 
     env:
       TARGET: ${{ inputs.target }}
+      BRANCH: ${{ inputs.branch }}
       HOST: ${{ inputs.target }}.media.mit.edu
       DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
       SSHPASS: ${{ secrets.DEPLOY_PASSWORD }}
@@ -70,6 +84,18 @@ jobs:
         run: |
           [ -n "$DEPLOY_USER" ] || { echo "::error::DEPLOY_USER secret is not set"; exit 1; }
           [ -n "$SSHPASS" ]     || { echo "::error::DEPLOY_PASSWORD secret is not set"; exit 1; }
+
+      - name: Check the branch exists on this repo
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [ -n "$BRANCH" ] || { echo "::error::branch input is empty"; exit 1; }
+          case "$BRANCH" in
+            -*|*..*|*/) echo "::error::'$BRANCH' is not a valid branch name"; exit 1 ;;
+          esac
+          sha="$(gh api "repos/${{ github.repository }}/branches/$BRANCH" --jq .commit.sha 2>/dev/null || true)"
+          [ -n "$sha" ] || { echo "::error::branch '$BRANCH' does not exist on ${{ github.repository }}"; exit 1; }
+          echo "Deploying $BRANCH @ ${sha:0:7} to $HOST"
 
       - name: Install sshpass
         run: sudo apt-get update -q && sudo apt-get install -y -q sshpass
@@ -82,7 +108,7 @@ jobs:
             *)         echo "make_env=cloud"     >> "$GITHUB_OUTPUT" ;;
           esac
 
-      - name: Rebuild on ${{ env.HOST }}
+      - name: Rebuild ${{ env.HOST }} from ${{ env.BRANCH }}
         env:
           MAKE_ENV: ${{ steps.env.outputs.make_env }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -91,20 +117,21 @@ jobs:
           # Settings and the token travel on stdin ahead of the script — never
           # on the ssh command line, so they appear in no process list.
           {
-            printf 'MAKE_ENV=%q\nGH_TOKEN=%q\nREPO_URL=%q\n' "$MAKE_ENV" "$GH_TOKEN" "$REPO_URL"
+            printf 'MAKE_ENV=%q\nBRANCH=%q\nGH_TOKEN=%q\nREPO_URL=%q\n' "$MAKE_ENV" "$BRANCH" "$GH_TOKEN" "$REPO_URL"
             cat <<'REMOTE'
           set -euxo pipefail
           cd ~/github/latent-lab
 
-          # 1. latest main — fetch authenticated with the run's GITHUB_TOKEN
-          #    (tracing off for that line so the header never reaches the log)
+          # 1. latest tip of the chosen branch — fetch authenticated with the
+          #    run's GITHUB_TOKEN (tracing off for that line so the header
+          #    never reaches the log)
           set +x
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-            fetch --no-tags "$REPO_URL" main
+            fetch --no-tags "$REPO_URL" "$BRANCH"
           unset auth GH_TOKEN
           set -x
-          git checkout -q -B main FETCH_HEAD
+          git checkout -q -B "$BRANCH" FETCH_HEAD
           git log -1 --oneline
 
           # 2. stop + remove every container (no-op when there are none)
