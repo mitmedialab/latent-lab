@@ -456,7 +456,11 @@ describe('BottomNav timeline field picker', () => {
         renderNav();
         expect(useTimelineStore.getState().timelineMode).toBe('date');
 
-        const slot = screen.getByText(/^(Year|Month|Week|Day|Hour|Minute)/);
+        // `div`: the Range / Week / Month window toggle buttons also carry
+        // unit-like labels.
+        const slot = screen.getByText(/^(Year|Month|Week|Day|Hour|Minute)/, {
+            selector: 'div',
+        });
         fireEvent.click(slot);
         expect(useUIPanelStore.getState().timeNavOpen).toBe(true);
         expect(screen.getByText('Minute')).toBeInTheDocument();
@@ -464,6 +468,111 @@ describe('BottomNav timeline field picker', () => {
         for (const input of screen.getAllByRole('slider')) {
             expect(input.getAttribute('step')).toBe('1');
         }
+    });
+
+    it('offers Range / Week / Month windows in date mode, Range active', () => {
+        renderNav();
+        const group = screen.getByRole('group', { name: 'Timeline window' });
+        const range = within(group).getByRole('button', { name: 'Range' });
+        expect(range.getAttribute('aria-pressed')).toBe('true');
+        expect(screen.getAllByRole('slider').length).toBe(2);
+    });
+
+    it('a Month window swaps in a one-thumb slider that steps whole months', () => {
+        // Local-noon dates: the built-in path windows in local time, and
+        // the runner's zone is not pinned.
+        const localIso = (y: number, m: number, d: number) =>
+            new Date(y, m, d, 12).toISOString();
+        useTimelineStore.getState().initializeTimeline(
+            makePoints().map((p, i) => ({
+                ...p,
+                date: [
+                    localIso(2019, 6, 15),
+                    localIso(2020, 0, 10),
+                    localIso(2021, 5, 10),
+                    '',
+                    '',
+                ][i],
+            }))
+        );
+        renderNav();
+        const group = screen.getByRole('group', { name: 'Timeline window' });
+        fireEvent.click(within(group).getByRole('button', { name: 'Month' }));
+
+        expect(useTimelineStore.getState().windowSize).toBe('month');
+        const sliders = screen.getAllByRole('slider');
+        expect(sliders.length).toBe(1);
+        // 2019-07 … 2021-06 → 24 months; opens on the first.
+        expect(sliders[0].getAttribute('max')).toBe('23');
+        expect(screen.getByText('Jul 2019')).toBeInTheDocument();
+        // The time-unit dropdown is replaced by the window toggle.
+        expect(
+            screen.queryByText(/^(Year|Day|Hour|Minute)/, { selector: 'div' })
+        ).toBeNull();
+
+        expect(
+            screen.getByRole('button', { name: 'Previous month with items' })
+        ).toBeDisabled();
+        fireEvent.click(screen.getByRole('button', { name: 'Next month with items' }));
+        expect(screen.getByText('Aug 2019')).toBeInTheDocument();
+
+        fireEvent.change(sliders[0], { target: { value: '23' } });
+        expect(screen.getByText('Jun 2021')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Next month with items' })).toBeDisabled();
+
+        // Back to Range restores the full two-thumb span.
+        fireEvent.click(within(group).getByRole('button', { name: 'Range' }));
+        expect(screen.getAllByRole('slider').length).toBe(2);
+        const { timelineRange, minMaxYears } = useTimelineStore.getState();
+        expect(timelineRange).toEqual(minMaxYears);
+    });
+
+    it('Month windows show item counts and the arrows skip empty months', () => {
+        const localIso = (y: number, m: number, d: number) =>
+            new Date(y, m, d, 12).toISOString();
+        const points = makePoints().map((p, i) => ({
+            ...p,
+            date: [
+                localIso(2020, 0, 10),
+                localIso(2020, 0, 20),
+                localIso(2020, 3, 5),
+                '',
+                '',
+            ][i],
+        }));
+        useTimelineStore.getState().initializeTimeline(points);
+        renderNav({ dataPoints: points });
+        fireEvent.click(screen.getByRole('button', { name: 'Month' }));
+
+        expect(screen.getByText('Jan 2020')).toBeInTheDocument();
+        // Undated rows are not counted.
+        expect(screen.getByText('2 items')).toBeInTheDocument();
+
+        // Feb and Mar are empty: › goes straight to April.
+        fireEvent.click(
+            screen.getByRole('button', { name: 'Next month with items' })
+        );
+        expect(screen.getByText('Apr 2020')).toBeInTheDocument();
+        expect(screen.getByText('1 item')).toBeInTheDocument();
+
+        // Dragging still reaches an empty month, and says so.
+        fireEvent.change(screen.getByRole('slider'), {
+            target: { value: '1' },
+        });
+        expect(screen.getByText('Feb 2020')).toBeInTheDocument();
+        expect(screen.getByText('no items')).toBeInTheDocument();
+        fireEvent.click(
+            screen.getByRole('button', { name: 'Previous month with items' })
+        );
+        expect(screen.getByText('Jan 2020')).toBeInTheDocument();
+    });
+
+    it('hides the window toggle outside date mode', () => {
+        activateField('weight', makePoints());
+        renderNav();
+        expect(
+            screen.queryByRole('group', { name: 'Timeline window' })
+        ).toBeNull();
     });
 
     it('explains when the active field is missing from the metadata', () => {

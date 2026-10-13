@@ -1091,6 +1091,7 @@ export default function DatasetViz({
                 dataset={dataset}
                 metadata={metadata}
                 metadataLoading={metadataLoading}
+                dataPoints={throttledDataPoints}
             />
             {listViewSelected && (
                 <ListView
