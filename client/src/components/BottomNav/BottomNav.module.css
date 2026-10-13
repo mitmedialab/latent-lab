@@ -113,7 +113,7 @@
   margin-bottom: 60px;
   /* Sits under the unit selector, which now follows the 28px field
      button + 12px gap. */
-  margin-left: 106px;
+  margin-left: 106px; /* fallback; BottomNav measures the unit button */
   background-color: var(--color-surface-transparent-light);
   backdrop-filter: opacity(95%);
   backdrop-filter: blur(10px);
@@ -284,4 +284,59 @@
 :global(html[data-brand='mirror']) .timeButton:hover {
   background-color: rgba(255, 255, 255, 0.05);
   color: var(--am-ink);
+}
+
+/* Range / Week / Month: free two-thumb range, or a fixed calendar window
+   the viewer steps through. Shown in date mode only. */
+.windowToggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  border-radius: 4px;
+  background-color: var(--color-surface);
+  padding: 2px;
+  gap: 2px;
+}
+
+.windowOption {
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.windowOption:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.windowOptionActive,
+.windowOptionActive:hover {
+  background-color: var(--color-primary);
+  color: var(--color-surface);
+}
+
+@media (max-width: 1024px) and (hover: none) and (orientation: landscape) {
+  .windowOption {
+    padding: 2px 5px;
+    font-size: 11px;
+  }
+}
+
+:global(html[data-brand='mirror']) .windowToggle {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--am-fog-2);
+}
+
+:global(html[data-brand='mirror']) .windowOption {
+  font-family: var(--am-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: lowercase;
+}
+
+:global(html[data-brand='mirror']) .windowOptionActive {
+  background: var(--am-fog-2);
+  color: var(--am-ink, inherit);
 }

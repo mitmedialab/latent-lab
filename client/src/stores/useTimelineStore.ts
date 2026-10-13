@@ -2,10 +2,14 @@ import { create } from 'zustand';
 import Range from '@/types/Range';
 import { AutoplayScale } from '@/types/AutoplayScale';
 import {
+    addWindows,
     getMappedRange,
     getTimelineRange,
+    getWindowRange,
+    getWindowStart,
     ResolvedTimelineField,
     TimelineMode,
+    TimelineWindow,
 } from '@/utils/timeline';
 
 export type TimelineFieldSource = 'default' | 'user';
@@ -42,6 +46,11 @@ interface TimelineState {
 
     // Time window for semantic axes
     timeWindow: 'years' | 'months';
+
+    // Fixed-width window: 'free' is the two-thumb range; 'week' / 'month'
+    // pin the range to one calendar week / month that the viewer steps
+    // through. Date mode only.
+    windowSize: TimelineWindow;
 }
 
 interface TimelineStore extends TimelineState {
@@ -64,14 +73,65 @@ interface TimelineStore extends TimelineState {
     setAutoplayScale: (scale: AutoplayScale | undefined) => void;
     setTimeWindow: (window: 'years' | 'months') => void;
 
+    // Fixed-width window actions
+    setWindowSize: (size: TimelineWindow) => void;
+    // Jump to the window containing `ms`, clamped to the data's range.
+    setWindowAt: (ms: number) => void;
+
     // Utility methods
-    startAutoplay: (interval: number, step: number, maxRange: Range) => void;
+    // In window mode `step` is ignored; `windowStarts` (ascending) lists
+    // the windows to cycle through — the caller passes only those holding
+    // data so playback skips empty stretches. Omitted = every window.
+    startAutoplay: (
+        interval: number,
+        step: number,
+        maxRange: Range,
+        windowStarts?: readonly number[]
+    ) => void;
     stopAutoplay: () => void;
     calculateAutoplayScale: (maxRange: Range | undefined) => AutoplayScale;
     initializeTimeline: (dataPoints: any[]) => void;
     resetTimeline: () => void;
     updateTimelineToFullRange: () => void;
 }
+
+// A resolved custom field pins its values to UTC; the built-in date path
+// is local time (same rule the slider labels follow).
+const isUtc = (state: TimelineState) => state.timelineFieldData != null;
+
+// The window containing `ms`, with `ms` first clamped into the data range
+// so stepping past either end parks on the first / last window.
+const clampWindow = (
+    ms: number,
+    size: Exclude<TimelineWindow, 'free'>,
+    range: Range,
+    utc: boolean
+): Range => {
+    const clamped = Math.min(Math.max(ms, range.min), range.max);
+    return getWindowRange(getWindowStart(clamped, size, utc), size, utc);
+};
+
+// initializeTimeline re-runs on every throttled data commit while a map
+// streams in. In window mode it must not snap the slider back to the full
+// range: keep the viewer's current window (re-clamped to the possibly
+// wider range), or drop to 'free' when the mode is no longer a date.
+const keepWindow = (
+    state: TimelineState,
+    range: Range,
+    mode: TimelineMode
+): Partial<TimelineState> => {
+    const { windowSize, timelineRange } = state;
+    if (windowSize === 'free') return {};
+    if (mode !== 'date') return { windowSize: 'free' };
+    return {
+        timelineRange: clampWindow(
+            timelineRange?.min ?? range.min,
+            windowSize,
+            range,
+            isUtc(state)
+        ),
+    };
+};
 
 export const useTimelineStore = create<TimelineStore>((set, get) => ({
     // Initial state
@@ -89,6 +149,7 @@ export const useTimelineStore = create<TimelineStore>((set, get) => ({
     autoplayTriggered: false,
     autoplayScale: undefined,
     timeWindow: 'years',
+    windowSize: 'free',
 
     // Timeline actions
     setTimelineRange: (range) => set({ timelineRange: range }),
@@ -151,13 +212,71 @@ export const useTimelineStore = create<TimelineStore>((set, get) => ({
     setAutoplayScale: (scale) => set({ autoplayScale: scale }),
     setTimeWindow: (window) => set({ timeWindow: window }),
 
+    // Fixed-width window actions
+    setWindowSize: (size) => {
+        const { windowSize, timelineMode, minMaxYears, timelineRange } = get();
+        if (size === windowSize) return;
+        // The running interval captured the old step / loop shape.
+        get().stopAutoplay();
+        if (size === 'free') {
+            set({ windowSize: 'free', timelineRange: minMaxYears });
+            return;
+        }
+        if (timelineMode !== 'date' || !minMaxYears) return;
+        // Open on the window holding the current range's start, so
+        // switching from a narrowed free range keeps the viewer's place.
+        const anchor = timelineRange?.min ?? minMaxYears.min;
+        set({
+            windowSize: size,
+            timelineRange: clampWindow(anchor, size, minMaxYears, isUtc(get())),
+        });
+    },
+
+    setWindowAt: (ms) => {
+        const { windowSize, minMaxYears } = get();
+        if (windowSize === 'free' || !minMaxYears) return;
+        set({
+            timelineRange: clampWindow(ms, windowSize, minMaxYears, isUtc(get())),
+        });
+    },
+
     // Utility methods
-    startAutoplay: (interval: number, step: number, maxRange: Range) => {
+    startAutoplay: (
+        interval: number,
+        step: number,
+        maxRange: Range,
+        windowStarts?: readonly number[]
+    ) => {
         const { timelineRange, intervalId: currentIntervalId } = get();
 
         // Stop any existing autoplay
         if (currentIntervalId) {
             clearInterval(currentIntervalId);
+        }
+
+        const { windowSize, minMaxYears } = get();
+        if (windowSize !== 'free' && timelineRange && minMaxYears) {
+            // Window mode slides the fixed window forward one window per
+            // tick and wraps to the first window after the last.
+            const utc = isUtc(get());
+            const first = getWindowStart(minMaxYears.min, windowSize, utc);
+            const last = getWindowStart(minMaxYears.max, windowSize, utc);
+            let start = getWindowStart(timelineRange.min, windowSize, utc);
+            const next = (from: number): number => {
+                if (windowStarts && windowStarts.length > 0) {
+                    const i = windowStarts.findIndex((s) => s > from);
+                    return windowStarts[i === -1 ? 0 : i];
+                }
+                return from >= last
+                    ? first
+                    : addWindows(from, windowSize, 1, utc);
+            };
+            const newIntervalId = setInterval(() => {
+                start = next(start);
+                set({ timelineRange: getWindowRange(start, windowSize, utc) });
+            }, interval);
+            set({ intervalId: newIntervalId, autoplayTriggered: true });
+            return;
         }
 
         if (timelineRange && maxRange) {
@@ -236,6 +355,7 @@ export const useTimelineStore = create<TimelineStore>((set, get) => ({
                     minMaxYears: mapped,
                     timelineMode: timelineFieldData.mode,
                     autoplayScale,
+                    ...keepWindow(get(), mapped, timelineFieldData.mode),
                 });
                 return;
             }
@@ -248,6 +368,7 @@ export const useTimelineStore = create<TimelineStore>((set, get) => ({
                 minMaxYears: undefined,
                 timelineMode: 'date',
                 autoplayScale: undefined,
+                windowSize: 'free',
             });
             return;
         }
@@ -262,6 +383,7 @@ export const useTimelineStore = create<TimelineStore>((set, get) => ({
             minMaxYears: result.range,
             timelineMode: result.mode,
             autoplayScale,
+            ...keepWindow(get(), result.range, result.mode),
         });
     },
 
@@ -285,6 +407,7 @@ export const useTimelineStore = create<TimelineStore>((set, get) => ({
             autoplayTriggered: false,
             autoplayScale: undefined,
             timeWindow: 'years',
+            windowSize: 'free',
         });
     },
 

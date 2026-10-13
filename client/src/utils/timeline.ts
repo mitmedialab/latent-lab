@@ -631,3 +631,111 @@ export const getTimelineWindowForIds = (
     if (values.length === 0) return undefined;
     return { min: getMin(values), max: getMax(values) };
 };
+
+// ---------------------------------------------------------------------------
+// Fixed-width windows. Instead of dragging two thumbs, the viewer can step
+// through the map one calendar week or month at a time. Windows are
+// calendar-aligned (weeks start on Monday) in local time for the built-in
+// Object.date path and in UTC for a custom field, matching the labels the
+// slider already shows for each path.
+// ---------------------------------------------------------------------------
+
+export type TimelineWindow = 'free' | 'week' | 'month';
+
+// Start of the window containing `ms`.
+export const getWindowStart = (
+    ms: number,
+    size: Exclude<TimelineWindow, 'free'>,
+    utc = false
+): number => {
+    const d = new Date(ms);
+    const year = utc ? d.getUTCFullYear() : d.getFullYear();
+    const month = utc ? d.getUTCMonth() : d.getMonth();
+    const make = (y: number, m: number, day: number) =>
+        utc ? Date.UTC(y, m, day) : new Date(y, m, day).getTime();
+    if (size === 'month') return make(year, month, 1);
+    const date = utc ? d.getUTCDate() : d.getDate();
+    const weekday = utc ? d.getUTCDay() : d.getDay();
+    // getDay(): 0 = Sunday. Shift so Monday is day 0 of the week.
+    return make(year, month, date - ((weekday + 6) % 7));
+};
+
+// Start of the window `n` windows after the one starting at `start`.
+// Built from calendar fields (not fixed ms) so DST shifts and uneven month
+// lengths never drift the alignment.
+export const addWindows = (
+    start: number,
+    size: Exclude<TimelineWindow, 'free'>,
+    n: number,
+    utc = false
+): number => {
+    const d = new Date(start);
+    const year = utc ? d.getUTCFullYear() : d.getFullYear();
+    const month = utc ? d.getUTCMonth() : d.getMonth();
+    const date = utc ? d.getUTCDate() : d.getDate();
+    const make = (y: number, m: number, day: number) =>
+        utc ? Date.UTC(y, m, day) : new Date(y, m, day).getTime();
+    return size === 'month'
+        ? make(year, month + n, 1)
+        : make(year, month, date + 7 * n);
+};
+
+// The slider range covering one window. The timeline filter is inclusive
+// at both ends, so the window ends 1 ms before the next one begins.
+export const getWindowRange = (
+    start: number,
+    size: Exclude<TimelineWindow, 'free'>,
+    utc = false
+): Range => ({ min: start, max: addWindows(start, size, 1, utc) - 1 });
+
+// Every window start overlapping `range`, in order. Capped so a malformed
+// date (e.g. year 1 next to year 2025) can't allocate an enormous array.
+export const MAX_TIMELINE_WINDOWS = 5000;
+export const getWindowStarts = (
+    range: Range,
+    size: Exclude<TimelineWindow, 'free'>,
+    utc = false
+): number[] => {
+    const starts: number[] = [];
+    let start = getWindowStart(range.min, size, utc);
+    while (start <= range.max && starts.length < MAX_TIMELINE_WINDOWS) {
+        starts.push(start);
+        start = addWindows(start, size, 1, utc);
+    }
+    return starts;
+};
+
+// Items per window, aligned with `starts` (ascending window starts from
+// getWindowStarts). Items without a timeline value (undated, or unmapped
+// under a custom field) are left out: on the slider they park at the max,
+// but counting them would pile them all into the last window.
+export const countPerWindow = (
+    data: readonly Data[],
+    starts: readonly number[],
+    valueMap?: Map<number, number> | null
+): number[] => {
+    const counts = new Array<number>(starts.length).fill(0);
+    if (starts.length === 0) return counts;
+    for (const item of data) {
+        // Overview placeholders are stand-ins for rows still streaming in.
+        if (item.placeholder) continue;
+        const value = valueMap
+            ? valueMap.get(item.object_id)
+            : item.date
+              ? Date.parse(item.date)
+              : undefined;
+        if (value === undefined || !Number.isFinite(value)) continue;
+        if (value < starts[0]) continue;
+        // Last start ≤ value. Values past the final window's end only come
+        // from a capped (MAX_TIMELINE_WINDOWS) list; they land in the last.
+        let lo = 0;
+        let hi = starts.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (starts[mid] <= value) lo = mid;
+            else hi = mid - 1;
+        }
+        counts[lo]++;
+    }
+    return counts;
+};

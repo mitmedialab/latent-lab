@@ -1,14 +1,14 @@
 import { create } from 'zustand';
 import { DisplayModeOptions } from '@/components/Settings/types/DisplayMode';
-import { ACTIVE_BRAND } from '@/lib/brand/registry';
 
-// Which field colours the dots until the viewer picks another. Algorithmic
-// Mirror (ADR-074) opens on "dot colour = platform": the social-media merge
-// writes each row's platform into `group`, so the brand's default is the
-// existing "group" colouring. Every other deployment keeps "cluster".
+// Which field colours the dots until the viewer picks another. Every
+// deployment opens on "group" (the dataset's own grouping column); viewers
+// switch to "cluster" from the legend. On Algorithmic Mirror (ADR-074) the
+// social-media merge writes each row's platform into `group`, so this is
+// that brand's "dot colour = platform".
 // Used by the initial state AND resetToDefaults (which must agree — see
 // the enableTopicSelection note below).
-const DEFAULT_COLOR_BY_FIELD = ACTIVE_BRAND.slug === 'mirror' ? 'group' : 'cluster';
+const DEFAULT_COLOR_BY_FIELD = 'group';
 
 // Contour rendering mode type
 export type ContourRenderMode = 'throttle' | 'debounce';

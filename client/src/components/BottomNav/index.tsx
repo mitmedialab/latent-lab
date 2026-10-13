@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
     FaPlay,
     FaInfoCircle,
@@ -10,17 +10,30 @@ import {
 
 import InfoModal from '../InfoModal';
 import RangeSlider from '../shared/RangeSlider';
+import WindowSlider from '../shared/WindowSlider';
 import TimelineFieldModal from '../TimelineFieldModal';
 
 import styles from './BottomNav.module.css';
 
 import { AutoplayScale } from '@/types/AutoplayScale';
 import Range from '@/types/Range';
+import Data from '@/types/Data';
 import Dataset from '@/types/Dataset';
 import { useUIPanelStore } from '@/stores/useUIPanelStore';
 import { useTimelineStore } from '@/stores/useTimelineStore';
-import { resolveTimelineFieldByName,
-    isTimelineFieldPending } from '@/utils/timeline';
+import {
+    countPerWindow,
+    getWindowStarts,
+    resolveTimelineFieldByName,
+    isTimelineFieldPending,
+    TimelineWindow,
+} from '@/utils/timeline';
+
+const WINDOW_OPTIONS: { value: TimelineWindow; label: string }[] = [
+    { value: 'free', label: 'Range' },
+    { value: 'week', label: 'Week' },
+    { value: 'month', label: 'Month' },
+];
 
 interface BottomNavProps {
     maxRange: Range | undefined;
@@ -31,6 +44,9 @@ interface BottomNavProps {
     // True while `/metadata` is still being fetched client-side, so the
     // picker can say "loading" instead of "no eligible field".
     metadataLoading?: boolean;
+    // Loaded points (throttled while streaming): week / month windows draw
+    // a per-window item histogram from them and skip empty windows.
+    dataPoints?: Data[];
 }
 
 const BottomNav = ({
@@ -38,6 +54,7 @@ const BottomNav = ({
     dataset,
     metadata,
     metadataLoading,
+    dataPoints,
 }: BottomNavProps) => {
     // UI Panel store
     const {
@@ -68,10 +85,61 @@ const BottomNav = ({
         timelineFieldData,
         timelineStep,
         timelineAutoplayStep,
+        minMaxYears,
+        windowSize,
+        setWindowSize,
+        setWindowAt,
+        timelineValueMap,
     } = useTimelineStore();
     const isIdMode = timelineMode === 'id';
     // ADR-075: a numeric metadata field drives the slider — no time units.
     const isNumericMode = timelineMode === 'numeric';
+    // Fixed-width week / month windows (date mode only): one thumb that
+    // steps whole calendar windows instead of a free two-thumb range.
+    const isWindowMode = windowSize !== 'free' && timelineMode === 'date';
+    const windowUtc = timelineFieldData != null;
+    const windowExtent = minMaxYears ?? maxRange;
+    const windowStarts = useMemo(
+        () =>
+            isWindowMode && windowExtent
+                ? getWindowStarts(windowExtent, windowSize, windowUtc)
+                : [],
+        [isWindowMode, windowExtent, windowSize, windowUtc]
+    );
+    // Keyed on the window list and the (throttled) points, never on the
+    // slider position, so scrubbing doesn't recount.
+    const windowCounts = useMemo(
+        () =>
+            dataPoints && windowStarts.length > 0
+                ? countPerWindow(dataPoints, windowStarts, timelineValueMap)
+                : undefined,
+        [dataPoints, windowStarts, timelineValueMap]
+    );
+    // The unit menu (Year / Month / …) opens centred above the unit
+    // button. It lives outside the bar, so its offset is measured from the
+    // button rather than hard-coded: the window toggle before the button
+    // (and the label's own width) move it.
+    const containerRef = useRef<HTMLDivElement>(null);
+    const unitButtonRef = useRef<HTMLDivElement>(null);
+    const [unitMenuLeft, setUnitMenuLeft] = useState<number | null>(null);
+    const showWindowToggle = timelineMode === 'date' && !!maxRange;
+    useLayoutEffect(() => {
+        const button = unitButtonRef.current;
+        const container = containerRef.current;
+        if (!button || !container) return;
+        const measure = () => {
+            const b = button.getBoundingClientRect();
+            const c = container.getBoundingClientRect();
+            // 35 = half the menu's 70px width (.timesBox).
+            setUnitMenuLeft(b.left - c.left + b.width / 2 - 35);
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(measure);
+        observer.observe(button);
+        observer.observe(container);
+        return () => observer.disconnect();
+    }, [showWindowToggle, isIdMode, isNumericMode, isWindowMode]);
     const [infoTriggered, setInfoTriggerd] = useState(false);
     const [fieldPickerOpen, setFieldPickerOpen] = useState(false);
 
@@ -79,10 +147,10 @@ const BottomNav = ({
     // the mode changes underneath it (e.g. the viewer picks a numeric
     // field while it is open).
     useEffect(() => {
-        if ((isIdMode || isNumericMode) && timeNavOpen) {
+        if ((isIdMode || isNumericMode || isWindowMode) && timeNavOpen) {
             setTimeNavOpen(false);
         }
-    }, [isIdMode, isNumericMode, timeNavOpen, setTimeNavOpen]);
+    }, [isIdMode, isNumericMode, isWindowMode, timeNavOpen, setTimeNavOpen]);
 
     const getAutoplayScale = (scale: AutoplayScale) => {
         switch (scale) {
@@ -119,7 +187,16 @@ const BottomNav = ({
                 : isNumericMode
                   ? timelineAutoplayStep
                   : getAutoplayScale(autoplayScale);
-            startAutoplay(500, step, maxRange);
+            // Window mode plays through the windows that hold items; a
+            // slower tick gives each window's map time to be read.
+            if (isWindowMode) {
+                const playable = windowCounts
+                    ? windowStarts.filter((_, i) => windowCounts[i] > 0)
+                    : undefined;
+                startAutoplay(900, step, maxRange, playable);
+            } else {
+                startAutoplay(500, step, maxRange);
+            }
             setAutoplayTriggered(true);
         }
     };
@@ -174,6 +251,7 @@ const BottomNav = ({
     return (
         <>
             <div
+                ref={containerRef}
                 className={`${styles.BottomNavContainer} ${
                     workbenchOpen || settingsSelected || qaSelected || comparativeDatasetPanelOpen || metadataFiltersPanelOpen || projectionTransformPanelOpen
                         ? styles.collapsed
@@ -201,6 +279,30 @@ const BottomNav = ({
                         )}
                     </button>
 
+                    {showWindowToggle && (
+                        <div
+                            className={styles.windowToggle}
+                            role="group"
+                            aria-label="Timeline window"
+                        >
+                            {WINDOW_OPTIONS.map((option) => (
+                                <button
+                                    key={option.value}
+                                    type="button"
+                                    className={`${styles.windowOption} ${
+                                        windowSize === option.value
+                                            ? styles.windowOptionActive
+                                            : ''
+                                    }`}
+                                    aria-pressed={windowSize === option.value}
+                                    onClick={() => setWindowSize(option.value)}
+                                >
+                                    {option.label}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+
                     {isIdMode ? (
                         <div className={styles.timeSelectButton}>Row</div>
                     ) : isNumericMode ? (
@@ -210,8 +312,9 @@ const BottomNav = ({
                         >
                             {numericSlotLabel}
                         </div>
-                    ) : (
+                    ) : isWindowMode ? null : (
                         <div
+                            ref={unitButtonRef}
                             className={styles.timeSelectButton}
                             onClick={() => setTimeNavOpen(!timeNavOpen)}
                         >
@@ -229,7 +332,16 @@ const BottomNav = ({
                     )}
 
                     <div className={styles.itemFull}>
-                        {maxRange && (
+                        {maxRange && isWindowMode ? (
+                            <WindowSlider
+                                starts={windowStarts}
+                                counts={windowCounts}
+                                value={timelineRange}
+                                size={windowSize}
+                                utc={windowUtc}
+                                onSelect={setWindowAt}
+                            />
+                        ) : maxRange && (
                             <RangeSlider
                                 min={maxRange.min}
                                 max={maxRange.max}
@@ -284,6 +396,11 @@ const BottomNav = ({
                             ? styles.timesBoxOpen
                             : styles.timesBoxClosed
                     }  ${workbenchOpen || settingsSelected || qaSelected || comparativeDatasetPanelOpen || metadataFiltersPanelOpen || projectionTransformPanelOpen ? styles.timesBoxShifted : ''}`}
+                    style={
+                        unitMenuLeft === null
+                            ? undefined
+                            : { marginLeft: unitMenuLeft }
+                    }
                 >
                     {timeNavOpen && !isIdMode && !isNumericMode && (
                         <>
