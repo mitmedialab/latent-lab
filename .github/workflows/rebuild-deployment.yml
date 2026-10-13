@@ -1,0 +1,123 @@
+# One-click rebuild of a hosted deployment from the Actions tab.
+#
+#   Actions → "Rebuild deployment" → "Run workflow" → pick a target → Run
+#
+# The job SSHes into the chosen box and, from ~/github/latent-lab:
+#   1. fetches origin and hard-resets the checkout to origin/main
+#   2. stops and removes every container
+#   3. `docker system prune -a --volumes -f`  (images, networks, volumes, cache)
+#   4. `make run <env>` — `cloud` for latentlab and mirror, `filescape` for filescape
+# then polls the public URL until it answers (warning only, never fails the run).
+#
+# TARGETS
+#   latentlab   latentlab.media.mit.edu   make run cloud
+#   mirror      mirror.media.mit.edu      make run cloud
+#   filescape   filescape.media.mit.edu   make run filescape
+#
+# SECRETS  (repo → Settings → Secrets and variables → Actions)
+#   DEPLOY_USER       SSH login shared by all three boxes
+#   DEPLOY_PASSWORD   its password
+#
+# ACCESS CONTROL
+#   The job runs in the `production` environment. Add required reviewers to
+#   that environment (Settings → Environments → production) to make every
+#   click wait for an admin's approval; otherwise anyone with write access
+#   can trigger it. Runs for the same target never overlap (concurrency).
+#
+# NOTE  Step 3 is deliberately destructive: anything in a Docker volume on
+#   that box is gone after a rebuild. `.env` lives on disk and is gitignored,
+#   so it survives the reset in step 1.
+
+name: Rebuild deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Deployment to rebuild
+        type: choice
+        required: true
+        options:
+          - latentlab
+          - mirror
+          - filescape
+
+concurrency:
+  group: rebuild-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    name: Rebuild ${{ inputs.target }}
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 90
+
+    env:
+      TARGET: ${{ inputs.target }}
+      HOST: ${{ inputs.target }}.media.mit.edu
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      SSHPASS: ${{ secrets.DEPLOY_PASSWORD }}
+
+    steps:
+      - name: Check secrets are set
+        run: |
+          [ -n "$DEPLOY_USER" ] || { echo "::error::DEPLOY_USER secret is not set"; exit 1; }
+          [ -n "$SSHPASS" ]     || { echo "::error::DEPLOY_PASSWORD secret is not set"; exit 1; }
+
+      - name: Install sshpass
+        run: sudo apt-get update -q && sudo apt-get install -y -q sshpass
+
+      - name: Pick make environment
+        id: env
+        run: |
+          case "$TARGET" in
+            filescape) echo "make_env=filescape" >> "$GITHUB_OUTPUT" ;;
+            *)         echo "make_env=cloud"     >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Rebuild on ${{ env.HOST }}
+        env:
+          MAKE_ENV: ${{ steps.env.outputs.make_env }}
+        run: |
+          sshpass -e ssh \
+            -o StrictHostKeyChecking=accept-new \
+            -o ConnectTimeout=30 \
+            -o ServerAliveInterval=60 \
+            "$DEPLOY_USER@$HOST" "MAKE_ENV=$MAKE_ENV bash -s" <<'REMOTE'
+          set -euxo pipefail
+          cd ~/github/latent-lab
+
+          # 1. latest main
+          git fetch origin main
+          git checkout -q main
+          git reset --hard origin/main
+          git log -1 --oneline
+
+          # 2. stop + remove every container (no-op when there are none)
+          ids="$(docker ps -aq)"
+          if [ -n "$ids" ]; then
+            docker stop $ids
+            docker rm $ids
+          fi
+
+          # 3. nuke docker
+          docker system prune -a --volumes -f
+
+          # 4. rebuild
+          make run "$MAKE_ENV"
+
+          docker ps
+          REMOTE
+
+      - name: Wait for https://${{ env.HOST }} to answer
+        continue-on-error: true
+        run: |
+          for i in $(seq 1 20); do
+            code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "https://$HOST/" || true)"
+            echo "attempt $i: HTTP $code"
+            case "$code" in 2*|3*) echo "$HOST is up"; exit 0 ;; esac
+            sleep 30
+          done
+          echo "::warning::$HOST did not answer within 10 minutes — containers may still be starting; check the box."
+          exit 1
