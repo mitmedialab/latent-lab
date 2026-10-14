@@ -51,6 +51,8 @@ Two roles, one column:
 - **`admin`** — everything `user` can do, plus `PATCH /system-
   settings`, promote/demote other users, view aggregate
   diagnostics.
+  Since ADR-077 also the only role that may publish a dataset
+  (and may unpublish anyone's).
 
 Stored as `users.role TEXT NOT NULL DEFAULT 'user'`. No separate
 role table; the value space is closed for now. Constants:

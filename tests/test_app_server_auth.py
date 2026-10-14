@@ -194,7 +194,8 @@ def world():
     with S() as s:
         u1 = User(email="owner@example.com", settings={})
         u2 = User(email="stranger@example.com", settings={})
-        s.add_all([u1, u2])
+        u3 = User(email="admin@example.com", settings={}, role="admin")
+        s.add_all([u1, u2, u3])
         s.flush()
 
         priv = Dataset(
@@ -238,6 +239,7 @@ def world():
             "client": client,
             "u1": {"id": u1.id, "email": u1.email},
             "u2": {"id": u2.id, "email": u2.email},
+            "admin": {"id": u3.id, "email": u3.email},
             "priv_id": priv.id,
             "pub_id": pub.id,
             "topic_id": topic.id,
@@ -271,8 +273,8 @@ def _h(world, who):
 
 def test_dataset_list_is_public_for_anonymous_and_filters_by_owner(world):
     """Anyone landing on /app sees every public dataset without signing in
-    (the home screen renders this list); private rows — an ownerless
-    legacy row included — need a session, and only their owner's."""
+    (the home screen renders this list); private rows need a session, and
+    only their owner's. An ownerless legacy row is listed for admins only."""
     c = world["client"]
     from shared.database.database import Dataset
 
@@ -300,6 +302,61 @@ def test_dataset_list_is_public_for_anonymous_and_filters_by_owner(world):
     assert r2.status_code == 200
     slugs2 = {d["slug"] for d in r2.json()}
     assert "pub" in slugs2 and "priv" not in slugs2
+    assert "orphan" not in slugs1 and "orphan" not in slugs2
+
+    r3 = c.get("/dataset", headers=_h(world, "admin"))
+    assert r3.status_code == 200
+    slugs3 = {d["slug"] for d in r3.json()}
+    assert "orphan" in slugs3 and "priv" not in slugs3
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Publishing is admin-only
+# ─────────────────────────────────────────────────────────────────────
+
+def test_visibility_publish_is_admin_only(world):
+    c = world["client"]
+    priv, pub = world["priv_id"], world["pub_id"]
+
+    def patch(ds_id, public, who=None):
+        headers = _h(world, who) if who else {}
+        return c.patch(f"/dataset/{ds_id}/visibility", json={"public": public}, headers=headers)
+
+    assert patch(priv, True).status_code == 401
+    # The owner may not publish ...
+    assert patch(priv, True, "u1").status_code == 403
+    # ... and a stranger may do neither.
+    assert patch(pub, False, "u2").status_code == 403
+    # An admin may publish anyone's dataset and unpublish it again.
+    assert patch(priv, True, "admin").json() == {"id": priv, "public": True}
+    assert patch(priv, False, "admin").json() == {"id": priv, "public": False}
+    # The owner may unpublish their own dataset.
+    assert patch(pub, False, "u1").json() == {"id": pub, "public": False}
+    assert patch(pub, True, "admin").json() == {"id": pub, "public": True}
+
+
+def test_upload_is_private_unless_an_admin_publishes(world):
+    body = {
+        "description": "d",
+        "public": True,
+        "topics": [],
+        "csv_string": "Title,Description\nA,first row of text\nB,second row of text\n",
+        "field_map": {"title": "Title", "text": "Description"},
+        "settings": {"engine": "v2"},
+    }
+    c = world["client"]
+    r = c.post("/upload/sheet", json={**body, "name": "u-pub", "slug": "u-pub"},
+               headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    r = c.post("/upload/sheet", json={**body, "name": "a-pub", "slug": "a-pub"},
+               headers=_h(world, "admin"))
+    assert r.status_code == 200, r.text
+
+    from shared.database.database import Dataset
+
+    with world["S"]() as s:
+        assert s.query(Dataset).filter(Dataset.slug == "u-pub").one().public is False
+        assert s.query(Dataset).filter(Dataset.slug == "a-pub").one().public is True
 
 
 def test_dataset_list_rows_carry_no_secrets(world):
