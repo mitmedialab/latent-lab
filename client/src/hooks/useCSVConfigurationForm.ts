@@ -67,7 +67,8 @@ export const useCSVConfigurationForm = ({
         name: '',
         embeddingField: initialEmbeddingField,
         description: '',
-        private: false,
+        // Private by default: only admins may publish (server enforces it too).
+        private: true,
     });
 
     const [errors, setErrors] = React.useState<

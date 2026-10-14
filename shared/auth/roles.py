@@ -47,6 +47,27 @@ def is_admin(user: "User") -> bool:
     return getattr(user, "role", ROLE_USER) == ROLE_ADMIN
 
 
+def can_set_dataset_visibility(user: "User", dataset, public: bool) -> bool:
+    """True if ``user`` may set ``dataset.public`` to ``public``.
+
+    Publishing is admin-only: only an admin may make a dataset public
+    (theirs or anyone's). Making one private is allowed for its owner
+    and for any admin."""
+    if user is None:
+        return False
+    if is_admin(user):
+        return True
+    if public:
+        return False
+    return str(getattr(user, "id", None)) == str(dataset.owner_id)
+
+
+def effective_public(requested: bool, user: "User") -> bool:
+    """Visibility a NEW dataset is created with: the requested value
+    only when the creator is an admin, otherwise always private."""
+    return bool(requested) and user is not None and is_admin(user)
+
+
 def matches_bootstrap_admin_email(email: str) -> bool:
     """True if ``email`` matches ``BOOTSTRAP_ADMIN_EMAIL``
     (case-insensitive). Empty env var → always False.

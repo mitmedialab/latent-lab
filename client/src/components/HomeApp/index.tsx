@@ -21,6 +21,7 @@ import { BASE_URL } from '@/constants';
 import { useThemeStore } from '@/stores/useThemeStore';
 import { useTenantSession } from '@/hooks/useTenantSession';
 import { safeNextPath } from '@/lib/routeGuard';
+import { useIsAdmin } from '@/hooks/useIsAdmin';
 
 // Fetch helpers
 async function getJSONFromAPI<ResponseType>(url: string): Promise<ResponseType> {
@@ -78,6 +79,9 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
     const userEmail = session?.user?.email;
     const { isTenantUser, tenantSlug } = useTenantSession();
     const userID = session?.user?.id;
+    // Publishing is admin-only (PATCH /dataset/{id}/visibility): admins get
+    // the lock button on every tile, owners only to make a public dataset private.
+    const isAdmin = useIsAdmin();
     const router = useRouter();
     const searchParams = useSearchParams();
 
@@ -809,7 +813,7 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                                                 {dataset.sync_paused ? <FaPlay /> : <FaPause />}
                                             </button>
                                         )}
-                                        {!isBusy && !isDeleting && (
+                                        {!isBusy && !isDeleting && (isAdmin || dataset.public) && (
                                             <button
                                                 className={`${styles.tileActionButton} ${styles.visibilityButton}`}
                                                 onClick={(e) => handleToggleVisibility(dataset.id, !dataset.public, e)}
@@ -832,6 +836,22 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                                             aria-label={`Delete ${dataset.name}`}
                                         >
                                             ×
+                                        </button>
+                                    </div>
+                                )}
+                                {!isUserDataset && isAdmin && userLoggedIn && !isBusy && !isDeleting && (
+                                    <div className={styles.tileActions}>
+                                        <button
+                                            className={`${styles.tileActionButton} ${styles.visibilityButton}`}
+                                            onClick={(e) => handleToggleVisibility(dataset.id, !dataset.public, e)}
+                                            title={
+                                                dataset.public
+                                                    ? 'Public — click to make private (admin)'
+                                                    : 'Private — click to make public (admin)'
+                                            }
+                                            aria-label={`Make ${dataset.name} ${dataset.public ? 'private' : 'public'}`}
+                                        >
+                                            {dataset.public ? <FaLockOpen /> : <FaLock />}
                                         </button>
                                     </div>
                                 )}

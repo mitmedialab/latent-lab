@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { useIsAdmin } from '@/hooks/useIsAdmin';
 import { useRouter } from 'next/navigation';
 import classNames from 'classnames';
 import { Button } from '@/components/ui/button';
@@ -48,6 +49,8 @@ export default function LiveFolderUpload({ onUpload }: LiveFolderUploadProps) {
     const [datasetName, setDatasetName] = useState('');
     const [description, setDescription] = useState('');
     const [isPublic, setIsPublic] = useState(false);
+    // Only admins may publish; everyone else's datasets are created private.
+    const isAdmin = useIsAdmin();
 
     useEffect(() => {
         fetchFolders();
@@ -430,6 +433,7 @@ export default function LiveFolderUpload({ onUpload }: LiveFolderUploadProps) {
                                         />
                                     </div>
 
+                                    {isAdmin && (
                                     <div className="flex items-center space-x-3">
                                         <input
                                             type="checkbox"
@@ -442,6 +446,7 @@ export default function LiveFolderUpload({ onUpload }: LiveFolderUploadProps) {
                                             Make this dataset public
                                         </label>
                                     </div>
+                                    )}
 
                                     <Button
                                         onClick={handleCreateDataset}

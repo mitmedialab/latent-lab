@@ -97,7 +97,7 @@ from shared.ai_client import (
 )
 from shared.ai_client.settings_schema import PipelineSettings
 from shared.ai_client.settings import build_dataset_settings_seed
-from shared.auth.roles import require_admin
+from shared.auth.roles import can_set_dataset_visibility, effective_public, is_admin, require_admin
 from shared.image_client import (
     get_image_response,
     is_image_generation_available,
@@ -691,12 +691,13 @@ def get_all_datasets(
             visible = bool(dataset.public)
         else:
             # Owned + public rows. Ownerless rows (legacy manual-upload
-            # datasets predating owner_id) stay visible to signed-in users
-            # so single-user deployments don't lose their homescreen.
+            # datasets predating owner_id) are shown to admins only, so an
+            # admin can curate them; single-user deployments keep their
+            # homescreen because pre-existing users were backfilled to admin.
             visible = bool(
                 dataset.public
                 or str(dataset.owner_id) == uid
-                or not dataset.owner_id
+                or (not dataset.owner_id and is_admin(current_user))
             )
         if not visible:
             continue
@@ -1948,8 +1949,9 @@ class VisibilityUpdate(BaseModel):
     tags=["datasets"],
     summary="Toggle dataset public/private visibility",
     description=(
-        "Sets `dataset.public`. Only the dataset owner may change "
-        "visibility. Body: `{\"public\": true|false}`."
+        "Sets `dataset.public`. Only an admin may make a dataset public; "
+        "the owner or an admin may make it private. "
+        "Body: `{\"public\": true|false}`."
     ),
 )
 def update_dataset_visibility(
@@ -1966,10 +1968,14 @@ def update_dataset_visibility(
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
 
-    if str(current_user.id) != str(dataset.owner_id):
+    if not can_set_dataset_visibility(current_user, dataset, body.public):
         raise HTTPException(
             status_code=403,
-            detail="Only the dataset owner can change visibility",
+            detail=(
+                "Only an admin can make a dataset public"
+                if body.public
+                else "Only the dataset owner or an admin can make it private"
+            ),
         )
 
     dataset_table.update_record(session, dataset, public=body.public)
@@ -3975,7 +3981,7 @@ def _upload_sheet_v2(
         description=body.description,
         owner_id=str(current_user.id),
         owner_email=current_user.email,
-        public=body.public,
+        public=effective_public(body.public, current_user),
         data_type="csv",
         notes=notes,
         settings=settings_seed,
@@ -4162,7 +4168,7 @@ def upload_sheet(
             description=body.description,
             owner_id=str(current_user.id),
             owner_email=current_user.email,
-            public=body.public,
+            public=effective_public(body.public, current_user),
             data_type="csv",
             notes=notes,
             settings=settings_seed,
@@ -4393,7 +4399,7 @@ async def upload_folder(
                 description=description,
                 owner_id=owner_id,
                 owner_email=owner_email,
-                public=public,
+                public=effective_public(public, current_user),
                 data_type="folder",
                 folder_path=folder_path,  # Set the folder path to the object-storage path
                 settings=settings_seed,
@@ -4503,7 +4509,7 @@ def upload_folder_path(
         description=description,
         owner_id=str(current_user.id),
         owner_email=current_user.email,
-        public=public == "true",
+        public=effective_public(public == "true", current_user),
         data_type="folder",
         folder_path=folder_path,  # Store the folder path in the database record
     )
@@ -5298,7 +5304,7 @@ async def create_live_dataset(
             description=body.description,
             owner_id=str(current_user.id),
             owner_email=current_user.email,
-            public=body.public,
+            public=effective_public(body.public, current_user),
             data_type="live_folder",  # New data type
             folder_path=folder_path,   # Local mounted path
         )
@@ -5440,7 +5446,7 @@ async def create_live_url_dataset(
             description=body.description,
             owner_id=str(current_user.id),
             owner_email=current_user.email,
-            public=body.public,
+            public=effective_public(body.public, current_user),
             data_type="live_folder",
             source_type=body.source_type,
             source_url=src,
