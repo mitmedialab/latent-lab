@@ -31,7 +31,9 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-from fastapi import Depends, HTTPException, status
+# fastapi is imported lazily inside ``require_admin``: the db-init image
+# (sql/Dockerfile) runs ``scripts/manage_users.py``, which needs the role
+# constants but has no fastapi installed.
 
 if TYPE_CHECKING:
     from shared.database import User
@@ -98,6 +100,7 @@ def require_admin(user_dep) -> "User":
     own auth resolver and we can't import it here (circular).
     Callers wire it in at route definition time.
     """
+    from fastapi import Depends, HTTPException, status
 
     def _dep(user: "User" = Depends(user_dep)) -> "User":
         if not is_admin(user):
