@@ -7,7 +7,7 @@ NO mutation tools, per ADR-065). The access rules are pure helpers in
 app_server/agentic_qa.py so they are testable without a DB:
 
   - `_can_view` mirrors the homescreen visibility filter
-    (public OR owner OR ownerless legacy row for signed-in users);
+    (public OR owner OR ownerless legacy row for admins);
   - `_dataset_summary` / `_safe_settings` are the sanitization layer that
     keeps secrets (api_key, auth_secret_ciphertext, webhook_secret, …)
     away from the model.
@@ -214,11 +214,12 @@ def test_private_dataset_visible_to_owner_only():
     assert not _can_view(ds, None)
 
 
-def test_ownerless_legacy_dataset_visible_to_signed_in_only():
+def test_ownerless_legacy_dataset_visible_to_admins_only():
     # The homescreen filter (GET /dataset) shows ownerless legacy rows to
-    # every signed-in user; anonymous sessions still see public only.
+    # admins only; other signed-in users and anonymous sessions do not see them.
     ds = _dataset(public=False, owner_id=None)
-    assert _can_view(ds, _OTHER)
+    assert _can_view(ds, _Row(id=1, email="admin@example.com", role="admin"))
+    assert not _can_view(ds, _OTHER)
     assert not _can_view(ds, None)
 
 

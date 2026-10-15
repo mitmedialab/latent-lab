@@ -1,5 +1,6 @@
 import { useRouter } from 'next/navigation';
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import { useIsAdmin } from '@/hooks/useIsAdmin';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/form/input';
@@ -31,6 +32,7 @@ export function ConfigurationForm({
   onSubmit,
   data,
 }: ConfigurationFormProps) {
+  const isAdmin = useIsAdmin();
   const [removeDuplicates, setRemoveDuplicates] = useState(false);
   const [isAdvancedSettingsOpen, setIsAdvancedSettingsOpen] = useState(false);
   const [advancedSettings, setAdvancedSettings] = useState<AdvancedSettings>({
@@ -227,6 +229,8 @@ export function ConfigurationForm({
         <div className="border-0 border-b border-solid border-custom-gray-100 my-5" style={{ borderBottomWidth: '1.5px' }} />
 
         <div className="flex flex-col gap-3">
+          {/* Only admins may publish; everyone else's maps are always private. */}
+          {isAdmin && (
           <div className="flex items-center justify-between">
             <Switch
               id="private"
@@ -240,6 +244,7 @@ export function ConfigurationForm({
               Private map
             </label>
           </div>
+          )}
 
           <div className="flex items-center justify-between">
             <Switch

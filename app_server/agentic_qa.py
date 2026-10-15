@@ -365,7 +365,7 @@ def _resolve_system_prompt(kiosk_mode: Optional[str]) -> str:
 # Pure functions (ORM rows in, plain values out) so the access rules are
 # unit-testable without a DB. They mirror the platform's existing semantics:
 #   - visibility = the homescreen filter in GET /dataset (public OR owner OR
-#     ownerless legacy row — the last only for signed-in users).
+#     ownerless legacy row — the last only for admins).
 # Dataset.owner_id is a STRING column holding str(User.id), so comparisons
 # coerce both sides to str.
 
@@ -379,14 +379,17 @@ def _is_owner(dataset: Any, user: Any) -> bool:
 
 def _can_view(dataset: Any, user: Any) -> bool:
     """True when `user` may see `dataset`: public, owned, or an ownerless
-    legacy row (which the homescreen shows to every signed-in user)."""
+    legacy row (which the homescreen shows to admins only)."""
     if dataset is None:
         return False
     if bool(getattr(dataset, "public", False)):
         return True
     if _is_owner(dataset, user):
         return True
-    return user is not None and not getattr(dataset, "owner_id", None)
+    # Same rule as shared.auth.roles.is_admin (not imported: this module
+    # keeps its access helpers dependency-free for unit tests).
+    is_admin = getattr(user, "role", None) == "admin"
+    return user is not None and is_admin and not getattr(dataset, "owner_id", None)
 
 
 def _safe_settings(dataset: Any) -> Dict[str, Any]:

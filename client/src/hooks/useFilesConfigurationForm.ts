@@ -52,7 +52,8 @@ export const useFilesConfigurationForm = ({
     const [values, setValues] = React.useState<FilesConfigurationFormValues>({
         name: '',
         description: '',
-        private: false,
+        // Private by default: only admins may publish (server enforces it too).
+        private: true,
     });
 
     const [errors, setErrors] = React.useState<

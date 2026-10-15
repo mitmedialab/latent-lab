@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useIsAdmin } from '@/hooks/useIsAdmin';
 import { useRouter } from 'next/navigation';
 import classNames from 'classnames';
 import { Button } from '@/components/ui/button';
@@ -44,6 +45,8 @@ export default function LiveUrlUpload({ onUpload }: LiveUrlUploadProps) {
     const [authToken, setAuthToken] = useState('');
     const [syncIntervalSeconds, setSyncIntervalSeconds] = useState<number>(300);
     const [isPublic, setIsPublic] = useState(false);
+    // Only admins may publish; everyone else's datasets are created private.
+    const isAdmin = useIsAdmin();
     // ADR-058: opt-in author-region chunking for git sources. Off by default.
     const [authorChunking, setAuthorChunking] = useState(false);
     // ADR-059: textarea contents, one extension per line. Parsed on submit.
@@ -539,6 +542,7 @@ export default function LiveUrlUpload({ onUpload }: LiveUrlUploadProps) {
                             </span>
                         </div>
 
+                        {isAdmin && (
                         <div className="flex items-center space-x-3">
                             <input
                                 type="checkbox"
@@ -551,6 +555,7 @@ export default function LiveUrlUpload({ onUpload }: LiveUrlUploadProps) {
                                 Make this dataset public
                             </label>
                         </div>
+                        )}
 
                         <Button
                             onClick={handleCreate}

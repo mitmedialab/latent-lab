@@ -227,6 +227,7 @@ This document catalogues the key architectural decisions made in Latent Lab. Eac
 | [ADR-056](adr-056-per-user-settings.md) | Per-user + Per-call AI / Pipeline Settings, with Minimal RBAC | Proposed |
 | [ADR-057](adr-057-encryption-at-rest.md) | Encryption at Rest for Secrets in Settings + Tenant Credentials | Proposed |
 | [ADR-063](adr-063-forgot-password-recovery.md) | Forgot-password Recovery across Deployments | Accepted |
+| [ADR-077](adr-077-admin-only-publishing.md) | Admin-only Publishing of Datasets | Accepted |
 
 **ADR-034: Security Headers & CORS Policy** — Zero security headers at any layer (no CSP, HSTS, X-Frame-Options, X-Content-Type-Options) across Next.js, FastAPI, and nginx. CORS whitelist exists on the App Server but uses `allow_methods=["*"]` and `allow_headers=["*"]`. OCR Parser uses `allow_origins=["*"]`. No security header middleware anywhere.
 
@@ -241,6 +242,8 @@ This document catalogues the key architectural decisions made in Latent Lab. Eac
 **ADR-057: Encryption at Rest for Secrets in Settings + Tenant Credentials** — Secret-flagged settings fields and tenant HMAC secrets are encrypted with Fernet under a deploy-level key in `LATENTLAB_ENCRYPTION_KEYS` (comma-separated, newest first, so rotation needs no downtime). Encrypted values carry an `enc::` envelope and plaintext still reads through, so the migration can roll out gradually. Non-dev deployments refuse to boot without the key.
 
 **ADR-063: Forgot-password Recovery across Deployments** — Self-serve password reset: single-use, one-hour tokens stored only as hashes under a `password-reset:` namespace in `verification_tokens` (no migration); endpoints that answer identically for known, unknown and throttled emails; and a delivery chain — SendGrid, then SMTP, then the reset link printed to the app-server log — so every deployment profile has a working path.
+
+**ADR-077: Admin-only Publishing of Datasets** — Only admins may make a dataset public (`PATCH /dataset/{id}/visibility` with `public: true`, on any dataset); owners and admins may make one private. Every create path stores `public` only when an admin asked for it, so uploads are private by default and the homescreen is curated. Ownerless legacy rows are listed for admins only. Predicates live in `shared/auth/roles.py`; no schema change.
 
 ---
 
