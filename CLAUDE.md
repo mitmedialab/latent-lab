@@ -1443,7 +1443,20 @@ The packaged desktop app targets end users who may not have Docker installed. Ru
 - Use `make run client-dev` for Next.js hot-reloading frontend
 - Check logs with `make logs dev` or `docker-compose logs -f <service-name>`
 - Monitor Ollama: `curl http://localhost:11434/api/health`
-- CI (`.github/workflows/`): `tests.yml` runs the Python suites (plain +
+- CI (`.github/workflows/`): every Linux job runs on the runner the
+  repository variable `CI_RUNNER` names — unset = GitHub's `ubuntu-latest`
+  (bills the Media Lab org's shared Actions minutes), `self-hosted` = the
+  Lab's NeCSys runners (need Docker: the Postgres / object-store service
+  containers, the image builds, the PyPI publish action). The jobs are
+  written for a shared persistent machine: service containers and the
+  client smoke-run take Docker-assigned host ports (read back from
+  `job.services.<name>.ports[...]` / `docker port`), container names carry
+  the run id, images are removed in an `always()` step, Python installs
+  into a job-local venv, and the "free disk space" `rm -rf` of GitHub's
+  preinstalled SDKs is gated on `runner.environment == 'github-hosted'`.
+  The macOS `dmg` / release jobs cannot move (no self-hosted Mac) and
+  bill at 10× — `DMG_BUILDS=off` stops them running on every push.
+  `tests.yml` runs the Python suites (plain +
   pgvector-Postgres-backed, one pytest process per file);
   `mirror-upload.yml` runs `tests/test_mirror_upload.py` with
   `LATENTLAB_REQUIRE_MIRROR_TESTS=1`, so a missing dependency fails the job

@@ -8,6 +8,11 @@
 #
 # Workflow-dispatch is also wired so a maintainer can dry-run the
 # build job from the Actions tab without cutting a tag.
+#
+# Both jobs run on the runner the repository variable CI_RUNNER names (see
+# tests.yml). The publish step is a Docker container action, so a
+# self-hosted runner needs Docker; OIDC Trusted Publishing works from any
+# runner.
 
 name: Publish latentlab
 
@@ -20,7 +25,7 @@ on:
 jobs:
   build:
     name: Build sdist + wheel
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,6 +33,15 @@ jobs:
         with:
           python-version: '3.10'
           cache: pip
+
+      # One virtualenv per job, on the runner's own disk. On GitHub-hosted
+      # runners this changes nothing; on a shared self-hosted runner it keeps
+      # this job's packages out of the tool-cache Python every other job and
+      # team on that machine uses (actions/setup-python installs there).
+      - name: Create a job-local virtualenv
+        run: |
+          python -m venv .venv
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Install build tooling
         run: python -m pip install --upgrade pip build
@@ -56,7 +70,7 @@ jobs:
   publish:
     name: Publish to PyPI
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # Only publish on real tag pushes, not workflow_dispatch builds.
     if: startsWith(github.ref, 'refs/tags/v')
     environment:

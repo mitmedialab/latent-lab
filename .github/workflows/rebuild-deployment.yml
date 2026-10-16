@@ -68,7 +68,7 @@ permissions:
 jobs:
   rebuild:
     name: Rebuild ${{ inputs.target }} from ${{ inputs.branch }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     environment: production
     timeout-minutes: 90
 
@@ -93,12 +93,22 @@ jobs:
           case "$BRANCH" in
             -*|*..*|*/) echo "::error::'$BRANCH' is not a valid branch name"; exit 1 ;;
           esac
-          sha="$(gh api "repos/${{ github.repository }}/branches/$BRANCH" --jq .commit.sha 2>/dev/null || true)"
+          if command -v gh >/dev/null; then
+            sha="$(gh api "repos/${{ github.repository }}/branches/$BRANCH" --jq .commit.sha 2>/dev/null || true)"
+          else
+            # A self-hosted runner may not ship the gh CLI; the REST call is
+            # the same lookup. commit.sha is the first "sha" in the response.
+            sha="$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${{ github.repository }}/branches/$BRANCH" 2>/dev/null \
+              | sed -n 's/.*"sha": *"\([0-9a-f]\{40\}\)".*/\1/p' | head -1 || true)"
+          fi
           [ -n "$sha" ] || { echo "::error::branch '$BRANCH' does not exist on ${{ github.repository }}"; exit 1; }
           echo "Deploying $BRANCH @ ${sha:0:7} to $HOST"
 
       - name: Install sshpass
-        run: sudo apt-get update -q && sudo apt-get install -y -q sshpass
+        # A self-hosted runner (CI_RUNNER, see tests.yml) may already have
+        # it, and may not grant this job sudo; only install when missing.
+        run: command -v sshpass >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q sshpass; }
 
       - name: Pick make environment
         id: env

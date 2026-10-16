@@ -11,6 +11,7 @@
 # error contract, the dataset row and the CSV the pipeline will read.
 #
 # Manually triggerable via the Actions tab → "Mirror upload" → "Run workflow".
+# Runs on the runner the repository variable CI_RUNNER names (see tests.yml).
 
 name: Mirror upload
 
@@ -22,7 +23,7 @@ on:
 
 jobs:
   social-media-exports:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +33,15 @@ jobs:
           # Production containers run Python 3.10 (see app_server/Dockerfile).
           python-version: '3.10'
           cache: pip
+
+      # One virtualenv per job, on the runner's own disk. On GitHub-hosted
+      # runners this changes nothing; on a shared self-hosted runner it keeps
+      # this job's packages out of the tool-cache Python every other job and
+      # team on that machine uses (actions/setup-python installs there).
+      - name: Create a job-local virtualenv
+        run: |
+          python -m venv .venv
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Install test dependencies
         run: |
