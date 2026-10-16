@@ -1,4 +1,28 @@
-# Latent Lab
+<p align="center">
+  <a href="https://latentlab.media.mit.edu"><img src="docs/img/brand/latent-lab.png" alt="Latent Lab" width="128" height="128"></a>
+</p>
+
+<h1 align="center">Latent Lab</h1>
+
+<p align="center">
+  Try the public hosted version at <a href="https://latentlab.media.mit.edu"><strong>latentlab.media.mit.edu</strong></a>
+</p>
+
+<p align="center"><sub>Also built on Latent Lab and shipped from this repository:</sub></p>
+
+<p align="center">
+  <a href="https://filescape.media.mit.edu"><img src="docs/img/brand/filescape.svg" alt="filescape" width="72" height="72"></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://mirror.media.mit.edu"><img src="docs/img/brand/mirror.svg" alt="Algorithmic Mirror" width="72" height="72"></a>
+</p>
+
+<p align="center">
+  <a href="https://filescape.media.mit.edu"><strong>filescape</strong> · filescape.media.mit.edu</a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="https://mirror.media.mit.edu"><strong>Algorithmic Mirror</strong> · mirror.media.mit.edu</a>
+</p>
+
+Two further products are built on top of Latent Lab and ship from this same repository ([ADR-074](docs/adr/adr-074-branded-deployments.md)): **filescape**, a native macOS app that indexes and maps the folders on your own machine, and **Algorithmic Mirror**, which turns your YouTube, TikTok and Netflix watch history into an explorable map of your own taste. Each is the same engine behind a different front door, selected at build time with `LATENTLAB_APP`.
 
 [![Build](https://github.com/mitmedialab/latent-lab/actions/workflows/build-surfaces.yml/badge.svg?branch=main)](https://github.com/mitmedialab/latent-lab/actions/workflows/build-surfaces.yml?query=branch%3Amain)
 [![Tests](https://github.com/mitmedialab/latent-lab/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/mitmedialab/latent-lab/actions/workflows/tests.yml?query=branch%3Amain)
