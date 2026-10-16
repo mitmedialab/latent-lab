@@ -1456,6 +1456,12 @@ The packaged desktop app targets end users who may not have Docker installed. Ru
   has no interpreters for the Lab's Debian runners) into a job-local venv,
   and the "free disk space" `rm -rf` of GitHub's
   preinstalled SDKs is gated on `runner.environment == 'github-hosted'`.
+  The Lab's runners are Debian with Docker, git and node but no `curl`,
+  `wget` or `gh`: `client/scripts/smoke-surface.sh` probes with Node's
+  `fetch`, the Docker smoke-run probes from a `curlimages/curl` sidecar
+  on the container's network, and `rebuild-deployment.yml` looks the
+  branch up with `git ls-remote` — keep new host-side HTTP checks to
+  those three tools.
   The macOS `dmg` / release jobs cannot move (no self-hosted Mac) and
   bill at 10× — `DMG_BUILDS=off` stops them running on every push.
   `tests.yml` runs the Python suites (plain +

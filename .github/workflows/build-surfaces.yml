@@ -192,31 +192,35 @@ jobs:
       - name: Run the container and read its landing
         env:
           # Unique per run so two jobs on one self-hosted runner never
-          # collide on the container name; the host port is Docker's pick
-          # for the same reason (127.0.0.1 only — never exposed on the box).
+          # collide on the container name.
           CONTAINER: client-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.app }}
         run: |
           set -euo pipefail
-          docker run -d --name "$CONTAINER" -p 127.0.0.1::3000 \
+          docker run -d --name "$CONTAINER" \
             -e AUTH_SECRET=ci-smoke-secret -e AUTH_TRUST_HOST=true \
             latentlab-client:${{ matrix.app }}
-          base="http://$(docker port "$CONTAINER" 3000 | head -1)"
-          echo "container $CONTAINER listening at $base"
+          # Probe from a curl sidecar that shares the container's network
+          # namespace: the runner host needs neither curl (the Lab's Debian
+          # runners ship none) nor a published port, and nothing is exposed
+          # on the box. The job already requires Docker to build the image.
+          http() { docker run --rm --network "container:$CONTAINER" curlimages/curl:8.10.1 -s "$@"; }
+          base=http://127.0.0.1:3000
           for _ in $(seq 1 60); do
-            curl -s -o /dev/null "$base/" && break
+            http -o /dev/null "$base/" && break
             sleep 1
           done
-          code=$(curl -s -o landing.html -w '%{http_code}' "$base/")
+          code=$(http -o /dev/null -w '%{http_code}' "$base/")
           echo "GET / -> $code"
           [ "$code" = 200 ] || { docker logs "$CONTAINER"; exit 1; }
+          http "$base/" > landing.html
           grep -q "${{ matrix.expect }}" landing.html \
             || { echo "::error::landing does not mention '${{ matrix.expect }}'"; docker logs "$CONTAINER"; exit 1; }
           if [ "${{ matrix.app }}" = filescape ]; then
-            out=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$base/app")
+            out=$(http -o /dev/null -w '%{http_code} %{redirect_url}' "$base/app")
             echo "GET /app -> $out"
             case "$out" in 30[1278]\ */) ;; *) echo "::error::/app should redirect to / on filescape/web"; exit 1 ;; esac
           else
-            code=$(curl -s -o /dev/null -w '%{http_code}' "$base/app")
+            code=$(http -o /dev/null -w '%{http_code}' "$base/app")
             echo "GET /app -> $code"
             [ "$code" = 200 ] || { echo "::error::/app should open on ${{ matrix.app }}/web"; docker logs "$CONTAINER"; exit 1; }
           fi
