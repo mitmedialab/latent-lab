@@ -322,6 +322,10 @@ services:
       - OCR_TIMEOUT=${OCR_TIMEOUT:-1200}
       - PARSER_BATCH_SIZE=${PARSER_BATCH_SIZE:-1}
       - PARSER_MAX_CONCURRENT_BATCHES=${PARSER_MAX_CONCURRENT_BATCHES:-1}
+      # Plain-text / code files (.md, .txt, .py, …) are read directly by the
+      # processing server — the parser's text handler only reads them back —
+      # so a text corpus is not N serialised round trips. true = old routing.
+      - PARSER_TEXT_FILES=${PARSER_TEXT_FILES:-false}
       # Skip images from the parser (which can't caption on this deploy) so
       # they embed directly via the multimodal/vision path. base/dev composes
       # already set this; cloud was missing it.

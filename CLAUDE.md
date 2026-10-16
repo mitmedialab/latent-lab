@@ -890,6 +890,30 @@ Configuration: `TOPIC_MODE`, `CLUSTERING_METHOD` env vars or `dataset.settings` 
 
 Progress updates are sent via WebSocket to the client in real-time.
 
+**Step 2 and the OCR parser service.** `get_data_from_folder` sends the
+parser (`OCR_PARSING=true`) documents, spreadsheets and — unless
+`PARSER_VISION_EMBEDS` embeds them directly — images. Plain-text and code
+files (`PARSER_TEXT_TYPES`: `.md`, `.txt`, `.py`, `.json`, `.html`, …) are
+read directly by the legacy branch instead: the parser's `TextHandler` is
+`read_text()` plus a chunker whose output the pipeline discards (it keeps
+`text` and re-chunks with `tokenize_divide_text`), and the cloud stack
+serialises parser calls (`PARSER_BATCH_SIZE=1`, one in flight), so a text
+corpus of N files used to be N sequential round trips — a 1,783-file
+Markdown repo sat in step 2 for days at ~2 min/file while reading it takes
+seconds. `PARSER_TEXT_FILES=true` restores the old routing; `PARSER_EMBEDS=
+true` still sends text (the embed is parser-side). The routing predicate is
+`utils/parser_routing.py` (`parser_skip_reason`). Step 2 also reports
+WITHIN the step now: `parse_files_batch(on_progress=…)` calls back per
+sub-batch, `utils/step_progress.py`'s `ThrottledProgress` bounds that to one
+report per 2 s plus the final one, and `threadsafe_reporter` bridges it from
+the `asyncio.to_thread` worker onto the loop, so `/progress` reads
+`Preparing data · n/N files parsed` with an advancing `last_updated` (a
+folder dataset enters step 2 at fraction 0, i.e. 8 %, and climbs to 17 %).
+The batch log lines carry elapsed seconds (`[n/total] <file> — ok (+12.3s)`,
+`… files succeeded in 12.4s`) so a slow parser is diagnosable from the
+processing-server log alone. Tests: `tests/test_parser_routing.py`,
+`tests/test_step_progress.py`.
+
 ### Database Models
 
 Key tables are defined under `/shared/database/` (`*_table.py`; auth models in `models/auth.py`):
