@@ -29,18 +29,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.10'
-          cache: pip
-
-      # One virtualenv per job, on the runner's own disk. On GitHub-hosted
-      # runners this changes nothing; on a shared self-hosted runner it keeps
-      # this job's packages out of the tool-cache Python every other job and
-      # team on that machine uses (actions/setup-python installs there).
-      - name: Create a job-local virtualenv
+      # Python 3.10 via uv rather than actions/setup-python: setup-python only
+      # has prebuilt interpreters for GitHub's own Ubuntu images and fails on
+      # the Lab's Debian runners ("The version '3.10' ... was not found for
+      # Debian 13"), while uv's python-build-standalone runs on any glibc
+      # Linux. One virtualenv per job, on the runner's own disk, so a shared
+      # self-hosted machine never has this job's packages in a Python other
+      # jobs and teams use; --seed puts pip in it so the install steps below
+      # are unchanged. uv keeps the downloaded interpreter in its own cache,
+      # so later jobs on the same runner skip the download.
+      - uses: astral-sh/setup-uv@v6
+      - name: Create a Python 3.10 virtualenv
         run: |
-          python -m venv .venv
+          uv venv --python 3.10 --seed .venv
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Install build tooling
