@@ -483,6 +483,7 @@ services:
       - OCR_PARSING=${OCR_PARSING:-false}
       - OCR_PARSER_URL=${OCR_PARSER_URL:-http://ocr-parser:8085}
       - PARSER_EMBEDS=${PARSER_EMBEDS:-false}
+      - PARSER_TEXT_FILES=${PARSER_TEXT_FILES:-false}
       - OCR_TIMEOUT=${OCR_TIMEOUT:-None}
 
       # Topic extraction & clustering
@@ -621,6 +622,7 @@ services:
       - OCR_PARSING=${OCR_PARSING:-false}
       - OCR_PARSER_URL=${OCR_PARSER_URL:-http://ocr-parser:8085}
       - PARSER_EMBEDS=${PARSER_EMBEDS:-false}
+      - PARSER_TEXT_FILES=${PARSER_TEXT_FILES:-false}
       - OCR_TIMEOUT=${OCR_TIMEOUT:-None}
 
       # Topic extraction & clustering

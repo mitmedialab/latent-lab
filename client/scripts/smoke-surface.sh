@@ -62,6 +62,25 @@ cleanup() {
 trap cleanup EXIT
 
 BASE="http://127.0.0.1:$PORT"
+
+# HTTP probe through Node's built-in fetch (Node ≥ 18), not curl: curl is
+# not a given on every CI runner (the Media Lab's Debian runners ship none),
+# while node is — this script boots the server with it. Prints
+# "<status> <absolute redirect URL or empty>" (curl's `%{http_code}
+# %{redirect_url}` shape, which the checks below compare against) and
+# writes the body to $2 when given; exits non-zero when nothing answers.
+probe() {
+  node -e '
+    const [url, out] = process.argv.slice(1);
+    fetch(url, { redirect: "manual" }).then(async (r) => {
+      const body = Buffer.from(await r.arrayBuffer());
+      if (out) require("fs").writeFileSync(out, body);
+      const loc = r.headers.get("location");
+      process.stdout.write(`${r.status} ${loc ? new URL(loc, url).href : ""}`);
+    }).catch(() => process.exit(7));
+  ' "$1" "${2:-}"
+}
+
 fail() {
   echo "SMOKE FAIL [$APP/$SURFACE]: $*" >&2
   echo "--- server log ---" >&2
@@ -72,14 +91,14 @@ fail() {
 # Wait for the server to answer at all (any status).
 up=0
 for _ in $(seq 1 60); do
-  if curl -s -o /dev/null "$BASE/"; then up=1; break; fi
+  if probe "$BASE/" >/dev/null 2>&1; then up=1; break; fi
   kill -0 "$SERVER_PID" 2>/dev/null || fail "server exited before answering"
   sleep 1
 done
 [ "$up" = 1 ] || fail "server did not answer on $BASE within 60s"
 
 # 1. The landing carries the brand.
-code=$(curl -s -o "$BODY" -w '%{http_code}' "$BASE/")
+code=$(probe "$BASE/" "$BODY" | cut -d' ' -f1)
 [ "$code" = 200 ] || fail "GET / returned $code"
 grep -q "$EXPECT" "$BODY" || fail "GET / does not mention \"$EXPECT\""
 echo "ok  [$APP/$SURFACE] / renders the $APP landing (found $EXPECT)"
@@ -87,14 +106,14 @@ echo "ok  [$APP/$SURFACE] / renders the $APP landing (found $EXPECT)"
 # 2. App reachability follows the surface.
 if [ "$APP" = filescape ] && [ "$SURFACE" = web ]; then
   for path in /app /upload; do
-    out=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE$path")
+    out=$(probe "$BASE$path")
     case "$out" in
       30[1278]\ */) echo "ok  [$APP/$SURFACE] $path -> / (landing-only surface)" ;;
       *) fail "$path should redirect to / on filescape/web, got: $out" ;;
     esac
   done
 else
-  out=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE/app")
+  out=$(probe "$BASE/app")
   [ "$out" = "200 " ] || fail "GET /app should open the app on $APP/$SURFACE, got: $out"
   echo "ok  [$APP/$SURFACE] /app opens"
 fi

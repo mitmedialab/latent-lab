@@ -423,6 +423,27 @@ def push_source_path(source_type: str, dataset_id: int) -> str:
     return os.path.join(live_sources_root(), source_type, str(dataset_id))
 
 
+def _latest_batch_millis(*dirs: str) -> Optional[int]:
+    """Largest millisecond prefix among the ``<millis>-<suffix>.jsonl``
+    batches in ``dirs`` (pending and processed), or None when there are
+    none. Partner-supplied ids without that shape are ignored."""
+    latest: Optional[int] = None
+    for d in dirs:
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for name in names:
+            if not name.endswith(".jsonl"):
+                continue
+            head, sep, _ = name.partition("-")
+            if sep and head.isdigit():
+                value = int(head)
+                if latest is None or value > latest:
+                    latest = value
+    return latest
+
+
 def ingest_push_batch(source_type: str, dataset_id: int, payload: dict) -> str:
     """Server-agnostic persistence for a pushed batch.
 
@@ -459,6 +480,20 @@ def ingest_push_batch(source_type: str, dataset_id: int, payload: dict) -> str:
         batch_id = provided_id
     else:
         millis = int(_time.time() * 1000)
+        # Arrival order must not hinge on the filesystem clock. The adapter
+        # merges pending batches in (mtime, filename) order, later wins —
+        # but Linux stamps mtime from the coarse kernel clock (one jiffy,
+        # 1–10 ms), so two batches written back to back tie on mtime on
+        # any filesystem, and when they also share a millisecond the
+        # random suffix decides, so a retraction could be overlaid by the
+        # very record it retracts (seen as a flaky
+        # test_fetch_changes_coalesces_pending_and_classifies_deletions on
+        # the Lab's CI runners). Minting each id strictly after the newest
+        # batch already on disk makes the filename alone order a dataset's
+        # batches.
+        latest = _latest_batch_millis(pending_dir, processed_dir)
+        if latest is not None and millis <= latest:
+            millis = latest + 1
         suffix = (provided_id or _uuid.uuid4().hex[:8])[:32]
         batch_id = f"{millis}-{suffix}"
 

@@ -55,50 +55,28 @@ from shared.ai_client.settings import get_embedding_provider, get_embedding_mode
 # OCR Parser configuration
 OCR_PARSING = os.environ.get("OCR_PARSING", "false").lower() == "true"
 OCR_PARSER_URL = os.environ.get("OCR_PARSER_URL", "http://ocr-parser:8085")
-PARSER_EMBEDS = os.environ.get("PARSER_EMBEDS", "false").lower() == "true"
-PARSER_VISION_EMBEDS = os.environ.get("PARSER_VISION_EMBEDS", "false").lower() == "true"
 OCR_TIMEOUT_STR = os.environ.get("OCR_TIMEOUT", "600")
 OCR_TIMEOUT = None if OCR_TIMEOUT_STR.lower() == "none" else int(OCR_TIMEOUT_STR)  # None = no timeout
 
-
-# File types supported by the Universal Parser Service
-# Text/Code files
-PARSER_TEXT_TYPES = {
-    "text/plain", "text/x-python", "text/javascript", "text/typescript",
-    "text/html", "text/css", "text/markdown", "text/x-yaml", "text/xml",
-    "application/json", "application/javascript", "application/x-sh",
-    "text/x-c", "text/x-c++", "text/x-java", "text/x-rust", "text/x-go",
-}
-
-# Spreadsheet types
-PARSER_SPREADSHEET_TYPES = {
-    "text/csv",
-    "application/vnd.ms-excel",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-}
-
-# Document types
-PARSER_DOCUMENT_TYPES = {
-    "application/pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/msword",
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    "application/vnd.ms-powerpoint",
-}
-
-# Image types (for parser-based image processing)
-PARSER_IMAGE_TYPES = {
-    "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp",
-    "image/bmp", "image/tiff", "image/heic", "image/heif",
-}
-
-# All types supported by the parser service
-ALL_PARSER_SUPPORTED_TYPES = (
-    PARSER_TEXT_TYPES | 
-    PARSER_SPREADSHEET_TYPES | 
-    PARSER_DOCUMENT_TYPES | 
-    PARSER_IMAGE_TYPES
+# Which MIME types the parser service accepts, and which of those THIS
+# server actually sends it (PARSER_EMBEDS / PARSER_VISION_EMBEDS /
+# PARSER_TEXT_FILES), live in the dependency-light parser_routing module so
+# the routing is unit-testable without this module's heavy imports. Names
+# are re-exported here for the many in-module references.
+from .parser_routing import (  # noqa: E402
+    PARSER_EMBEDS,
+    PARSER_VISION_EMBEDS,
+    PARSER_TEXT_FILES,
+    PARSER_TEXT_TYPES,
+    PARSER_SPREADSHEET_TYPES,
+    PARSER_DOCUMENT_TYPES,
+    PARSER_IMAGE_TYPES,
+    ALL_PARSER_SUPPORTED_TYPES,
+    SKIP_VISION_EMBED,
+    is_parser_supported_type,
+    parser_skip_reason,
 )
+from .step_progress import ThrottledProgress  # noqa: E402
 
 
 # Extension → MIME mapping + the deployment allowlist now live in the
@@ -343,13 +321,6 @@ def get_mime_type(filename: str, detected_type: Optional[str] = None) -> Optiona
     # Try mimetypes module
     mime_type, _ = mimetypes.guess_type(filename)
     return mime_type
-
-
-def is_parser_supported_type(mime_type: Optional[str]) -> bool:
-    """Check if a MIME type is supported by the parser service."""
-    if not mime_type:
-        return False
-    return mime_type in ALL_PARSER_SUPPORTED_TYPES
 
 
 def content_to_text(blob):
@@ -635,6 +606,7 @@ def _send_parser_batch(
 
     total = len(file_items)
     results = {}
+    started = time.monotonic()
 
     # When the parser is hosted off-cluster behind Cloud Run IAM (or any
     # IAM-protected endpoint), attach an OIDC Bearer token. No-op for the
@@ -664,7 +636,8 @@ def _send_parser_batch(
                         done += 1
                         status = "ok" if "error" not in parsed else "FAILED"
                         logger.info(
-                            f"  {batch_label}[{done}/{total}] {filename} — {status}"
+                            f"  {batch_label}[{done}/{total}] {filename} — {status} "
+                            f"(+{time.monotonic() - started:.1f}s)"
                         )
             return results
         except (httpx.HTTPStatusError, httpx.ConnectError) as e:
@@ -694,6 +667,7 @@ PARSER_RETRY_DELAY = float(os.environ.get("PARSER_RETRY_DELAY", "2.0"))
 def parse_files_batch(
     file_items: list[tuple[str, Union[bytes, str], str]],  # (filename, bytes_or_path, mime_type)
     generate_embeddings: bool = False,
+    on_progress=None,
 ) -> dict[str, dict]:
     """
     Send files to parser service for batch processing.
@@ -706,6 +680,10 @@ def parse_files_batch(
             so peak memory is bounded by PARSER_BATCH_SIZE * PARSER_MAX_CONCURRENT_BATCHES
             instead of the full dataset.
         generate_embeddings: Whether to request embeddings from parser
+        on_progress: Optional ``callback(files_done, files_total)`` invoked on
+            the calling thread each time a sub-batch finishes (success or
+            failure), so a long parse can report within its pipeline step.
+            Exceptions it raises are logged and ignored.
 
     Returns:
         Dictionary mapping filename to parse result with 'text' and optionally 'embedding'
@@ -744,6 +722,7 @@ def parse_files_batch(
         batch_results = {}
         batch_label = f"Batch {batch_num}/{total_batches} "
         logger.info(f"Parser batch {batch_num}/{total_batches}: sending {len(batch)} files")
+        batch_started = _time.monotonic()
 
         last_error = None
         for attempt in range(PARSER_MAX_RETRIES + 1):
@@ -753,7 +732,8 @@ def parse_files_batch(
                 succeeded = sum(1 for r in results.values() if "error" not in r)
                 logger.info(
                     f"Parser batch {batch_num}/{total_batches}: "
-                    f"{succeeded}/{len(batch)} files succeeded"
+                    f"{succeeded}/{len(batch)} files succeeded "
+                    f"in {_time.monotonic() - batch_started:.1f}s"
                 )
                 last_error = None
                 break  # Success
@@ -810,6 +790,7 @@ def parse_files_batch(
         for i in range(0, len(file_items), PARSER_BATCH_SIZE)
     ]
 
+    files_done = 0
     with _BatchPool(max_workers=max_concurrent) as pool:
         futures = {
             pool.submit(_run_batch, batch, batch_num): batch_num
@@ -817,6 +798,12 @@ def parse_files_batch(
         }
         for future in _batch_as_completed(futures):
             all_results.update(future.result())
+            files_done += len(batches[futures[future] - 1][0])
+            if on_progress is not None:
+                try:
+                    on_progress(files_done, len(file_items))
+                except Exception as e:
+                    logger.warning(f"Parser progress callback failed: {e}")
 
     succeeded = sum(1 for r in all_results.values() if "error" not in r)
     logger.info(
@@ -1029,7 +1016,14 @@ def _apply_frontmatter_dates(raw_data, key_spec):
         )
 
 
-def get_data_from_folder(dataset, new_files=None):
+def get_data_from_folder(dataset, new_files=None, progress=None):
+    """Load a folder / live-folder dataset's items.
+
+    ``progress(fraction, message)``, when given, is called ON THIS THREAD as
+    parser batches complete (throttled, see ``utils.step_progress``) so the
+    pipeline can move the step-2 bar and refresh ``/progress`` while a long
+    parse runs. Callers on an event loop wrap it with ``threadsafe_reporter``.
+    """
     logger.debug("in get_data_from_folder")
 
     # Clear parser cache at start of processing
@@ -1213,6 +1207,7 @@ def get_data_from_folder(dataset, new_files=None):
     if OCR_PARSING:
         # Collect all supported files for batch processing
         parser_file_items = []
+        skipped_text = 0
         logger.info(f"OCR_PARSING enabled: Checking {len(raw_data)} files for parser support")
         
         for item in raw_data:
@@ -1230,10 +1225,18 @@ def get_data_from_folder(dataset, new_files=None):
             )
             
             if is_supported:
-                # When PARSER_VISION_EMBEDS is enabled, skip standalone images from parser
-                # (they'll be vision-embedded directly instead of captioned then text-embedded)
-                if PARSER_VISION_EMBEDS and resolved_type in PARSER_IMAGE_TYPES:
+                skip = parser_skip_reason(resolved_type)
+                if skip == SKIP_VISION_EMBED:
+                    # Standalone images are vision-embedded directly instead
+                    # of captioned then text-embedded.
                     logger.info(f"Skipping parser captioning for {filename} (PARSER_VISION_EMBEDS=true)")
+                    continue
+                if skip is not None:
+                    # Plain-text / code files: the legacy branch below reads
+                    # them straight from disk / object storage, which is all
+                    # the parser's TextHandler would do before handing the
+                    # text back over HTTP (see utils/parser_routing.py).
+                    skipped_text += 1
                     continue
 
                 # Pass a lazy source reference: a path string for live-folder
@@ -1256,15 +1259,27 @@ def get_data_from_folder(dataset, new_files=None):
                     else:
                         logger.warning(f"Could not extract bytes from file: {filename}")
         
+        if skipped_text:
+            logger.info(
+                f"OCR_PARSING: {skipped_text} plain-text/code file(s) read directly "
+                f"instead of via the parser service (PARSER_TEXT_FILES=false)"
+            )
+
         # Send all supported files to parser service in one batch
         if parser_file_items:
             logger.info(
                 f"OCR_PARSING enabled: Processing {len(parser_file_items)} files "
                 f"with Universal Parser Service"
             )
+            on_progress = ThrottledProgress(progress) if progress is not None else None
+            if on_progress is not None:
+                # Publish the total before the first (possibly slow) batch
+                # returns, so the tile reads "0/N files parsed" at once.
+                on_progress(0, len(parser_file_items))
             parser_results = parse_files_batch(
                 file_items=parser_file_items,
                 generate_embeddings=PARSER_EMBEDS,
+                on_progress=on_progress,
             )
         else:
             logger.debug("No supported files found for parser processing")

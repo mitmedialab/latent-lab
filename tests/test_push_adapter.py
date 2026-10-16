@@ -194,6 +194,34 @@ def test_fetch_changes_coalesces_pending_and_classifies_deletions(adapters):
     assert len([f for f in os.listdir(processed) if f.endswith(".jsonl")]) == 2
 
 
+def test_batch_ids_follow_arrival_even_when_the_clock_stands_still(adapters, monkeypatch):
+    """Two batches minted in the same millisecond (and the same coarse
+    mtime tick — Linux stamps files from a 1–10 ms clock) must still merge
+    in arrival order, or a retraction can be overlaid by the record it
+    retracts. The writer bumps each id past the newest batch on disk, so
+    the filename alone orders them; freeze the clock to force the tie."""
+    ls, oa = adapters
+    monkeypatch.setattr("time.time", lambda: 1_700_000_000.0)
+
+    first = ls.ingest_push_batch("push", 107, {"items": _sample_items()})
+    second = ls.soft_delete_push_items("push", 107, ["reddit:t3_aaaa"])
+    third = ls.ingest_push_batch("push", 107, {"items": [{"dedupKey": "reddit:t3_cccc"}]})
+    millis = [int(b.split("-")[0]) for b in (first, second, third)]
+    assert millis == sorted(millis) and len(set(millis)) == 3, millis
+    assert millis[0] == 1_700_000_000_000
+
+    cs = asyncio.run(oa.PushSourceAdapter(107).fetch_changes(None))
+    assert "reddit:t3_aaaa" in cs.deleted_files
+    assert "reddit:t3_bbbb" in cs.new_files
+    assert "reddit:t3_cccc" in cs.new_files
+    assert cs.sync_token == third
+
+    # A later batch minted after the archive has moved on still sorts last:
+    # the bump reads processed/ too.
+    fourth = ls.ingest_push_batch("push", 107, {"items": [{"dedupKey": "reddit:t3_dddd"}]})
+    assert int(fourth.split("-")[0]) == millis[-1] + 1
+
+
 def test_fetch_changes_with_empty_pending_returns_no_op(adapters):
     ls, oa = adapters
     adapter = oa.PushSourceAdapter(103)
