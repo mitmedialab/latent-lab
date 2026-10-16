@@ -1451,8 +1451,10 @@ The packaged desktop app targets end users who may not have Docker installed. Ru
   written for a shared persistent machine: service containers and the
   client smoke-run take Docker-assigned host ports (read back from
   `job.services.<name>.ports[...]` / `docker port`), container names carry
-  the run id, images are removed in an `always()` step, Python installs
-  into a job-local venv, and the "free disk space" `rm -rf` of GitHub's
+  the run id, images are removed in an `always()` step, Python 3.10 comes
+  from `astral-sh/setup-uv` + `uv venv --python 3.10 --seed` (setup-python
+  has no interpreters for the Lab's Debian runners) into a job-local venv,
+  and the "free disk space" `rm -rf` of GitHub's
   preinstalled SDKs is gated on `runner.environment == 'github-hosted'`.
   The macOS `dmg` / release jobs cannot move (no self-hosted Mac) and
   bill at 10× — `DMG_BUILDS=off` stops them running on every push.
