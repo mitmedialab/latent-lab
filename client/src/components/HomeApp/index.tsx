@@ -12,6 +12,8 @@ import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import BrandLogo from '@/components/brand/BrandLogo';
 
 import InfoModal from '@/components/InfoModal';
+import GuideModal from '@/components/GuideModal';
+import GuideButton from '@/components/GuideModal/GuideButton';
 import LoginModal from '@/components/LoginModal';
 import AISettingsModal from '@/components/AISettingsModal';
 import DatasetTileName from '@/components/HomeApp/DatasetTileName';
@@ -52,6 +54,7 @@ interface DatasetProgress {
 
 export default function HomeClient({ initialDatasets }: { initialDatasets: Array<Dataset> }) {
     const [infoModalTriggered, setInfoModalTriggered] = useState(false);
+    const [guideOpen, setGuideOpen] = useState(false);
     const [loginModalTriggered, setLoginModalTriggered] = useState(false);
     const [settingsModalOpen, setSettingsModalOpen] = useState(false);
     const [datasets, setDatasets] = useState<Array<Dataset>>(initialDatasets);
@@ -640,6 +643,11 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                     </button>
                 </div>
             )}
+            {/* The guide (what the map is, how to explore it, the demo
+                recording) opens from the tab on the left edge. Shown to
+                every visitor — tenant users included — since it explains
+                the map, not the account. */}
+            <GuideButton onClick={() => setGuideOpen(true)} disabled={!backendReady} />
             <div className={`${styles.tile} ${styles.double} ${styles.header}`}>
                 <div className={styles.headerTopRow}>
                     <BrandLogo
@@ -884,6 +892,12 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                 })
             )}
             {infoModalTriggered && <InfoModal setInfoTriggerd={setInfoModalTriggered} />}
+            {guideOpen && (
+                <GuideModal
+                    onClose={() => setGuideOpen(false)}
+                    showOwnDataNote={!isTenantUser}
+                />
+            )}
             {loginModalTriggered && (
                 <LoginModal
                     handleCloseClick={() => setLoginModalTriggered(false)}

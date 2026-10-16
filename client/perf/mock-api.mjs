@@ -138,8 +138,8 @@ export function startMockApi(ds, port, { log = () => {} } = {}) {
             return send({
                 id: oid,
                 title: row?.title ?? '',
-                text: 'Synthetic abstract text for the perf harness.',
-                link: '',
+                text: row?.text ?? 'Synthetic abstract text for the perf harness.',
+                link: row?.link ?? '',
                 image: '',
                 group: row?.group ?? '',
                 datasetId: id,

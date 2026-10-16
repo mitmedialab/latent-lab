@@ -18,6 +18,9 @@ const mode = process.env.PERF_MODE === 'development' ? 'development' : 'producti
 
 export default {
     root: path.resolve(here, 'harness'),
+    // The app's static assets (brand glyphs, favicons), so branded chrome
+    // that loads from /brand/... renders in the harness too.
+    publicDir: path.resolve(here, '../public'),
     base: '/',
     mode,
     plugins: [react()],
@@ -29,8 +32,10 @@ export default {
         'process.env.NEXT_PUBLIC_WEBSOCKET_URL': JSON.stringify(
             `ws://localhost:${PORT}/mock-ws`
         ),
-        'process.env.NEXT_PUBLIC_LATENTLAB_APP': JSON.stringify('platform'),
-        'process.env.NEXT_PUBLIC_LATENTLAB_SURFACE': JSON.stringify('web'),
+        // PERF_BRAND / PERF_SURFACE pick the branded build (ADR-074) — the
+        // perf numbers are the platform's; record-demo.mjs records each brand.
+        'process.env.NEXT_PUBLIC_LATENTLAB_APP': JSON.stringify(process.env.PERF_BRAND || 'platform'),
+        'process.env.NEXT_PUBLIC_LATENTLAB_SURFACE': JSON.stringify(process.env.PERF_SURFACE || 'web'),
         'process.env.NEXT_PUBLIC_FILESCAPE_DMG_URL': JSON.stringify(''),
         'process.env.INTERNAL_API_URL': JSON.stringify(''),
         'process.env': '{}',
