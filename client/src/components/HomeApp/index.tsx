@@ -646,30 +646,42 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
         const hue2 = 270 + (s2 % 50) - 25;
         const hue3 = 280 + (s3 % 30) - 15;
         // Light mode: brighter purples on white base; dark mode: deeper purples on black base
-        const l1 = isLight ? 60 : 35;
-        const l2 = isLight ? 50 : 25;
-        const l3 = isLight ? 65 : 40;
+        // Dark: deep indigo / violet glows sinking into near-black, the way
+        // the landing's space tiles read. Light: the same glows as pale
+        // washes on warm paper.
+        const l1 = isLight ? 78 : 30;
+        const l2 = isLight ? 72 : 22;
+        const l3 = isLight ? 82 : 34;
+        const a1 = isLight ? 0.55 : 0.7;
+        const a2 = isLight ? 0.45 : 0.6;
+        const a3 = isLight ? 0.4 : 0.5;
         const base = isLight
-            ? 'linear-gradient(135deg, #f0e8ff 0%, #e4d6f9 50%, #fff 100%)'
-            : 'linear-gradient(135deg, #0a0010 0%, #1a0030 50%, #000 100%)';
+            ? 'linear-gradient(135deg, #f3effa 0%, #ebe6f4 50%, #f8f6f2 100%)'
+            : 'linear-gradient(135deg, #0b0916 0%, #120b26 50%, #06060a 100%)';
         return [
-            `radial-gradient(ellipse ${r1}% ${r1 + 15}% at ${x1}% ${y1}%, hsla(${hue1}, 70%, ${l1}%, 0.9) 0%, transparent 100%)`,
-            `radial-gradient(ellipse ${r2 + 10}% ${r2}% at ${x2}% ${y2}%, hsla(${hue2}, 60%, ${l2}%, 0.85) 0%, transparent 100%)`,
-            `radial-gradient(ellipse ${r3}% ${r3 + 20}% at ${x3}% ${y3}%, hsla(${hue3}, 80%, ${l3}%, 0.7) 0%, transparent 100%)`,
+            `radial-gradient(ellipse ${r1}% ${r1 + 15}% at ${x1}% ${y1}%, hsla(${hue1}, 62%, ${l1}%, ${a1}) 0%, transparent 100%)`,
+            `radial-gradient(ellipse ${r2 + 10}% ${r2}% at ${x2}% ${y2}%, hsla(${hue2}, 55%, ${l2}%, ${a2}) 0%, transparent 100%)`,
+            `radial-gradient(ellipse ${r3}% ${r3 + 20}% at ${x3}% ${y3}%, hsla(${hue3}, 70%, ${l3}%, ${a3}) 0%, transparent 100%)`,
             base,
         ].join(', ');
     }
 
+    // The tile shows the day ("Feb 6, 2026"); the full timestamp is the
+    // span's tooltip. The time used to be inline and wrapped the line
+    // beside the action buttons.
     function formatDate(dateStr: string): string {
         const d = new Date(dateStr);
         if (isNaN(d.getTime())) return '';
-        const months = ['Jan.', 'Feb.', 'Mar.', 'Apr.', 'May', 'Jun.', 'Jul.', 'Aug.', 'Sep.', 'Oct.', 'Nov.', 'Dec.'];
-        const month = months[d.getMonth()];
-        const day = d.getDate();
-        const year = d.getFullYear();
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        return `${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+    }
+
+    function formatDateTime(dateStr: string): string {
+        const d = new Date(dateStr);
+        if (isNaN(d.getTime())) return '';
         const hours = String(d.getHours()).padStart(2, '0');
         const minutes = String(d.getMinutes()).padStart(2, '0');
-        return `${month} ${day}, ${year} - ${hours}:${minutes}`;
+        return `${formatDate(dateStr)} · ${hours}:${minutes}`;
     }
 
     const filteredAndSortedDatasets = useMemo(() => {
@@ -745,19 +757,13 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
             )}
             <div className={`${styles.tile} ${styles.double} ${styles.header}`}>
                 <div className={styles.headerTopRow}>
-                    <BrandLogo
-                        size={70}
-                        platformSrc={theme === 'light' ? LogoBlack : LogoWhite}
-                        className={styles.logo}
-                    />
-                    <div className={styles.headerBrand}>
-                        {/* Stacked wordmark; the CSS lowercases each line. */}
-                        {ACTIVE_BRAND.displayName.split(' ').map((word) => (
-                            <div key={word} className={styles.headerBrandLine}>
-                                {word}
-                            </div>
-                        ))}
-                    </div>
+                    {/* Eyebrow pill in the landing's voice: a status dot, the
+                        brand, the count of datasets on screen. */}
+                    <span className={styles.eyebrow}>
+                        <span className={styles.eyebrowDot} aria-hidden="true" />
+                        {ACTIVE_BRAND.displayName} · {filteredAndSortedDatasets.length}{' '}
+                        {filteredAndSortedDatasets.length === 1 ? 'dataset' : 'datasets'}
+                    </span>
                     <div className={styles.headerActions}>
                         {!isTenantUser && (
                             <FaGear
@@ -766,62 +772,74 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                                 title="AI Settings"
                             />
                         )}
-                        {showBulkControls && (
-                            <div
-                                className={styles.bulkControls}
-                                role="group"
-                                aria-label="Bulk dataset actions"
-                            >
-                                <button
-                                    type="button"
-                                    className={styles.bulkButton}
-                                    disabled={!bulk.canSelectAll}
-                                    onClick={() => handleSelectAllVisible(visibleSelectable)}
-                                    title={
-                                        bulk.canSelectAll
-                                            ? `Select the ${bulk.unselectedVisible} dataset${
-                                                  bulk.unselectedVisible === 1 ? '' : 's'
-                                              } you own shown here`
-                                            : visibleSelectable.length === 0
-                                              ? 'No datasets you own are shown'
-                                              : 'Every dataset you own shown here is already selected'
-                                    }
-                                >
-                                    Select all
-                                </button>
-                                <button
-                                    type="button"
-                                    className={styles.bulkButton}
-                                    disabled={!bulk.canDeselectAll}
-                                    onClick={handleDeselectAll}
-                                    title={
-                                        bulk.canDeselectAll
-                                            ? 'Clear the selection'
-                                            : 'Nothing is selected'
-                                    }
-                                >
-                                    Deselect all
-                                </button>
-                                <button
-                                    type="button"
-                                    className={`${styles.bulkButton} ${styles.bulkDeleteButton}`}
-                                    disabled={!bulk.canDeleteSelected}
-                                    onClick={handleDeleteSelected}
-                                    title={
-                                        bulk.canDeleteSelected
-                                            ? `Delete the ${selectedIds.size} selected dataset${
-                                                  selectedIds.size === 1 ? '' : 's'
-                                              }`
-                                            : 'Select datasets to delete first'
-                                    }
-                                >
-                                    Delete selected
-                                    {selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}
-                                </button>
-                            </div>
-                        )}
+                        <BrandLogo
+                            size={34}
+                            platformSrc={theme === 'light' ? LogoBlack : LogoWhite}
+                            className={styles.logo}
+                        />
                     </div>
                 </div>
+                <div className={styles.headerBrand}>
+                    {/* The wordmark, lowercase, one line. */}
+                    <div className={styles.headerBrandLine}>{ACTIVE_BRAND.displayName}</div>
+                </div>
+                {showBulkControls && (
+                    <div
+                        className={styles.bulkControls}
+                        role="group"
+                        aria-label="Bulk dataset actions"
+                    >
+                        <button
+                            type="button"
+                            className={styles.bulkButton}
+                            disabled={!bulk.canSelectAll}
+                            onClick={() => handleSelectAllVisible(visibleSelectable)}
+                            title={
+                                bulk.canSelectAll
+                                    ? `Select the ${bulk.unselectedVisible} dataset${
+                                          bulk.unselectedVisible === 1 ? '' : 's'
+                                      } you own shown here`
+                                    : visibleSelectable.length === 0
+                                      ? 'No datasets you own are shown'
+                                      : 'Every dataset you own shown here is already selected'
+                            }
+                        >
+                            Select all
+                        </button>
+                        <span className={styles.bulkSeparator} aria-hidden="true">
+                            ·
+                        </span>
+                        <button
+                            type="button"
+                            className={styles.bulkButton}
+                            disabled={!bulk.canDeselectAll}
+                            onClick={handleDeselectAll}
+                            title={bulk.canDeselectAll ? 'Clear the selection' : 'Nothing is selected'}
+                        >
+                            Deselect all
+                        </button>
+                        <span className={styles.bulkSeparator} aria-hidden="true">
+                            ·
+                        </span>
+                        <button
+                            type="button"
+                            className={`${styles.bulkButton} ${styles.bulkDeleteButton}`}
+                            disabled={!bulk.canDeleteSelected}
+                            onClick={handleDeleteSelected}
+                            title={
+                                bulk.canDeleteSelected
+                                    ? `Delete the ${selectedIds.size} selected dataset${
+                                          selectedIds.size === 1 ? '' : 's'
+                                      }`
+                                    : 'Select datasets to delete first'
+                            }
+                        >
+                            <span className={styles.bulkDot} aria-hidden="true" />
+                            Delete selected
+                            {selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}
+                        </button>
+                    </div>
+                )}
                 <div className={styles.headerControlsRow}>
                     <input
                         className={styles.searchBar}
@@ -856,8 +874,10 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                             onClick={backendReady ? handleLogout : undefined}
                             style={{ cursor: backendReady ? 'pointer' : 'not-allowed', opacity: backendReady ? 1 : 0.5 }}
                         >
-                            <span>logged in as: {userEmail}</span>
-                            <span style={{ alignSelf: 'flex-end' }}>LOGOUT</span>
+                            <span className={styles.actionEyebrow}>
+                                logged in as: <span className={styles.actionEmail}>{userEmail}</span>
+                            </span>
+                            <span className={styles.actionLabel}>LOGOUT</span>
                         </div>
                     ) : (
                         <div
@@ -865,7 +885,8 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                             onClick={backendReady ? () => setLoginModalTriggered(true) : undefined}
                             style={{ cursor: backendReady ? 'pointer' : 'not-allowed', opacity: backendReady ? 1 : 0.5 }}
                         >
-                            LOGIN
+                            <span className={styles.actionEyebrow}>account</span>
+                            <span className={styles.actionLabel}>LOGIN</span>
                         </div>
                     )}
                     <div
@@ -879,14 +900,18 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                         } : undefined}
                         style={{ cursor: backendReady ? 'pointer' : 'not-allowed', opacity: backendReady ? 1 : 0.5 }}
                     >
-                        UPLOAD +
+                        <span className={styles.actionEyebrow}>csv · sheet · folder · url</span>
+                        <span className={styles.actionLabel}>
+                            UPLOAD <span className={styles.actionPlus}>+</span>
+                        </span>
                     </div>
                     <div
                         className={`${styles.tile} ${styles.uploadTile}`}
                         onClick={backendReady ? () => setInfoModalTriggered(true) : undefined}
                         style={{ cursor: backendReady ? 'pointer' : 'not-allowed', opacity: backendReady ? 1 : 0.5 }}
                     >
-                        ABOUT
+                        <span className={styles.actionEyebrow}>project</span>
+                        <span className={styles.actionLabel}>ABOUT</span>
                     </div>
                 </>
             )}
@@ -896,7 +921,8 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                     title={`Signed in via ${tenantSlug}`}
                     style={{ cursor: 'default' }}
                 >
-                    <span>tenant: {tenantSlug}</span>
+                    <span className={styles.actionEyebrow}>tenant</span>
+                    <span className={styles.actionLabel}>{tenantSlug}</span>
                 </div>
             )}
             {isLoading ? (
@@ -929,33 +955,12 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                             }}
                         >
                             <div className={styles.tileTop}>
-                                {selectable && (
-                                    // Ticking must never open the dataset: the
-                                    // label swallows the click before the tile's
-                                    // navigation handler sees it.
-                                    <label
-                                        className={styles.tileSelect}
-                                        onClick={(e) => e.stopPropagation()}
-                                        title={
-                                            selected
-                                                ? 'Selected for deletion — click to deselect'
-                                                : 'Select for deletion'
-                                        }
-                                    >
-                                        <input
-                                            type="checkbox"
-                                            className={styles.tileSelectInput}
-                                            checked={selected}
-                                            disabled={bulkDeleteBusy}
-                                            onChange={(e) => toggleSelected(dataset.id, e.target.checked)}
-                                            aria-label={`Select ${dataset.name} for deletion`}
-                                        />
-                                    </label>
-                                )}
                                 {!isBusy && (
                                     <div className={styles.tileMetadata}>
                                         {dataset.created_at && (
-                                            <span>{formatDate(dataset.created_at)}</span>
+                                            <span title={formatDateTime(dataset.created_at)}>
+                                                {formatDate(dataset.created_at)}
+                                            </span>
                                         )}
                                         {dataset.num_objects != null && (
                                             <span>Points: {dataset.num_objects.toLocaleString()}</span>
@@ -979,6 +984,32 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                                 )}
                                 {isUserDataset && userLoggedIn && (
                                     <div className={styles.tileActions}>
+                                        {selectable && (
+                                            // Ticking must never open the dataset:
+                                            // the label swallows the click before
+                                            // the tile's navigation handler sees it.
+                                            <label
+                                                className={styles.tileSelect}
+                                                onClick={(e) => e.stopPropagation()}
+                                                title={
+                                                    selected
+                                                        ? 'Selected for deletion — click to deselect'
+                                                        : 'Select for deletion'
+                                                }
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    className={styles.tileSelectInput}
+                                                    checked={selected}
+                                                    disabled={bulkDeleteBusy}
+                                                    onChange={(e) =>
+                                                        toggleSelected(dataset.id, e.target.checked)
+                                                    }
+                                                    aria-label={`Select ${dataset.name} for deletion`}
+                                                />
+                                                <span className={styles.tileSelectRing} aria-hidden="true" />
+                                            </label>
+                                        )}
                                         {!isBusy && !isDeleting && dataset.data_type === 'live_folder' && dataset.source_type && (
                                             <button
                                                 className={`${styles.tileActionButton} ${styles.pauseButton}`}

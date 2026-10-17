@@ -162,7 +162,20 @@ async function mount(initial: Dataset[] = FIXTURE) {
             <HomeClient initialDatasets={initial} />
         </QueryClientProvider>
     );
-    // Backend health → dataset fetch → tiles.
+    // Backend health → dataset fetch → tiles. The SSR list renders at once,
+    // then the refetch swaps it for "Loading datasets..." and back, so wait
+    // for that round trip before touching anything.
+    await waitFor(() =>
+        expect(
+            vi
+                .mocked(fetch)
+                .mock.calls.some(
+                    ([u, i]) =>
+                        String(u).endsWith('/dataset') &&
+                        (i?.method ?? 'GET') === 'GET'
+                )
+        ).toBe(true)
+    );
     await waitFor(() =>
         expect(screen.queryByText('Loading datasets...')).toBeNull()
     );

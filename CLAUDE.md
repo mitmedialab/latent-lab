@@ -687,29 +687,46 @@ home screen just updates its list optimistically and invalidates the
 lock · ×) live in a `.tileActions` flex row beside the metadata column
 rather than floating over it, so tile text can never run under them.
 
-### Deleting several datasets at once
+### Home screen look, and deleting several datasets at once
 
-Every dataset tile the signed-in viewer OWNS carries a checkbox at its
-top-left (busy tiles included — the confirm says how many it will stop;
-a tile already `deleting` has none, its × stays as the retry). The header
-tile stacks `Select all` / `Deselect all` / `Delete selected (N)` under
-the gear: Select all ticks the owned tiles currently SHOWN (after the
-search filter), the selection itself survives a search change, and the
-three are disabled when they would do nothing or while any delete (single
-or bulk) is in flight. The batch is the same owner-only
-`DELETE /dataset/{id}` the × issues, run ONE AT A TIME (each is the
-server's full cascade) with a `Deleting i of N: "name"...` overlay; a
+The home screen (`client/src/components/HomeApp`, `styles/Home.module.css`)
+speaks the platform landing's design language: hairline (1px) borders, 6px
+radii, Geist for text and Geist Mono for eyebrows and controls, deep
+indigo / violet glows on near-black, warm paper in light mode. The tokens
+are CSS variables on `.container` (`--home-*`, mirroring
+`brand/platform/tokens.css`, which is scoped to the landing and not loaded
+here); the light theme overrides them once, so no rule carries its own
+light-mode colours. The header tile is an eyebrow pill (`● <brand> · N
+datasets`) with the gear and a 34px logo at the right, the lowercase
+wordmark on one line, the bulk-delete row, then the search / sort inputs.
+Tiles show the day (full timestamp in the span's tooltip) and the point
+count top-left, the owner's circular controls top-right, the name
+bottom-left in sentence case; owned tiles carry a violet hairline, busy
+tiles an amber one, errored tiles a red one (no filled backgrounds). The
+login / upload / about tiles are dashed with a mono eyebrow.
+
+**Multi-select delete.** Every dataset tile the signed-in viewer OWNS
+carries a ring toggle first in its action row (busy tiles included — the
+confirm says how many it will stop; a tile already `deleting` has none,
+its × stays as the retry; the native checkbox is visually hidden, the ring
+is its label). The header's mono row `SELECT ALL · DESELECT ALL ·
+● DELETE SELECTED (N)` sits under the wordmark: Select all ticks the owned
+tiles currently SHOWN (after the search filter), the selection itself
+survives a search change, and the three are disabled when they would do
+nothing or while any delete (single or bulk) is in flight; the dot on
+Delete lights red once something is selected. The batch is the same
+owner-only `DELETE /dataset/{id}` the × issues, run ONE AT A TIME (each is
+the server's full cascade) with a `Deleting i of N: "name"...` overlay; a
 failure is recorded and the batch moves on, the failed ones stay ticked
-and are listed in the error overlay. No server change. The pure half
-(who is selectable, button state, confirm text, the sequential runner)
-is `client/src/components/HomeApp/bulkSelection.ts`; ticking never
-navigates (the label swallows the click). Tests:
+and are listed in the error overlay. No server change. The pure half (who
+is selectable, button state, confirm text, the sequential runner) is
+`client/src/components/HomeApp/bulkSelection.ts`; ticking never navigates
+(the label swallows the click). Tests:
 `HomeApp/__tests__/bulkSelection.test.ts`,
 `HomeApp/__tests__/HomeApp.bulkDelete.test.tsx` (mounted, fetch-mocked,
-with the single-× and tile-navigation regressions). The header tile's
-wordmark never breaks mid-word (`.headerBrand` does not shrink); the
-button column gives way and ellipsizes instead — "algorithmic" is the
-widest brand name and fits.
+with the single-× and tile-navigation regressions; its `mount` waits for
+the list refetch, because the SSR list renders first and is swapped for
+"Loading datasets..." a tick later).
 
 ### Tenants & Iframe SSO
 
