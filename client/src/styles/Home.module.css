@@ -1,91 +1,149 @@
-/* Home.module.css */
+/* Home.module.css — the home screen (/app).
 
-.scatter-area {
-  position: absolute;
-  top: 0px;
-  left: 0px;
-  z-index: 0;
-}
+   Same voice as the platform landing (design handoff v2): hairline borders,
+   small radii, Geist for text and Geist Mono for eyebrows and controls,
+   deep indigo / violet glows on near-black, warm paper in light mode. The
+   tokens below mirror `brand/platform/tokens.css` (which is scoped to the
+   landing's .llRoot and not loaded here); the light theme overrides them
+   once, on the container, so every rule reads the same variables. */
 
 .container {
+  --home-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --home-mono: 'Geist Mono', ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+  --home-bg: #000;
+  --home-panel: rgba(255, 255, 255, 0.04);
+  --home-panel-hi: rgba(255, 255, 255, 0.07);
+  --home-line: rgba(255, 255, 255, 0.1);
+  --home-line-hi: rgba(255, 255, 255, 0.2);
+  --home-ink: #fff;
+  --home-ink2: rgba(255, 255, 255, 0.78);
+  --home-mute: rgba(255, 255, 255, 0.46);
+  --home-mute-dim: rgba(255, 255, 255, 0.3);
+  --home-tile: #0a0a0e;
+  --home-accent: #a78bfa;
+  --home-accent-line: rgba(167, 139, 250, 0.45);
+  --home-amber: #e3b341;
+  --home-amber-line: rgba(227, 179, 65, 0.45);
+  --home-red: #e5484d;
+  --home-red-line: rgba(229, 72, 77, 0.5);
+  --home-ok: #5dd58f;
+  --home-glass: rgba(0, 0, 0, 0.72);
+  --home-check: #000;
+
   display: flex;
   flex-direction: row;
   width: 100%;
   flex-wrap: wrap;
-  gap: 24px;
+  gap: 16px;
   box-sizing: border-box;
-  padding: 32px;
+  padding: 28px 32px;
   height: 100vh;
   overflow-y: auto;
   align-content: flex-start;
+  background: var(--home-bg);
+  color: var(--home-ink);
+  font-family: var(--home-sans);
 }
 
-.logo {
-  width: 70px;
-  height: 70px;
-  margin: 0;
+:global([data-theme="light"]) .container {
+  --home-bg: #f6f4ef;
+  --home-panel: rgba(20, 18, 14, 0.04);
+  --home-panel-hi: rgba(20, 18, 14, 0.07);
+  --home-line: rgba(20, 18, 14, 0.12);
+  --home-line-hi: rgba(20, 18, 14, 0.24);
+  --home-ink: #111;
+  --home-ink2: rgba(17, 17, 17, 0.78);
+  --home-mute: rgba(17, 17, 17, 0.52);
+  --home-mute-dim: rgba(17, 17, 17, 0.34);
+  --home-tile: #fbfaf7;
+  --home-accent: #7c3aed;
+  --home-accent-line: rgba(124, 58, 237, 0.4);
+  --home-amber: #b7791f;
+  --home-amber-line: rgba(183, 121, 31, 0.45);
+  --home-red: #c62828;
+  --home-red-line: rgba(198, 40, 40, 0.45);
+  --home-ok: #2f9d63;
+  --home-glass: rgba(246, 244, 239, 0.8);
+  --home-check: #fff;
 }
 
-.headerTopRow {
-  display: flex;
-  align-items: top;
-  gap: 14px;
-  width: 100%;
-}
-
-.settingsGear {
-  margin-left: auto;
-  font-size: 20px;
-  cursor: pointer;
-  opacity: 0.5;
-  transition: opacity 0.15s;
-}
-
-.settingsGear:hover {
-  opacity: 1;
-}
-
-.headerBrand {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.05;
-  text-align: left;
-}
-
-.headerBrandLine {
-  font-size: 36px;
-  font-weight: bold;
-  text-transform: lowercase;
-}
-
-.headerControlsRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  margin-top: auto;
-}
+/* ====== Tiles ====== */
 
 .tile {
+  position: relative;
   width: 196px;
   height: 196px;
-  border: 4px solid #252525;
-  border-radius: 12px;
-  padding: 12px 12px;
-  color: white;
-  background-color: #000; /* Default for complete, not user-owned */
-  text-overflow: ellipsis;
   box-sizing: border-box;
-  cursor: pointer;
-  font-size: 20px;
-  font-weight: bold;
+  padding: 12px;
+  border: 1px solid var(--home-line);
+  border-radius: 6px;
+  background: var(--home-tile);
+  color: var(--home-ink);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  text-align: right;
+  text-align: left;
+  font-family: var(--home-sans);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.005em;
   word-break: break-word;
-  text-transform: uppercase;
-  transition: background 0.2s, color 0.2s, opacity 0.2s, filter 0.2s;
+  cursor: pointer;
+  transition: border-color 140ms ease, filter 140ms ease, opacity 140ms ease, box-shadow 140ms ease;
+}
+
+.tile:hover {
+  border-color: var(--home-line-hi);
+  filter: brightness(1.08);
+}
+
+.double {
+  width: 408px;
+}
+
+/* The viewer's own datasets carry a violet hairline. */
+.userDataset {
+  border-color: var(--home-accent-line);
+}
+
+.userDataset:hover {
+  border-color: var(--home-accent);
+}
+
+/* Pending / processing: an amber hairline over the tile's own ground. */
+.pendingTile {
+  border-color: var(--home-amber-line);
+  background:
+    radial-gradient(ellipse 70% 60% at 80% 15%, rgba(227, 179, 65, 0.16) 0%, transparent 100%),
+    var(--home-tile);
+  cursor: not-allowed;
+}
+
+.pendingTile:hover {
+  filter: none;
+  border-color: var(--home-amber-line);
+}
+
+/* Error / failed: a red hairline. */
+.errorTile {
+  border-color: var(--home-red-line);
+  background:
+    radial-gradient(ellipse 70% 60% at 80% 15%, rgba(229, 72, 77, 0.14) 0%, transparent 100%),
+    var(--home-tile);
+  cursor: not-allowed;
+}
+
+.errorTile:hover {
+  filter: none;
+  border-color: var(--home-red-line);
+}
+
+/* A ticked tile: the accent hairline plus a one-pixel inset echo. Declared
+   after the status rules so it wins on a busy tile too. */
+.selectedTile {
+  border-color: var(--home-accent);
+  box-shadow: inset 0 0 0 1px var(--home-accent-line);
 }
 
 .tileTop {
@@ -101,22 +159,30 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  font-size: 10px;
-  font-weight: normal;
-  text-transform: none;
-  opacity: 0.7;
   flex: 1 1 auto;
   min-width: 0;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.35;
+  letter-spacing: 0;
+  color: var(--home-mute);
   text-align: left;
 }
 
-/* The owner's action buttons (pause · lock · ×). A static flex row at the
-   top-right, so the metadata column wraps beside them instead of running
-   underneath the icons. */
+/* The first line (the date) reads in full ink, the rest muted — the
+   landing's space tiles. */
+.tileMetadata > span:first-child {
+  color: var(--home-ink2);
+  white-space: nowrap;
+}
+
+/* The owner's action buttons (select · pause · lock · ×). A static flex
+   row at the top-right, so the metadata column wraps beside them instead of
+   running underneath the icons. */
 .tileActions {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
   margin-left: auto;
   /* Above the busy tile's absolutely-positioned progress overlay, so the
@@ -129,30 +195,36 @@
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
-  padding: 1px 6px;
-  margin-top: 2px;
-  border-radius: 10px;
-  background: rgba(98, 168, 255, 0.18);
-  color: #62a8ff;
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 3px;
+  padding: 1px 7px;
+  border: 1px solid var(--home-line-hi);
+  border-radius: 999px;
+  color: var(--home-mute);
+  font-family: var(--home-mono);
   font-size: 9px;
-  font-weight: 600;
-  text-transform: lowercase;
-  opacity: 1;
-  letter-spacing: 0.02em;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
 }
 
+/* Name: bottom-left, sentence case, Geist 500. */
 .tileName {
-  align-self: flex-end;
+  align-self: flex-start;
   margin-top: auto;
   min-width: 0;
+  color: var(--home-ink);
 }
 
-/* Name + rename pencil. The pencil hangs off the name's baseline so it
-   never steals width from the (right-aligned) name itself. */
+/* Name + rename pencil. The pencil hangs off the name's baseline. */
 .tileNameRow {
   display: flex;
   align-items: flex-end;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 6px;
   margin-top: auto;
   width: 100%;
@@ -167,7 +239,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 4px;
   margin-top: auto;
   width: 100%;
@@ -177,21 +249,20 @@
 .renameInput {
   flex: 1 1 100px;
   min-width: 0;
-  padding: 4px 6px;
-  border: 1px solid rgba(255, 255, 255, 0.55);
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.35);
-  color: inherit;
+  padding: 5px 8px;
+  border: 1px solid var(--home-line-hi);
+  border-radius: 3px;
+  background: var(--home-panel);
+  color: var(--home-ink);
   font: inherit;
   font-size: 13px;
-  font-weight: 600;
-  text-transform: none;
+  font-weight: 500;
   text-align: left;
   outline: none;
 }
 
 .renameInput:focus {
-  border-color: #fff;
+  border-color: var(--home-ink);
 }
 
 .renameInput:disabled {
@@ -208,39 +279,227 @@
 .renameError,
 .renameStatus {
   width: 100%;
-  font-size: 10px;
-  font-weight: normal;
-  text-transform: none;
-  text-align: right;
+  font-size: 10.5px;
+  font-weight: 400;
+  text-align: left;
   line-height: 1.3;
 }
 
 .renameError {
-  color: #ff8a80;
+  color: var(--home-red);
 }
 
 .renameStatus {
-  opacity: 0.7;
+  color: var(--home-mute);
 }
 
-.double {
-  width: 416px;
+/* ====== Circular controls: ×, lock, pause, pencil, save, cancel ====== */
+
+.tileActionButton {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--home-line-hi);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--home-ink2);
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease, transform 120ms ease;
+  z-index: 10;
 }
 
-.tile:hover {
-  filter: brightness(1.4) saturate(1.2);
-  color: white;
+.tileActionButton:hover {
+  border-color: var(--home-ink);
+  color: var(--home-ink);
+  background: var(--home-panel-hi);
+  transform: scale(1.08);
 }
+
+.tileActionButton:active {
+  transform: scale(0.95);
+}
+
+.tileActionButton:disabled {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+}
+
+.deleteButton {
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.deleteButton:hover {
+  border-color: var(--home-red);
+  color: var(--home-red);
+  background: rgba(229, 72, 77, 0.12);
+}
+
+.visibilityButton {
+  font-size: 10px;
+}
+
+/* ADR-059: pause/play toggle on owner-owned live datasets. */
+.pauseButton {
+  font-size: 9px;
+}
+
+/* Owner's rename pencil, beside the name. */
+.editButton {
+  width: 20px;
+  height: 20px;
+  font-size: 8px;
+  margin-bottom: 2px;
+}
+
+.renameSave,
+.renameCancel {
+  width: 20px;
+  height: 20px;
+  font-size: 9px;
+}
+
+.renameSave:hover {
+  border-color: var(--home-ok);
+  color: var(--home-ok);
+  background: rgba(93, 213, 143, 0.14);
+}
+
+/* Owner's bulk-delete toggle: first in the action row, a thin ring from
+   the same family as the × circle that fills and shows a check when ticked.
+   The native checkbox stays in the tree for keyboard and screen-reader use;
+   only the ring is visible. */
+.tileSelect {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  position: relative;
+  width: 22px;
+  height: 22px;
+  margin-right: 1px;
+  cursor: pointer;
+}
+
+.tileSelectInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.tileSelectRing {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  box-sizing: border-box;
+  border: 1px solid var(--home-line-hi);
+  border-radius: 50%;
+  background: transparent;
+  transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+/* The check: a short L rotated 45°, only once ticked. */
+.tileSelectRing::after {
+  content: '';
+  position: absolute;
+  left: 5.5px;
+  top: 2.5px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--home-check);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg) scale(0);
+  transform-origin: center;
+  transition: transform 120ms ease;
+}
+
+.tileSelect:hover .tileSelectRing {
+  border-color: var(--home-ink);
+  transform: scale(1.08);
+}
+
+.tileSelectInput:checked + .tileSelectRing {
+  background: var(--home-ink);
+  border-color: var(--home-ink);
+}
+
+.tileSelectInput:checked + .tileSelectRing::after {
+  transform: rotate(45deg) scale(1);
+}
+
+.tileSelectInput:focus-visible + .tileSelectRing {
+  box-shadow: 0 0 0 2px var(--home-line-hi);
+}
+
+.tileSelectInput:disabled + .tileSelectRing {
+  opacity: 0.4;
+  transform: none;
+}
+
+.tileSelect:has(.tileSelectInput:disabled) {
+  cursor: default;
+}
+
+/* ====== Progress on busy tiles ====== */
+
+.progressContainer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding: 10px 12px 8px;
+  background: var(--home-glass);
+  border-radius: 5px 5px 0 0;
+}
+
+.progressBar {
+  width: 100%;
+  height: 3px;
+  background: var(--home-line-hi);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+
+.progressFill {
+  height: 100%;
+  background: var(--home-accent);
+  border-radius: 2px;
+  transition: width 0.3s ease;
+}
+
+.progressText {
+  color: var(--home-ink2);
+  font-family: var(--home-mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-align: left;
+  line-height: 1.35;
+  font-weight: 400;
+}
+
+/* ====== Header tile ====== */
 
 .header {
   background:
-    radial-gradient(ellipse 60% 50% at 15% 80%, rgba(160, 160, 170, 0.5) 0%, transparent 100%),
-    radial-gradient(ellipse 50% 60% at 85% 20%, rgba(140, 140, 155, 0.4) 0%, transparent 100%),
-    linear-gradient(145deg, #a0a0a8 0%, #888890 40%, #a0a0a8 100%);
-  color: black;
+    radial-gradient(ellipse 60% 55% at 85% 10%, var(--home-panel-hi) 0%, transparent 100%),
+    var(--home-tile);
+  color: var(--home-ink);
   cursor: default;
-  text-transform: none;
-  font-size: 36px;
   flex-direction: column;
   justify-content: flex-start;
   align-items: flex-start;
@@ -250,69 +509,284 @@
 
 .header:hover {
   filter: none;
-  color: black;
+  border-color: var(--home-line);
 }
 
+.headerTopRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+/* "● latent lab · 6 datasets": the landing's eyebrow pill. */
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--home-line-hi);
+  border-radius: 999px;
+  color: var(--home-mute);
+  font-family: var(--home-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.eyebrowDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--home-accent);
+  box-shadow: 0 0 6px var(--home-accent-line);
+  flex-shrink: 0;
+}
+
+.headerActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.settingsGear {
+  font-size: 16px;
+  color: var(--home-mute);
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.settingsGear:hover {
+  color: var(--home-ink);
+}
+
+.logo {
+  width: 34px;
+  height: 34px;
+  margin: 0;
+  opacity: 0.96;
+}
+
+.headerBrand {
+  display: flex;
+  flex-direction: column;
+  margin-top: 12px;
+  min-width: 0;
+  text-align: left;
+}
+
+.headerBrandLine {
+  font-family: var(--home-sans);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  text-transform: lowercase;
+  color: var(--home-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Bulk-delete actions: one right-aligned mono line between the wordmark
+   and the inputs — plain text links separated by middots, a status dot on
+   the destructive one. No pills, no fills; disabled = dimmed. */
+.bulkControls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+  margin-top: auto;
+  padding-top: 10px;
+  min-width: 0;
+}
+
+.bulkButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--home-mute);
+  font-family: var(--home-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.bulkButton:hover:not(:disabled) {
+  color: var(--home-ink);
+  border-bottom-color: var(--home-line-hi);
+}
+
+.bulkButton:focus-visible {
+  outline: 1px solid var(--home-line-hi);
+  outline-offset: 3px;
+}
+
+.bulkButton:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.bulkSeparator {
+  font-family: var(--home-mono);
+  font-size: 10px;
+  color: var(--home-mute-dim);
+  user-select: none;
+}
+
+.bulkDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 3px;
+  background: currentColor;
+  opacity: 0.5;
+  flex-shrink: 0;
+  transition: background 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
+}
+
+/* Armed: the dot lights up red, the way the landing's status dots do. */
+.bulkDeleteButton:not(:disabled) .bulkDot {
+  background: var(--home-red);
+  opacity: 1;
+  box-shadow: 0 0 6px var(--home-red-line);
+}
+
+.bulkDeleteButton:hover:not(:disabled) {
+  color: var(--home-red);
+  border-bottom-color: var(--home-red-line);
+}
+
+/* Search and sort, at the foot of the header tile. */
+.headerControlsRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+}
+
+.searchBar,
+.sortSelect {
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--home-line-hi);
+  border-radius: 3px;
+  background: var(--home-panel);
+  color: var(--home-ink);
+  font-family: var(--home-sans);
+  font-size: 12.5px;
+  font-weight: 400;
+  letter-spacing: -0.005em;
+  outline: none;
+  transition: border-color 120ms ease;
+}
+
+.searchBar {
+  flex: 1;
+  min-width: 0;
+}
+
+.searchBar::placeholder {
+  color: var(--home-mute);
+}
+
+.searchBar:focus,
+.sortSelect:focus {
+  border-color: var(--home-ink);
+}
+
+.sortSelect {
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.sortSelect option {
+  background: #111;
+  color: #fff;
+}
+
+:global([data-theme="light"]) .sortSelect option {
+  background: #fff;
+  color: #111;
+}
+
+/* ====== Action tiles: login / upload / about / tenant ====== */
+
+/* Dashed hairline, mono eyebrow at the top, the verb at the foot — the
+   landing's "Build your own app" tile. */
 .uploadTile {
-  text-transform: none;
-  background:
-    radial-gradient(ellipse 55% 65% at 75% 30%, rgba(150, 150, 165, 0.5) 0%, transparent 100%),
-    radial-gradient(ellipse 45% 50% at 25% 75%, rgba(170, 170, 180, 0.4) 0%, transparent 100%),
-    linear-gradient(160deg, #9a9aa2 0%, #858590 50%, #9a9aa2 100%);
-  color: black;
-  font-size: 20px;
+  border-style: dashed;
+  border-color: var(--home-line-hi);
+  background: transparent;
+  color: var(--home-ink2);
+  justify-content: space-between;
 }
 
 .uploadTile:hover {
-  filter: brightness(0.9);
-  color: black;
+  filter: none;
+  border-style: solid;
+  border-color: var(--home-ink);
+  color: var(--home-ink);
+  background: var(--home-panel);
 }
 
-.userDataset {
-  border-color: #5a1a9e !important;
-  color: #fff !important;
+.actionEyebrow {
+  font-family: var(--home-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--home-mute);
+  line-height: 1.4;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.userDataset:hover {
-  filter: brightness(1.3) saturate(1.3);
-  color: #fff !important;
+.actionEmail {
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--home-ink2);
 }
 
-/* Pending datasets ("pending" status), trumps purple/black */
-.pendingTile {
-  background:
-    radial-gradient(ellipse 50% 60% at 70% 25%, rgba(255, 240, 140, 0.6) 0%, transparent 100%),
-    radial-gradient(ellipse 60% 45% at 20% 70%, rgba(230, 200, 50, 0.4) 0%, transparent 100%),
-    linear-gradient(150deg, #e6c200 0%, #d4a800 40%, #c9a000 100%) !important;
-  color: #1a1400 !important;
-  border-color: #b89800 !important;
-  cursor: not-allowed !important;
-  opacity: 0.85;
+.actionLabel {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  align-self: flex-start;
+  font-family: var(--home-sans);
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-transform: lowercase;
 }
 
-/* Error or failed datasets, trumps purple/black */
-.errorTile {
-  background:
-    radial-gradient(ellipse 55% 50% at 65% 30%, rgba(255, 120, 120, 0.5) 0%, transparent 100%),
-    radial-gradient(ellipse 45% 55% at 25% 75%, rgba(180, 40, 40, 0.4) 0%, transparent 100%),
-    linear-gradient(150deg, #c53030 0%, #9b2020 40%, #7a1a1a 100%) !important;
-  color: #fff !important;
-  border-color: #7a1a1a !important;
-  cursor: not-allowed !important;
-  opacity: 0.85;
+.actionPlus {
+  font-weight: 300;
+  font-size: 22px;
+  line-height: 1;
 }
 
-/* Prevent hover highlight on disabled tiles */
-.pendingTile:hover {
-  filter: none !important;
-  color: #1a1400 !important;
-}
-
-.errorTile:hover {
-  filter: none !important;
-  color: #fff !important;
-}
-
+/* Legacy login row (kept for the login modal's container class). */
 .loginContainer {
   display: flex;
   align-items: center;
@@ -323,143 +797,31 @@
   margin-left: 1rem;
 }
 
-/* Delete button for dataset tiles */
-.tileActionButton {
-  width: 26px;
-  height: 26px;
-  flex-shrink: 0;
-  background-color: rgba(255, 255, 255, 0);
-  color: white;
-  border: 1.5px solid rgba(255, 255, 255, 0.5);
-  border-radius: 50%;
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  transition: all 0.2s ease;
-  z-index: 10;
-}
+/* ====== Full-screen overlays: backend check, deleting, errors ====== */
 
-.tileActionButton:hover {
-  background-color: rgba(255, 255, 255, 0.2);
-  transform: scale(1.1);
-  border-color: white;
-  color: #fff;
-}
-
-.tileActionButton:active {
-  transform: scale(0.95);
-}
-
-.tileActionButton:disabled {
-  opacity: 0.5;
-  cursor: default;
-  transform: none;
-}
-
-.deleteButton {
-  font-size: 19px;
-  font-weight: bold;
-}
-
-.deleteButton:hover {
-  background-color: rgba(255, 0, 0, 0.5);
-}
-
-/* Public/private visibility toggle for dataset tiles */
-.visibilityButton {
-  font-size: 11px;
-}
-
-/* ADR-059: pause/play toggle on owner-owned live datasets. Sits left of
-   the visibility (lock) button — same circular treatment as that one. */
-.pauseButton {
-  font-size: 10px;
-}
-
-/* Owner's rename pencil, beside the name. Slightly smaller than the
-   top-row buttons so it reads as part of the name line. */
-.editButton {
-  width: 22px;
-  height: 22px;
-  font-size: 9px;
-  margin-bottom: 3px;
-}
-
-.renameSave,
-.renameCancel {
-  width: 22px;
-  height: 22px;
-  font-size: 10px;
-}
-
-.renameSave:hover {
-  background-color: rgba(80, 200, 120, 0.45);
-}
-
-/* Progress bar styles */
-.progressContainer {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  padding: 8px;
-  background: rgba(0, 0, 0, 0.5);
-  font-size: 10px;
-  border-radius: 8px 8px 0 0;
-}
-
-.progressBar {
-  width: 100%;
-  height: 8px;
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 4px;
-  overflow: hidden;
-  margin-bottom: 4px;
-}
-
-.progressFill {
-  height: 100%;
-  background: linear-gradient(90deg, #4CAF50, #8BC34A);
-  transition: width 0.3s ease;
-  border-radius: 4px;
-}
-
-.progressText {
-  color: rgba(255, 255, 255, 0.95);
-  font-size: 9px;
-  text-align: center;
-  line-height: 1.3;
-  font-weight: normal;
-}
-
-/* Backend health check overlay */
 .backendCheckOverlay {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
   bottom: 0;
-  background-color: rgba(0, 0, 0, 0.7);
+  background-color: rgba(0, 0, 0, 0.72);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   z-index: 1000;
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(6px);
 }
 
 .backendCheckSpinner {
-  width: 48px;
-  height: 48px;
-  border: 4px solid rgba(255, 255, 255, 0.3);
-  border-top-color: #bbbbbb;
+  width: 36px;
+  height: 36px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-top-color: #fff;
   border-radius: 50%;
-  animation: spin 1s linear infinite;
-  margin-bottom: 16px;
+  animation: spin 0.9s linear infinite;
+  margin-bottom: 18px;
 }
 
 @keyframes spin {
@@ -469,183 +831,38 @@
 }
 
 .backendCheckText {
-  color: white;
-  font-size: 18px;
-  font-weight: 500;
+  color: #fff;
+  font-family: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.5;
   text-align: center;
+  white-space: pre-wrap;
+  max-width: min(90vw, 720px);
 }
 
 .overlayDismissButton {
-  margin-top: 16px;
-  padding: 8px 32px;
-  background-color: rgba(255, 255, 255, 0.15);
-  color: white;
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  border-radius: 6px;
-  font-size: 16px;
+  margin-top: 18px;
+  padding: 8px 28px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  background: transparent;
+  color: #fff;
+  font-family: 'Geist Mono', ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
 }
 
 .overlayDismissButton:hover {
-  background-color: rgba(255, 255, 255, 0.25);
+  border-color: #fff;
+  background: rgba(255, 255, 255, 0.1);
 }
 
-/* Search and sort controls (inside header tile) */
-.searchBar {
-  flex: 1;
-  padding: 6px 10px;
-  border: 2px solid rgba(0, 0, 0, 0.3);
-  border-radius: 5px;
-  background-color: rgba(255, 255, 255, 0.5);
-  color: black;
-  font-size: 13px;
-  outline: none;
-  font-family: Helvetica, sans-serif;
-  min-width: 0;
-}
+/* ====== Mobile landscape ====== */
 
-.searchBar::placeholder {
-  color: rgba(0, 0, 0, 0.4);
-}
-
-.searchBar:focus {
-  border-color: rgba(0, 0, 0, 0.6);
-}
-
-.sortSelect {
-  padding: 6px 8px;
-  border: 2px solid rgba(0, 0, 0, 0.3);
-  border-radius: 5px;
-  background-color: rgba(255, 255, 255, 0.5);
-  color: black;
-  font-size: 13px;
-  outline: none;
-  cursor: pointer;
-  font-family: Helvetica, sans-serif;
-  flex-shrink: 0;
-}
-
-.sortSelect option {
-  background-color: #fff;
-  color: black;
-}
-
-/* ====== Light mode tile overrides ====== */
-:global([data-theme="light"]) .tile {
-  background-color: #fff;
-  color: #1a1a1a;
-  border-color: #d0c4e0;
-}
-
-:global([data-theme="light"]) .tile:hover {
-  filter: brightness(0.95) saturate(1.3);
-  color: #1a1a1a;
-}
-
-:global([data-theme="light"]) .header {
-  background:
-    radial-gradient(ellipse 60% 50% at 15% 80%, rgba(210, 195, 230, 0.5) 0%, transparent 100%),
-    radial-gradient(ellipse 50% 60% at 85% 20%, rgba(220, 210, 240, 0.4) 0%, transparent 100%),
-    linear-gradient(145deg, #ece4f4 0%, #e0d6ee 40%, #f0eaf8 100%);
-  color: #2a2a2a;
-}
-
-:global([data-theme="light"]) .header:hover {
-  filter: none;
-  color: #2a2a2a;
-}
-
-:global([data-theme="light"]) .uploadTile {
-  background:
-    radial-gradient(ellipse 55% 65% at 75% 30%, rgba(200, 190, 220, 0.5) 0%, transparent 100%),
-    radial-gradient(ellipse 45% 50% at 25% 75%, rgba(215, 205, 235, 0.4) 0%, transparent 100%),
-    linear-gradient(160deg, #e8e0f2 0%, #ddd4ec 50%, #f0e8fa 100%);
-  color: #2a2a2a;
-}
-
-:global([data-theme="light"]) .uploadTile:hover {
-  filter: brightness(0.95);
-  color: #2a2a2a;
-}
-
-:global([data-theme="light"]) .userDataset {
-  border-color: #c4a8e8 !important;
-  color: #1a1a1a !important;
-}
-
-:global([data-theme="light"]) .userDataset:hover {
-  filter: brightness(0.95) saturate(1.3);
-  color: #1a1a1a !important;
-}
-
-:global([data-theme="light"]) .pendingTile {
-  background:
-    radial-gradient(ellipse 50% 60% at 70% 25%, rgba(255, 250, 210, 0.6) 0%, transparent 100%),
-    radial-gradient(ellipse 60% 45% at 20% 70%, rgba(255, 240, 170, 0.4) 0%, transparent 100%),
-    linear-gradient(150deg, #fff8dc 0%, #fff3c4 40%, #fffbe8 100%) !important;
-  color: #5a4800 !important;
-  border-color: #e6d480 !important;
-}
-
-:global([data-theme="light"]) .pendingTile:hover {
-  filter: none !important;
-  color: #5a4800 !important;
-}
-
-:global([data-theme="light"]) .errorTile {
-  background:
-    radial-gradient(ellipse 55% 50% at 65% 30%, rgba(255, 200, 200, 0.5) 0%, transparent 100%),
-    radial-gradient(ellipse 45% 55% at 25% 75%, rgba(240, 160, 160, 0.4) 0%, transparent 100%),
-    linear-gradient(150deg, #fee2e2 0%, #fecaca 40%, #fff0f0 100%) !important;
-  color: #7a1a1a !important;
-  border-color: #e8a0a0 !important;
-}
-
-:global([data-theme="light"]) .errorTile:hover {
-  filter: none !important;
-  color: #7a1a1a !important;
-}
-
-:global([data-theme="light"]) .tileMetadata {
-  opacity: 0.6;
-}
-
-:global([data-theme="light"]) .tileActionButton {
-  color: #1a1a1a;
-  border-color: rgba(0, 0, 0, 0.3);
-}
-
-:global([data-theme="light"]) .tileActionButton:hover {
-  background-color: rgba(0, 0, 0, 0.08);
-  border-color: #1a1a1a;
-  color: #1a1a1a;
-}
-
-:global([data-theme="light"]) .deleteButton:hover {
-  background-color: rgba(255, 0, 0, 0.15);
-  border-color: #c00;
-  color: #c00;
-}
-
-:global([data-theme="light"]) .renameSave:hover {
-  background-color: rgba(60, 170, 100, 0.25);
-}
-
-:global([data-theme="light"]) .renameInput {
-  border-color: rgba(0, 0, 0, 0.35);
-  background: rgba(255, 255, 255, 0.75);
-  color: #1a1a1a;
-}
-
-:global([data-theme="light"]) .renameInput:focus {
-  border-color: #1a1a1a;
-}
-
-:global([data-theme="light"]) .renameError {
-  color: #c00;
-}
-
-/* Mobile landscape responsive styles */
 @media (max-width: 1024px) and (hover: none) and (orientation: landscape) {
   .container {
     padding: 16px;
@@ -655,36 +872,49 @@
   .tile {
     width: 150px;
     height: 150px;
-    font-size: 16px;
     padding: 10px;
+    font-size: 13px;
   }
 
   .double {
     width: 312px;
   }
 
-  .header {
-    font-size: 24px;
-  }
-
-  .headerTopRow {
-    gap: 10px;
-  }
-
-  .logo {
-    width: 50px;
-    height: 50px;
+  .headerBrand {
+    margin-top: 8px;
   }
 
   .headerBrandLine {
-    font-size: 24px;
+    font-size: 22px;
   }
 
-  .searchBar {
-    font-size: 12px;
+  .logo {
+    width: 26px;
+    height: 26px;
   }
 
+  .eyebrow {
+    font-size: 9px;
+    padding: 3px 8px;
+  }
+
+  .bulkControls {
+    padding-top: 6px;
+    gap: 6px;
+  }
+
+  .bulkButton,
+  .bulkSeparator {
+    font-size: 9px;
+  }
+
+  .searchBar,
   .sortSelect {
-    font-size: 12px;
+    height: 26px;
+    font-size: 11.5px;
+  }
+
+  .actionLabel {
+    font-size: 15px;
   }
 }
