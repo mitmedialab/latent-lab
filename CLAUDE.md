@@ -671,31 +671,30 @@ Tests: `client/src/components/Legend/__tests__/legendSearch.test.ts` and the
 legend-search scenarios in
 `client/src/components/Visualization/utils/__tests__/pointBuffers.test.ts`.
 
-### The homescreen guide
+### The guide
 
-The tab on the left edge of `/app` (`components/GuideModal/GuideButton.tsx`,
-fixed at mid-height and exactly as wide as the grid's left padding) opens
-`GuideModal`: what the map is, how to explore it (zoom/pan, labels at every
-scale, click a point, the timeline, colours), how to bring your own data,
-and a demo recording. Every string is data in `lib/brand/guide.ts`, one
-entry per brand, so the three products describe the same engine in their
-own words (Mirror: videos and platforms; filescape: files on your Mac) and
-each "own data" note says what that deployment actually does with an
+The "?" button in the home screen's header action cluster (beside the AI
+Settings gear, `components/GuideModal/GuideButton.tsx`) and the "?" beside
+the About ⓘ in the map's timeline bar (`BottomNav`) open `GuideModal`,
+on every brand: two tabs, **Viewing** (what the map is and how to explore
+it — zoom/pan, labels at every scale, click a point, the timeline,
+colours, search, navigating back) and **Uploading** (how to bring your
+own data, step by step, and what the deployment does with it). Every
+string is data in `lib/brand/guide.ts`, one entry per brand, so the three
+products describe the same engine in their own words (Mirror: videos,
+platforms and the three export routes; filescape: a folder on your Mac)
+and each Uploading tab says what that deployment actually does with an
 upload — since ADR-077 nothing a user uploads is public unless an
-administrator publishes it, so the guide never promises otherwise. The
-look is the brand's block in `GuideModal.module.css` under
-`html[data-brand]` (same pattern as `InfoModal`); the platform block
-follows the theme tokens. The recording is a static asset per brand,
-`client/public/brand/<slug>/demo.webm` + `demo-poster.jpg`, which the
-`<video>` loads lazily and swaps for a placeholder on a 404, so a
-deployment can ship without one. `node perf/record-demo.mjs --brand <slug>`
-(from `client/`) regenerates both from the perf harness: the real map page
-over a synthetic dataset re-skinned in the brand's vocabulary, driven
-through the tour the guide's copy describes, time-compressed to ~45 s and
-re-encoded to VP9 with the system ffmpeg (`PERF_BRAND` / `PERF_SURFACE`
-pick the harness's build). Tenant users see the guide without the own-data
-note. Tests: `components/GuideModal/__tests__/` (platform, Mirror and
-filescape builds).
+administrator publishes it, so the guide never promises otherwise. Tenant
+users (ADR-053) get the guide without the Uploading tab
+(`showUploading={false}`); `initialTab` opens it on either tab. The look
+is `GuideModal.module.css`: the platform block speaks the home screen's /
+landing's design language through `--g-*` tokens (mirroring `--home-*`,
+light theme overridden once on the backdrop) and each other brand
+re-points those tokens under `html[data-brand]` (same pattern as
+`InfoModal`). No recording: the guide is text only. Tests:
+`components/GuideModal/__tests__/` (platform, Mirror and filescape
+builds) and `BottomNav/__tests__/BottomNav.guide.test.tsx`.
 
 ### Renaming a dataset
 

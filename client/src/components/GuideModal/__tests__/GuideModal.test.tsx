@@ -1,7 +1,7 @@
 /**
- * The homescreen guide on the default (platform) build: the copy, the
- * demo recording slot and its fallback, and the ways it closes. The
- * brand-mocked files beside this one cover the Mirror and filescape copy.
+ * The guide on the default (platform) build: the copy, the Viewing /
+ * Uploading tabs, and the ways it closes. The brand-mocked files beside
+ * this one cover the Mirror and filescape copy.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -13,26 +13,32 @@ import { GUIDE_REGISTRY, getGuide } from '@/lib/brand/guide';
 import { ACTIVE_BRAND, BRAND_REGISTRY } from '@/lib/brand/registry';
 
 describe('guide content', () => {
-    it('has a guide for every brand, each with its own demo recording path', () => {
+    it('has a guide for every brand, each with a viewing and an uploading section', () => {
         for (const slug of Object.keys(BRAND_REGISTRY) as Array<keyof typeof BRAND_REGISTRY>) {
             const guide = getGuide(BRAND_REGISTRY[slug]);
             expect(guide.title.length).toBeGreaterThan(0);
-            expect(guide.tips.length).toBeGreaterThanOrEqual(5);
-            expect(guide.demo.src).toBe(`/brand/${slug}/demo.webm`);
-            expect(guide.demo.poster).toBe(`/brand/${slug}/demo-poster.jpg`);
+            expect(guide.viewing.tips.length).toBeGreaterThanOrEqual(5);
+            expect(guide.uploading.tips.length).toBeGreaterThanOrEqual(3);
+            expect(guide.uploading.outro?.length).toBeGreaterThan(0);
         }
     });
 
     it('never says an upload becomes public (publishing is admin-only, ADR-077)', () => {
         for (const guide of Object.values(GUIDE_REGISTRY)) {
-            expect(guide.ownData.toLowerCase()).not.toMatch(/will make .* public/);
+            const text = [guide.uploading.intro, guide.uploading.outro, ...guide.uploading.tips.map((t) => t.body)]
+                .join(' ')
+                .toLowerCase();
+            expect(text).not.toMatch(/will make .* public/);
+            expect(text).not.toMatch(/becomes? public/);
         }
     });
 
     it('filescape keeps the lower-case wordmark and never opens a sentence with it', () => {
         const guide = GUIDE_REGISTRY.filescape;
         expect(guide.title).toBe('Welcome to filescape');
-        const everything = [guide.intro, guide.ownData, ...guide.tips.map((t) => t.body)].join(' ');
+        const everything = [guide.viewing, guide.uploading]
+            .flatMap((s) => [s.title, s.intro, s.outro ?? '', ...s.tips.map((t) => t.body)])
+            .join(' ');
         expect(everything).not.toMatch(/Filescape/);
         expect(everything).not.toMatch(/(^|\. )filescape/);
     });
@@ -43,41 +49,44 @@ describe('GuideModal on the platform build', () => {
         expect(ACTIVE_BRAND.slug).toBe('platform');
     });
 
-    it('renders the Latent Lab copy, the tips and the own-data note', () => {
+    it('opens on Viewing with the Latent Lab copy', () => {
         render(<GuideModal onClose={() => {}} />);
         expect(screen.getByRole('dialog', { name: 'Welcome to Latent Lab' })).toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: 'Viewing', selected: true })).toBeInTheDocument();
+        expect(screen.getByRole('tab', { name: 'Uploading', selected: false })).toBeInTheDocument();
         expect(screen.getByText(/clustered map with labels/)).toBeInTheDocument();
         expect(screen.getByText('Explore freely.')).toBeInTheDocument();
         expect(screen.getByText('Travel in time.')).toBeInTheDocument();
-        expect(screen.getByText('Watch the demo.')).toBeInTheDocument();
-        expect(screen.getByText(/set up an account and load your own data/)).toBeInTheDocument();
-        expect(screen.getByText(/an administrator can publish/)).toBeInTheDocument();
-        // No Mirror-only chrome on the platform.
+        expect(screen.getByText('Search by meaning.')).toBeInTheDocument();
+        // No Mirror-only chrome on the platform, no recording.
         expect(screen.queryByText(/Not affiliated with/)).not.toBeInTheDocument();
+        expect(document.querySelector('video')).toBeNull();
     });
 
-    it('hides the own-data note for tenant users', () => {
-        render(<GuideModal onClose={() => {}} showOwnDataNote={false} />);
-        expect(screen.queryByText(/load your own data/)).not.toBeInTheDocument();
+    it('switches to Uploading, which explains the doors and what happens to the data', () => {
+        render(<GuideModal onClose={() => {}} />);
+        fireEvent.click(screen.getByRole('tab', { name: 'Uploading' }));
+        expect(screen.getByRole('tab', { name: 'Uploading', selected: true })).toBeInTheDocument();
+        expect(screen.getByRole('tabpanel')).toHaveTextContent('Loading your own data');
+        expect(screen.getByText('Choose a source.')).toBeInTheDocument();
+        expect(screen.getByText(/CSV or Google Sheet/)).toBeInTheDocument();
+        expect(screen.getByText(/stay private to your account/)).toBeInTheDocument();
+        expect(screen.getByText(/An administrator can publish/)).toBeInTheDocument();
+        // The viewing tips are gone from the panel.
+        expect(screen.queryByText('Explore freely.')).not.toBeInTheDocument();
+    });
+
+    it('can open straight on Uploading', () => {
+        render(<GuideModal onClose={() => {}} initialTab="uploading" />);
+        expect(screen.getByRole('tab', { name: 'Uploading', selected: true })).toBeInTheDocument();
+        expect(screen.getByText('Choose a source.')).toBeInTheDocument();
+    });
+
+    it('offers no Uploading tab to tenant users', () => {
+        render(<GuideModal onClose={() => {}} showUploading={false} initialTab="uploading" />);
+        expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+        expect(screen.queryByText('Choose a source.')).not.toBeInTheDocument();
         expect(screen.getByText('Explore freely.')).toBeInTheDocument();
-    });
-
-    it('embeds the platform demo recording with its poster', () => {
-        const { container } = render(<GuideModal onClose={() => {}} />);
-        const video = container.querySelector('video') as HTMLVideoElement;
-        expect(video).not.toBeNull();
-        expect(video.getAttribute('src')).toBe('/brand/platform/demo.webm');
-        expect(video.getAttribute('poster')).toBe('/brand/platform/demo-poster.jpg');
-        expect(video).toHaveAttribute('controls');
-        expect(screen.getByText(/A dataset in Latent Lab/)).toBeInTheDocument();
-    });
-
-    it('swaps the player for a placeholder when the recording is missing', () => {
-        const { container } = render(<GuideModal onClose={() => {}} />);
-        const video = container.querySelector('video') as HTMLVideoElement;
-        fireEvent.error(video);
-        expect(container.querySelector('video')).toBeNull();
-        expect(screen.getByRole('note')).toHaveTextContent('demo recording is not available');
     });
 
     it('closes from the button, the backdrop and Escape — not from inside', () => {
@@ -105,7 +114,6 @@ describe('GuideButton', () => {
         render(<GuideButton onClick={onClick} />);
         const button = screen.getByRole('button', { name: 'Open the guide' });
         expect(button).toHaveAttribute('aria-haspopup', 'dialog');
-        expect(button).toHaveTextContent('Guide');
         fireEvent.click(button);
         expect(onClick).toHaveBeenCalledTimes(1);
     });

@@ -19,14 +19,6 @@ node perf/longtasks.mjs --points 120000 --profile   # every main-thread long tas
 PERF_PAGE_LATENCY_MS=500 node perf/longtasks.mjs    # …with a real deployment's per-page round trip
 node perf/compare-results.mjs perf/results/before-*.json perf/results/after-*.json
 
-# The homescreen guide's demo recording for one brand (public/brand/<brand>/demo.webm
-# + demo-poster.jpg): the real page over a synthetic dataset in that brand's
-# vocabulary, through the tour the guide describes. Needs an ffmpeg with
-# libvpx-vp9 on PATH (or PERF_FFMPEG) for the trimmed, time-compressed VP9 output.
-node perf/record-demo.mjs --brand platform
-node perf/record-demo.mjs --brand mirror --no-build     # reuse perf/dist-mirror
-PERF_DEMO_SECONDS=30 node perf/record-demo.mjs --brand filescape
-
 # Pixel comparison of two builds across 13 map states (colour-by, hierarchy
 # shading, timeline window, highlights, selection, title band, snap-to-grid):
 mkdir -p perf/.base && git -C .. archive origin/main client/src | tar -x -C perf/.base
