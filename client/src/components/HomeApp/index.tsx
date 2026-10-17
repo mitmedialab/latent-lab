@@ -15,6 +15,16 @@ import InfoModal from '@/components/InfoModal';
 import LoginModal from '@/components/LoginModal';
 import AISettingsModal from '@/components/AISettingsModal';
 import DatasetTileName from '@/components/HomeApp/DatasetTileName';
+import {
+    bulkControlState,
+    bulkDeleteConfirmMessage,
+    bulkDeleteFailureMessage,
+    canSelectForDelete,
+    deleteDatasetsSequentially,
+    pruneSelection,
+    selectableIds,
+    type Viewer,
+} from '@/components/HomeApp/bulkSelection';
 import { FaGear, FaLock, FaLockOpen, FaArrowsRotate, FaPause, FaPlay } from 'react-icons/fa6';
 import Dataset from '@/types/Dataset';
 import { BASE_URL } from '@/constants';
@@ -66,6 +76,10 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
     const [sortMode, setSortMode] = useState<string>('newest');
     // Tile whose inline rename editor is open; its click must not navigate.
     const [renamingId, setRenamingId] = useState<number | null>(null);
+    // Tiles ticked for bulk deletion (owner-only; see bulkSelection.ts).
+    const [selectedIds, setSelectedIds] = useState<ReadonlySet<number>>(
+        () => new Set<number>(),
+    );
     const theme = useThemeStore((s) => s.theme);
     const queryClient = useQueryClient();
 
@@ -84,6 +98,18 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
     const isAdmin = useIsAdmin();
     const router = useRouter();
     const searchParams = useSearchParams();
+    const viewer = useMemo<Viewer>(
+        () => ({ loggedIn: userLoggedIn, userID, userEmail }),
+        [userLoggedIn, userID, userEmail],
+    );
+
+    // Keep the selection honest against the list: a dataset that was
+    // deleted elsewhere, flipped to 'deleting', or belongs to a viewer who
+    // just signed out drops out. `pruneSelection` returns the same set when
+    // nothing changed, so this never re-renders needlessly.
+    useEffect(() => {
+        setSelectedIds((prev) => pruneSelection(prev, datasets, viewer));
+    }, [datasets, viewer]);
 
     // The middleware sends anyone who asked for a session-only route here
     // as `/app?login=true&next=<path>`. Honour both halves: open the login
@@ -323,6 +349,18 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
         }
     };
 
+    // The one DELETE the × button and the bulk delete both issue.
+    const deleteDatasetRequest = async (datasetId: number) => {
+        const response = await fetch(`${BASE_URL}/dataset/${datasetId}`, {
+            method: 'DELETE',
+            credentials: 'include',
+        });
+        if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}));
+            throw new Error(errorData.detail || `Failed to delete dataset (HTTP ${response.status})`);
+        }
+    };
+
     const handleDeleteDataset = async (datasetId: number, datasetName: string, event: React.MouseEvent, isBusy: boolean = false) => {
         // Prevent navigation when clicking delete button
         event.stopPropagation();
@@ -348,15 +386,7 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                     : `Deleting "${datasetName}"...`,
             );
 
-            const response = await fetch(`${BASE_URL}/dataset/${datasetId}`, {
-                method: 'DELETE',
-                credentials: 'include',
-            });
-
-            if (!response.ok) {
-                const errorData = await response.json().catch(() => ({}));
-                throw new Error(errorData.detail || `Failed to delete dataset (HTTP ${response.status})`);
-            }
+            await deleteDatasetRequest(datasetId);
 
             setDeletingStatus(`Refreshing datasets...`);
             await fetchDatasets();
@@ -365,6 +395,65 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
             console.error('Error deleting dataset:', error);
             setDeletingStatus(null);
             setDeletingError(`Failed to delete dataset: ${error instanceof Error ? error.message : 'Unknown error'}`);
+        }
+    };
+
+    // --- Multi-select delete -------------------------------------------
+    // One owner-only checkbox per tile; "Select all" / "Deselect all" /
+    // "Delete selected" beside the gear. The batch is the same per-dataset
+    // DELETE the × button issues, run one after another (each is the
+    // server's full cascade), so the server contract is unchanged.
+    const toggleSelected = (datasetId: number, checked: boolean) => {
+        setSelectedIds((prev) => {
+            if (prev.has(datasetId) === checked) return prev;
+            const next = new Set(prev);
+            if (checked) next.add(datasetId);
+            else next.delete(datasetId);
+            return next;
+        });
+    };
+
+    const handleSelectAllVisible = (visibleIds: ReadonlyArray<number>) => {
+        setSelectedIds((prev) => {
+            const next = new Set(prev);
+            visibleIds.forEach((id) => next.add(id));
+            return next.size === prev.size ? prev : next;
+        });
+    };
+
+    const handleDeselectAll = () => {
+        setSelectedIds((prev) => (prev.size === 0 ? prev : new Set<number>()));
+    };
+
+    const handleDeleteSelected = async () => {
+        if (deletingStatus) return;
+        const targets = datasets.filter(
+            (d) => selectedIds.has(d.id) && canSelectForDelete(d, viewer),
+        );
+        if (targets.length === 0) return;
+        if (!confirm(bulkDeleteConfirmMessage(targets))) return;
+
+        setDeletingError(null);
+        const outcome = await deleteDatasetsSequentially(
+            targets,
+            (d) => deleteDatasetRequest(d.id),
+            ({ index, total, dataset }) =>
+                setDeletingStatus(`Deleting ${index} of ${total}: "${dataset.name}"...`),
+        );
+        // Failed ones stay ticked so a retry is one click away.
+        if (outcome.deleted.length > 0) {
+            setSelectedIds((prev) => {
+                const next = new Set(prev);
+                outcome.deleted.forEach((id) => next.delete(id));
+                return next;
+            });
+        }
+        setDeletingStatus('Refreshing datasets...');
+        await fetchDatasets();
+        setDeletingStatus(null);
+        if (outcome.failed.length > 0) {
+            console.error('Bulk delete failures:', outcome.failed);
+            setDeletingError(bulkDeleteFailureMessage(outcome.failed));
         }
     };
 
@@ -615,6 +704,20 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
         return result;
     }, [datasets, searchQuery, sortMode]);
 
+    // "Select all" is scoped to the tiles currently shown (after the
+    // search filter); the selection itself survives a search change.
+    const visibleSelectable = useMemo(
+        () => selectableIds(filteredAndSortedDatasets, viewer),
+        [filteredAndSortedDatasets, viewer],
+    );
+    const bulkDeleteBusy = Boolean(deletingStatus) || !backendReady;
+    const bulk = bulkControlState({
+        visibleSelectable,
+        selected: selectedIds,
+        busy: bulkDeleteBusy,
+    });
+    const showBulkControls = userLoggedIn;
+
     return (
         <div className={styles.container}>
             {!backendReady && (
@@ -655,13 +758,69 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                             </div>
                         ))}
                     </div>
-                    {!isTenantUser && (
-                        <FaGear
-                            className={styles.settingsGear}
-                            onClick={backendReady ? () => setSettingsModalOpen(true) : undefined}
-                            title="AI Settings"
-                        />
-                    )}
+                    <div className={styles.headerActions}>
+                        {!isTenantUser && (
+                            <FaGear
+                                className={styles.settingsGear}
+                                onClick={backendReady ? () => setSettingsModalOpen(true) : undefined}
+                                title="AI Settings"
+                            />
+                        )}
+                        {showBulkControls && (
+                            <div
+                                className={styles.bulkControls}
+                                role="group"
+                                aria-label="Bulk dataset actions"
+                            >
+                                <button
+                                    type="button"
+                                    className={styles.bulkButton}
+                                    disabled={!bulk.canSelectAll}
+                                    onClick={() => handleSelectAllVisible(visibleSelectable)}
+                                    title={
+                                        bulk.canSelectAll
+                                            ? `Select the ${bulk.unselectedVisible} dataset${
+                                                  bulk.unselectedVisible === 1 ? '' : 's'
+                                              } you own shown here`
+                                            : visibleSelectable.length === 0
+                                              ? 'No datasets you own are shown'
+                                              : 'Every dataset you own shown here is already selected'
+                                    }
+                                >
+                                    Select all
+                                </button>
+                                <button
+                                    type="button"
+                                    className={styles.bulkButton}
+                                    disabled={!bulk.canDeselectAll}
+                                    onClick={handleDeselectAll}
+                                    title={
+                                        bulk.canDeselectAll
+                                            ? 'Clear the selection'
+                                            : 'Nothing is selected'
+                                    }
+                                >
+                                    Deselect all
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`${styles.bulkButton} ${styles.bulkDeleteButton}`}
+                                    disabled={!bulk.canDeleteSelected}
+                                    onClick={handleDeleteSelected}
+                                    title={
+                                        bulk.canDeleteSelected
+                                            ? `Delete the ${selectedIds.size} selected dataset${
+                                                  selectedIds.size === 1 ? '' : 's'
+                                              }`
+                                            : 'Select datasets to delete first'
+                                    }
+                                >
+                                    Delete selected
+                                    {selectedIds.size > 0 ? ` (${selectedIds.size})` : ''}
+                                </button>
+                            </div>
+                        )}
+                    </div>
                 </div>
                 <div className={styles.headerControlsRow}>
                     <input
@@ -749,10 +908,12 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                     const gradient = getTileGradient(dataset);
                     const isBusy = dataset.status === 'processing' || dataset.status === 'pending' || dataset.status === 'updating';
                     const isDeleting = dataset.status === 'deleting';
+                    const selectable = canSelectForDelete(dataset, viewer);
+                    const selected = selectable && selectedIds.has(dataset.id);
 
                     return (
                         <div
-                            className={className}
+                            className={`${className}${selected ? ` ${styles.selectedTile}` : ''}`}
                             key={dataset.slug}
                             title={tooltip}
                             style={{
@@ -768,6 +929,29 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                             }}
                         >
                             <div className={styles.tileTop}>
+                                {selectable && (
+                                    // Ticking must never open the dataset: the
+                                    // label swallows the click before the tile's
+                                    // navigation handler sees it.
+                                    <label
+                                        className={styles.tileSelect}
+                                        onClick={(e) => e.stopPropagation()}
+                                        title={
+                                            selected
+                                                ? 'Selected for deletion — click to deselect'
+                                                : 'Select for deletion'
+                                        }
+                                    >
+                                        <input
+                                            type="checkbox"
+                                            className={styles.tileSelectInput}
+                                            checked={selected}
+                                            disabled={bulkDeleteBusy}
+                                            onChange={(e) => toggleSelected(dataset.id, e.target.checked)}
+                                            aria-label={`Select ${dataset.name} for deletion`}
+                                        />
+                                    </label>
+                                )}
                                 {!isBusy && (
                                     <div className={styles.tileMetadata}>
                                         {dataset.created_at && (

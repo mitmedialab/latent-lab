@@ -29,12 +29,70 @@
 .headerTopRow {
   display: flex;
   align-items: top;
-  gap: 14px;
+  gap: 10px;
   width: 100%;
 }
 
-.settingsGear {
+/* Right-hand column of the header's top row: the AI Settings gear with the
+   bulk-delete controls stacked under it. `margin-left: auto`
+   pushes the whole column to the edge so the gear sits where it always
+   has. */
+.headerActions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
   margin-left: auto;
+  /* The wordmark never breaks mid-word (`.headerBrand` does not shrink);
+     when a long brand name leaves no room — "algorithmic" is the widest —
+     this column gives way and its labels ellipsize. */
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.bulkControls {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 0;
+}
+
+.bulkButton {
+  padding: 2px 6px;
+  border: 1.5px solid rgba(0, 0, 0, 0.35);
+  border-radius: 10px;
+  background-color: rgba(255, 255, 255, 0.45);
+  color: #1a1a1a;
+  font-family: Helvetica, sans-serif;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+.bulkButton:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.8);
+  border-color: rgba(0, 0, 0, 0.7);
+}
+
+.bulkButton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.bulkDeleteButton:hover:not(:disabled) {
+  background-color: rgba(255, 70, 70, 0.3);
+  border-color: #a00;
+  color: #700;
+}
+
+.settingsGear {
   font-size: 20px;
   cursor: pointer;
   opacity: 0.5;
@@ -48,6 +106,7 @@
 .headerBrand {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   line-height: 1.05;
   text-align: left;
 }
@@ -123,6 +182,39 @@
      stop-and-delete button stays clickable while processing. */
   position: relative;
   z-index: 11;
+}
+
+/* Owner's bulk-delete checkbox, top-left of the tile. Above the busy
+   tile's progress overlay (same reason as .tileActions) and never
+   uppercase-transformed. */
+.tileSelect {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 11;
+  margin: 1px 2px 0 0;
+  cursor: pointer;
+}
+
+.tileSelectInput {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: #7c3aed;
+}
+
+.tileSelectInput:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* A ticked tile: a brighter ring so the selection reads at a glance. */
+.selectedTile {
+  outline: 3px solid #a855f7;
+  outline-offset: -3px;
+  box-shadow: 0 0 0 2px rgba(168, 85, 247, 0.35);
 }
 
 .liveSourceBadge {
@@ -473,6 +565,8 @@
   font-size: 18px;
   font-weight: 500;
   text-align: center;
+  white-space: pre-wrap;
+  max-width: min(90vw, 720px);
 }
 
 .overlayDismissButton {
@@ -610,6 +704,17 @@
   opacity: 0.6;
 }
 
+:global([data-theme="light"]) .bulkButton {
+  border-color: rgba(0, 0, 0, 0.3);
+  background-color: rgba(255, 255, 255, 0.6);
+  color: #2a2a2a;
+}
+
+:global([data-theme="light"]) .selectedTile {
+  outline-color: #7c3aed;
+  box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.3);
+}
+
 :global([data-theme="light"]) .tileActionButton {
   color: #1a1a1a;
   border-color: rgba(0, 0, 0, 0.3);
@@ -686,5 +791,10 @@
 
   .sortSelect {
     font-size: 12px;
+  }
+
+  .bulkButton {
+    font-size: 9px;
+    padding: 1px 6px;
   }
 }

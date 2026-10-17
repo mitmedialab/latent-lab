@@ -687,6 +687,30 @@ home screen just updates its list optimistically and invalidates the
 lock · ×) live in a `.tileActions` flex row beside the metadata column
 rather than floating over it, so tile text can never run under them.
 
+### Deleting several datasets at once
+
+Every dataset tile the signed-in viewer OWNS carries a checkbox at its
+top-left (busy tiles included — the confirm says how many it will stop;
+a tile already `deleting` has none, its × stays as the retry). The header
+tile stacks `Select all` / `Deselect all` / `Delete selected (N)` under
+the gear: Select all ticks the owned tiles currently SHOWN (after the
+search filter), the selection itself survives a search change, and the
+three are disabled when they would do nothing or while any delete (single
+or bulk) is in flight. The batch is the same owner-only
+`DELETE /dataset/{id}` the × issues, run ONE AT A TIME (each is the
+server's full cascade) with a `Deleting i of N: "name"...` overlay; a
+failure is recorded and the batch moves on, the failed ones stay ticked
+and are listed in the error overlay. No server change. The pure half
+(who is selectable, button state, confirm text, the sequential runner)
+is `client/src/components/HomeApp/bulkSelection.ts`; ticking never
+navigates (the label swallows the click). Tests:
+`HomeApp/__tests__/bulkSelection.test.ts`,
+`HomeApp/__tests__/HomeApp.bulkDelete.test.tsx` (mounted, fetch-mocked,
+with the single-× and tile-navigation regressions). The header tile's
+wordmark never breaks mid-word (`.headerBrand` does not shrink); the
+button column gives way and ellipsizes instead — "algorithmic" is the
+widest brand name and fits.
+
 ### Tenants & Iframe SSO
 
 `Tenant` (in `shared/database/models/auth.py`) represents a SaaS
