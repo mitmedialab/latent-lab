@@ -712,7 +712,7 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                 <h2 className={styles.title}>
                     AI Settings
                     {mode === 'admin' && (
-                        <span style={{ marginLeft: '0.5em', fontSize: '0.7em', fontWeight: 'normal', color: '#b45309' }}>
+                        <span className={styles.titleTag}>
                             — Deployment defaults (admin)
                         </span>
                     )}
@@ -722,17 +722,7 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                     settings tier they're editing and (for admins) lets
                     them flip to the other tier in one click. */}
                 {mode === 'user' ? (
-                    <div
-                        style={{
-                            background: '#f3f4f6',
-                            border: '1px solid #d1d5db',
-                            borderRadius: 6,
-                            padding: '10px 14px',
-                            marginBottom: 16,
-                            fontSize: '0.875rem',
-                            color: '#374151',
-                        }}
-                    >
+                    <div className={styles.tierBanner}>
                         <div>
                             <strong>Your settings.</strong> Changes here apply to
                             your future uploads only. Query-time AI (semantic
@@ -740,7 +730,7 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                             set by an admin.
                         </div>
                         {inheritedKeys.length > 0 && (
-                            <div style={{ marginTop: 6, color: '#6b7280' }}>
+                            <div className={styles.tierNote}>
                                 {inheritedKeys.length}{' '}
                                 {inheritedKeys.length === 1 ? 'setting is' : 'settings are'}{' '}
                                 inheriting from deployment defaults.
@@ -750,33 +740,14 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                             <button
                                 type="button"
                                 onClick={() => setMode('admin')}
-                                style={{
-                                    marginTop: 8,
-                                    background: 'transparent',
-                                    border: '1px solid #6b7280',
-                                    color: '#374151',
-                                    padding: '4px 10px',
-                                    borderRadius: 4,
-                                    fontSize: '0.8125rem',
-                                    cursor: 'pointer',
-                                }}
+                                className={styles.tierButton}
                             >
                                 Edit deployment defaults →
                             </button>
                         )}
                     </div>
                 ) : (
-                    <div
-                        style={{
-                            background: '#fef3c7',
-                            border: '1px solid #f59e0b',
-                            borderRadius: 6,
-                            padding: '10px 14px',
-                            marginBottom: 16,
-                            fontSize: '0.875rem',
-                            color: '#78350f',
-                        }}
-                    >
+                    <div className={`${styles.tierBanner} ${styles.tierBannerAdmin}`}>
                         <div>
                             <strong>⚠ Deployment defaults.</strong> Changes here
                             affect <em>every user</em> on this deployment and
@@ -786,16 +757,7 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                         <button
                             type="button"
                             onClick={() => setMode('user')}
-                            style={{
-                                marginTop: 8,
-                                background: 'transparent',
-                                border: '1px solid #78350f',
-                                color: '#78350f',
-                                padding: '4px 10px',
-                                borderRadius: 4,
-                                fontSize: '0.8125rem',
-                                cursor: 'pointer',
-                            }}
+                            className={styles.tierButton}
                         >
                             ← Back to your settings
                         </button>
@@ -1008,15 +970,7 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                                                 return next;
                                             });
                                         }}
-                                        style={{
-                                            background: 'transparent',
-                                            border: '1px solid #6b7280',
-                                            color: '#374151',
-                                            padding: '4px 10px',
-                                            borderRadius: 4,
-                                            fontSize: '0.8125rem',
-                                            cursor: 'pointer',
-                                        }}
+                                        className={styles.tierButton}
                                         title="Remove your personal embedding provider/model so new datasets use the deployment's pair"
                                     >
                                         Use deployment default

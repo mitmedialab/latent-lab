@@ -1,59 +1,270 @@
+/* About sheet — the home screen's design language (styles/Home.module.css):
+   hairline panel, 6px radius, Geist / Geist Mono, near-black, warm paper in
+   light mode. Tokens on the sheet; the light theme overrides them once. The
+   Mirror block at the end keeps that brand's own look. */
+
 .infoBackground {
   position: absolute;
   top: 0px;
   left: 0px;
-
   width: 100vw;
   height: 100vh;
-
-  background-color: rgba(14, 14, 14, 0.75);
-  backdrop-filter: blur(20px);
-
- z-index: var(--z-index-modal);
-
+  background-color: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(14px);
+  z-index: var(--z-index-modal);
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
 .infoModal {
-  color: white;
-  background-color: rgb(18, 18, 18);
-  border: 2px solid rgb(24, 24, 24);
+  --a-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --a-mono: 'Geist Mono', ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+  --a-panel: rgba(255, 255, 255, 0.04);
+  --a-panel-hi: rgba(255, 255, 255, 0.07);
+  --a-line: rgba(255, 255, 255, 0.1);
+  --a-line-hi: rgba(255, 255, 255, 0.2);
+  --a-ink: #fff;
+  --a-ink2: rgba(255, 255, 255, 0.78);
+  --a-mute: rgba(255, 255, 255, 0.46);
+  --a-mute-dim: rgba(255, 255, 255, 0.3);
+  --a-bg: #0a0a0e;
+  --a-accent: #a78bfa;
+  --a-accent-line: rgba(167, 139, 250, 0.45);
 
-  width: 500px;
-  padding: 60px 60px;
-  border-radius: 8px;
-
-  font-size: 1.2em;
+  width: 620px;
+  max-width: calc(100vw - 32px);
+  max-height: 85vh;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 32px 36px 36px;
+  border: 1px solid var(--a-line-hi);
+  border-radius: 6px;
+  background: var(--a-bg);
+  color: var(--a-ink2);
+  font-family: var(--a-sans);
+  font-size: 14px;
+  line-height: 1.6;
   display: flex;
   flex-direction: column;
-  align-items: left;
+  align-items: stretch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--a-line-hi) transparent;
+}
+
+.infoModal::-webkit-scrollbar {
+  width: 8px;
+}
+
+.infoModal::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.infoModal::-webkit-scrollbar-thumb {
+  background: var(--a-line-hi);
+  border-radius: 999px;
+  border: 2px solid var(--a-bg);
+}
+
+:global([data-theme="light"]) .infoBackground {
+  background-color: rgba(246, 244, 239, 0.72);
+}
+
+:global([data-theme="light"]) .infoModal {
+  --a-panel: rgba(20, 18, 14, 0.04);
+  --a-panel-hi: rgba(20, 18, 14, 0.07);
+  --a-line: rgba(20, 18, 14, 0.12);
+  --a-line-hi: rgba(20, 18, 14, 0.24);
+  --a-ink: #111;
+  --a-ink2: rgba(17, 17, 17, 0.78);
+  --a-mute: rgba(17, 17, 17, 0.52);
+  --a-mute-dim: rgba(17, 17, 17, 0.34);
+  --a-bg: #fbfaf7;
+  --a-accent: #7c3aed;
+  --a-accent-line: rgba(124, 58, 237, 0.4);
 }
 
 .infoModal p {
-  line-height: 1.3em;
-  margin: 0.8em 0;
+  margin: 0.55em 0;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  padding: 4px 10px;
+  margin-bottom: 14px;
+  border: 1px solid var(--a-line-hi);
+  border-radius: 999px;
+  color: var(--a-mute);
+  font-family: var(--a-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  line-height: 1.3;
+}
+
+.eyebrowDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--a-accent);
+  box-shadow: 0 0 6px var(--a-accent-line);
+}
+
+.heading {
+  margin: 0 0 10px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--a-ink);
+}
+
+.lead {
+  color: var(--a-ink);
+  font-size: 15px;
+}
+
+.sectionHeading {
+  margin: 20px 0 4px;
+  font-family: var(--a-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--a-mute);
+}
+
+.investigations {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--a-line);
+}
+
+.investigation {
+  display: flex;
+  gap: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--a-line);
+}
+
+.investigationIndex {
+  flex-shrink: 0;
+  width: 22px;
+  padding-top: 2px;
+  font-family: var(--a-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--a-mute-dim);
+}
+
+.investigationBody {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.investigationTitle {
+  font-weight: 500;
+  color: var(--a-ink);
+}
+
+.investigationText {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--a-mute);
+}
+
+.resources {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.resource {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  grid-template-areas:
+    'kind title'
+    'kind meta';
+  column-gap: 14px;
+  align-items: baseline;
+}
+
+.resourceKind {
+  grid-area: kind;
+  padding-top: 2px;
+  font-family: var(--a-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--a-mute-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.resourceTitle {
+  grid-area: title;
+  color: var(--a-ink);
+  text-decoration: none;
+  border-bottom: 1px solid var(--a-line-hi);
+  transition: border-color 120ms ease;
+}
+
+.resourceTitle:hover {
+  border-bottom-color: var(--a-ink);
+}
+
+.resourceMeta {
+  grid-area: meta;
+  font-size: 12px;
+  color: var(--a-mute);
 }
 
 .link {
-  color: white;
+  color: var(--a-ink);
+  text-decoration: none;
+  border-bottom: 1px solid var(--a-line-hi);
+  transition: border-color 120ms ease;
+}
+
+.link:hover {
+  border-bottom-color: var(--a-ink);
 }
 
 .close {
-  color: rgb(255, 255, 255);
-  margin: auto;
-  margin-top: 36px;
+  align-self: center;
+  margin-top: 22px;
+  padding: 8px 20px;
+  border: 1px solid var(--a-line-hi);
+  border-radius: 999px;
+  color: var(--a-ink);
+  font-family: var(--a-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   text-align: center;
   width: fit-content;
-  padding: 8px 16px;
-  border: 2px solid #bbbbbb;
-  border-radius: 5px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
 }
+
 .close:hover {
-  color: white;
-  border: 2px solid white;
-  background-color: transparent;
+  border: 1px solid var(--a-ink);
+  background-color: var(--a-panel-hi);
+  color: var(--a-ink);
   cursor: pointer;
 }
 
@@ -67,6 +278,7 @@
 }
 
 :global(html[data-brand='mirror']) .infoModal {
+  width: 500px;
   padding: 44px 48px;
   background-color: var(--am-bg);
   border: 1px solid var(--am-fog-1);
@@ -92,6 +304,8 @@
   border-radius: 999px;
   font-family: var(--am-sans);
   font-size: 12.5px;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--am-ink);
 }
 

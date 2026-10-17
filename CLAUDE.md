@@ -724,11 +724,45 @@ here); the light theme overrides them once, so no rule carries its own
 light-mode colours. The header tile is an eyebrow pill (`● <brand> · N
 datasets`) with the gear and a 34px logo at the right, the lowercase
 wordmark on one line, the bulk-delete row, then the search / sort inputs.
-Tiles show the day (full timestamp in the span's tooltip) and the point
-count top-left, the owner's circular controls top-right, the name
-bottom-left in sentence case; owned tiles carry a violet hairline, busy
-tiles an amber one, errored tiles a red one (no filled backgrounds). The
-login / upload / about tiles are dashed with a mono eyebrow.
+Tiles show the day (full timestamp in the span's tooltip), the point count
+and, lowest in the hierarchy, the dataset id (`id 42`, mono, dimmer)
+top-left, the owner's circular controls top-right, the name bottom-left in
+sentence case; owned tiles carry a violet hairline, busy tiles an amber
+one, errored tiles a red one (no filled backgrounds). The login / upload /
+about tiles are dashed with a mono eyebrow. Scrollbars on these surfaces
+are thin and track-less (`scrollbar-width: thin` + the webkit rules).
+
+**The connected surfaces carry the same language**, each through its own
+token block so the light theme is one override:
+- **AI Settings modal** (`components/AISettingsModal/*.module.css`, `--m-*`):
+  hairline panel, mono section eyebrows, providers as hairline pills (the
+  active one accent-rimmed), dark hairline selects / inputs, Save inverted,
+  Cancel a hairline pill. The ADR-056 tier banners and their buttons are
+  classes now (`tierBanner`, `tierBannerAdmin`, `tierNote`, `tierButton`),
+  not inline styles.
+- **About sheet** (`components/InfoModal`, `--a-*`): on the PLATFORM build it
+  is the expanded story — eyebrow, heading, the hero lead, the About
+  paragraphs, "The research", the three investigations, "The engine",
+  Publications and Learn more — every string in
+  `lib/brand/platform/about.ts`, which draws on `landing.ts` so the landing
+  and the sheet never disagree; Mirror and filescape keep their short
+  text and Mirror its own look (the `html[data-brand='mirror']` block). The
+  backdrop, the Close pill and Enter / Space on it all close.
+  `InfoModal/__tests__/InfoModal.test.tsx` pins the three.
+- **Upload page** (platform branch of `app/upload/UploadPage.tsx`): the
+  `<main>` carries `llUpload` and imports `styles/upload-theme.css`, a
+  scoped sheet laid OVER the shared Tailwind primitives (ui/tabs, ui/button,
+  ui/form, the drop zones, every tab's form) without touching their markup
+  or handlers — every rule is `.llUpload` + a role / element / attribute
+  selector, so it beats a utility (0,1,0) without `!important`, and the
+  attribute selectors key on the utilities the forms use for MEANING
+  (`bg-custom-blue-500` = primary → inverted pill; `bg-custom-gray-200` /
+  `border-custom-gray-100` / `bg-white` = secondary → hairline pill;
+  `border-dashed` = drop zone; `bg-red-900` / `bg-green-900` = notices).
+  The page chrome (eyebrow + wordmark title, "← back to datasets") is the
+  only markup that changed. Mirror and filescape return their own screens
+  before the wrapper and are untouched; the page now also follows the light
+  theme (it used to be black regardless).
 
 **Multi-select delete.** Every dataset tile the signed-in viewer OWNS
 carries a ring toggle first in its action row (busy tiles included — the
