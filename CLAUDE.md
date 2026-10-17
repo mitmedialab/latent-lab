@@ -916,6 +916,30 @@ Configuration: `TOPIC_MODE`, `CLUSTERING_METHOD` env vars or `dataset.settings` 
 
 Progress updates are sent via WebSocket to the client in real-time.
 
+**Step 2 and the OCR parser service.** `get_data_from_folder` sends the
+parser (`OCR_PARSING=true`) documents, spreadsheets and — unless
+`PARSER_VISION_EMBEDS` embeds them directly — images. Plain-text and code
+files (`PARSER_TEXT_TYPES`: `.md`, `.txt`, `.py`, `.json`, `.html`, …) are
+read directly by the legacy branch instead: the parser's `TextHandler` is
+`read_text()` plus a chunker whose output the pipeline discards (it keeps
+`text` and re-chunks with `tokenize_divide_text`), and the cloud stack
+serialises parser calls (`PARSER_BATCH_SIZE=1`, one in flight), so a text
+corpus of N files used to be N sequential round trips — a 1,783-file
+Markdown repo sat in step 2 for days at ~2 min/file while reading it takes
+seconds. `PARSER_TEXT_FILES=true` restores the old routing; `PARSER_EMBEDS=
+true` still sends text (the embed is parser-side). The routing predicate is
+`utils/parser_routing.py` (`parser_skip_reason`). Step 2 also reports
+WITHIN the step now: `parse_files_batch(on_progress=…)` calls back per
+sub-batch, `utils/step_progress.py`'s `ThrottledProgress` bounds that to one
+report per 2 s plus the final one, and `threadsafe_reporter` bridges it from
+the `asyncio.to_thread` worker onto the loop, so `/progress` reads
+`Preparing data · n/N files parsed` with an advancing `last_updated` (a
+folder dataset enters step 2 at fraction 0, i.e. 8 %, and climbs to 17 %).
+The batch log lines carry elapsed seconds (`[n/total] <file> — ok (+12.3s)`,
+`… files succeeded in 12.4s`) so a slow parser is diagnosable from the
+processing-server log alone. Tests: `tests/test_parser_routing.py`,
+`tests/test_step_progress.py`.
+
 ### Database Models
 
 Key tables are defined under `/shared/database/` (`*_table.py`; auth models in `models/auth.py`):
@@ -1445,7 +1469,28 @@ The packaged desktop app targets end users who may not have Docker installed. Ru
 - Use `make run client-dev` for Next.js hot-reloading frontend
 - Check logs with `make logs dev` or `docker-compose logs -f <service-name>`
 - Monitor Ollama: `curl http://localhost:11434/api/health`
-- CI (`.github/workflows/`): `tests.yml` runs the Python suites (plain +
+- CI (`.github/workflows/`): every Linux job runs on the runner the
+  repository variable `CI_RUNNER` names — unset = GitHub's `ubuntu-latest`
+  (bills the Media Lab org's shared Actions minutes), `self-hosted` = the
+  Lab's NeCSys runners (need Docker: the Postgres / object-store service
+  containers, the image builds, the PyPI publish action). The jobs are
+  written for a shared persistent machine: service containers and the
+  client smoke-run take Docker-assigned host ports (read back from
+  `job.services.<name>.ports[...]` / `docker port`), container names carry
+  the run id, images are removed in an `always()` step, Python 3.10 comes
+  from `astral-sh/setup-uv` + `uv venv --python 3.10 --seed` (setup-python
+  has no interpreters for the Lab's Debian runners) into a job-local venv,
+  and the "free disk space" `rm -rf` of GitHub's
+  preinstalled SDKs is gated on `runner.environment == 'github-hosted'`.
+  The Lab's runners are Debian with Docker, git and node but no `curl`,
+  `wget` or `gh`: `client/scripts/smoke-surface.sh` probes with Node's
+  `fetch`, the Docker smoke-run probes from a `curlimages/curl` sidecar
+  on the container's network, and `rebuild-deployment.yml` looks the
+  branch up with `git ls-remote` — keep new host-side HTTP checks to
+  those three tools.
+  The macOS `dmg` / release jobs cannot move (no self-hosted Mac) and
+  bill at 10× — `DMG_BUILDS=off` stops them running on every push.
+  `tests.yml` runs the Python suites (plain +
   pgvector-Postgres-backed, one pytest process per file);
   `mirror-upload.yml` runs `tests/test_mirror_upload.py` with
   `LATENTLAB_REQUIRE_MIRROR_TESTS=1`, so a missing dependency fails the job

@@ -8,6 +8,11 @@
 #
 # Workflow-dispatch is also wired so a maintainer can dry-run the
 # build job from the Actions tab without cutting a tag.
+#
+# Both jobs run on the runner the repository variable CI_RUNNER names (see
+# tests.yml). The publish step is a Docker container action, so a
+# self-hosted runner needs Docker; OIDC Trusted Publishing works from any
+# runner.
 
 name: Publish latentlab
 
@@ -20,14 +25,24 @@ on:
 jobs:
   build:
     name: Build sdist + wheel
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.10'
-          cache: pip
+      # Python 3.10 via uv rather than actions/setup-python: setup-python only
+      # has prebuilt interpreters for GitHub's own Ubuntu images and fails on
+      # the Lab's Debian runners ("The version '3.10' ... was not found for
+      # Debian 13"), while uv's python-build-standalone runs on any glibc
+      # Linux. One virtualenv per job, on the runner's own disk, so a shared
+      # self-hosted machine never has this job's packages in a Python other
+      # jobs and teams use; --seed puts pip in it so the install steps below
+      # are unchanged. uv keeps the downloaded interpreter in its own cache,
+      # so later jobs on the same runner skip the download.
+      - uses: astral-sh/setup-uv@v6
+      - name: Create a Python 3.10 virtualenv
+        run: |
+          uv venv --python 3.10 --seed .venv
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Install build tooling
         run: python -m pip install --upgrade pip build
@@ -56,7 +71,7 @@ jobs:
   publish:
     name: Publish to PyPI
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # Only publish on real tag pushes, not workflow_dispatch builds.
     if: startsWith(github.ref, 'refs/tags/v')
     environment:

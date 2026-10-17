@@ -55,6 +55,7 @@ from utils.general import (
     delete_file,
 )
 from utils.thumbnail import generate_thumbnails_for_dataset, delete_thumbnails_for_objects
+from utils.step_progress import threadsafe_reporter
 
 import shutil
 
@@ -487,15 +488,38 @@ async def process_queue(session, dataset, new_files=None, progress_callback=None
                 await file_deletion(dataset, existing_files)
 
         # Step 2: Downloading data
-        await send_progress_update(dataset_id, "DOWNLOADING_DATA", progress_callback, processor=processor)
+        is_folder = dataset.data_type in ("folder", "live_folder")
+        # Folder ingest reports WITHIN the step (fraction 0 → 1 as parser
+        # batches complete), so enter it at fraction 0 to keep the bar
+        # monotonic; the other sources keep the historical "step entered"
+        # reading.
+        await send_progress_update(
+            dataset_id, "DOWNLOADING_DATA", progress_callback, processor=processor,
+            fraction=0.0 if is_folder else None,
+        )
         logger.info("Loading dataset contents...")
 
         if preloaded_rows is not None:
             raw_data = list(preloaded_rows)
         elif dataset.data_type == "csv":
             raw_data = await asyncio.to_thread(get_data_from_csv, dataset)
-        elif dataset.data_type in ("folder", "live_folder"):
-            raw_data = await asyncio.to_thread(get_data_from_folder, dataset, new_files)
+        elif is_folder:
+            # get_data_from_folder runs in a worker thread for the whole of
+            # step 2 — hours for a large corpus behind a serialised parser —
+            # and used to report nothing until it returned, so /progress's
+            # last_updated froze at the step entry and a hung parser looked
+            # exactly like a slow one. It reports per parser batch now,
+            # bridged from the worker thread onto this loop.
+            report = threadsafe_reporter(
+                asyncio.get_running_loop(),
+                lambda fraction, message: send_progress_update(
+                    dataset_id, "DOWNLOADING_DATA", progress_callback,
+                    processor=processor, fraction=fraction, message=message,
+                ),
+            )
+            raw_data = await asyncio.to_thread(
+                get_data_from_folder, dataset, new_files, report
+            )
         logger.info(f"Loaded {len(raw_data)} items from dataset")
 
         # Step 3: Creating date parser

@@ -68,7 +68,7 @@ permissions:
 jobs:
   rebuild:
     name: Rebuild ${{ inputs.target }} from ${{ inputs.branch }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     environment: production
     timeout-minutes: 90
 
@@ -93,12 +93,24 @@ jobs:
           case "$BRANCH" in
             -*|*..*|*/) echo "::error::'$BRANCH' is not a valid branch name"; exit 1 ;;
           esac
-          sha="$(gh api "repos/${{ github.repository }}/branches/$BRANCH" --jq .commit.sha 2>/dev/null || true)"
+          if command -v gh >/dev/null; then
+            sha="$(gh api "repos/${{ github.repository }}/branches/$BRANCH" --jq .commit.sha 2>/dev/null || true)"
+          else
+            # A self-hosted runner may ship neither the gh CLI nor curl (the
+            # Lab's Debian runners have neither); git is always there, and
+            # the job token authenticates the same way actions/checkout does.
+            auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+            sha="$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+              ls-remote "https://github.com/${{ github.repository }}.git" "refs/heads/$BRANCH" 2>/dev/null \
+              | cut -f1 || true)"
+          fi
           [ -n "$sha" ] || { echo "::error::branch '$BRANCH' does not exist on ${{ github.repository }}"; exit 1; }
           echo "Deploying $BRANCH @ ${sha:0:7} to $HOST"
 
       - name: Install sshpass
-        run: sudo apt-get update -q && sudo apt-get install -y -q sshpass
+        # A self-hosted runner (CI_RUNNER, see tests.yml) may already have
+        # it, and may not grant this job sudo; only install when missing.
+        run: command -v sshpass >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q sshpass; }
 
       - name: Pick make environment
         id: env
@@ -158,8 +170,23 @@ jobs:
       - name: Wait for https://${{ env.HOST }} to answer
         continue-on-error: true
         run: |
+          # curl on GitHub's images; wget as a fallback; neither on a bare
+          # self-hosted runner means this (informational) probe is skipped.
+          probe() {
+            if command -v curl >/dev/null; then
+              curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$1" || echo 000
+            elif command -v wget >/dev/null; then
+              wget -q -S --spider --timeout=15 "$1" 2>&1 | sed -n 's/^ *HTTP\/[0-9.]* \([0-9]*\).*/\1/p' | tail -1 | grep . || echo 000
+            else
+              echo none
+            fi
+          }
           for i in $(seq 1 20); do
-            code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "https://$HOST/" || true)"
+            code="$(probe "https://$HOST/")"
+            if [ "$code" = none ]; then
+              echo "::warning::neither curl nor wget on this runner — cannot probe https://$HOST/; check the box by hand."
+              exit 0
+            fi
             echo "attempt $i: HTTP $code"
             case "$code" in 2*|3*) echo "$HOST is up"; exit 0 ;; esac
             sleep 30
