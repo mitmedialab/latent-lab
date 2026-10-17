@@ -758,11 +758,6 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                     </button>
                 </div>
             )}
-            {/* The guide (what the map is, how to explore it, the demo
-                recording) opens from the tab on the left edge. Shown to
-                every visitor — tenant users included — since it explains
-                the map, not the account. */}
-            <GuideButton onClick={() => setGuideOpen(true)} disabled={!backendReady} />
             <div className={`${styles.tile} ${styles.double} ${styles.header}`}>
                 <div className={styles.headerTopRow}>
                     {/* Eyebrow pill in the landing's voice: a status dot, the
@@ -773,6 +768,13 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                         {filteredAndSortedDatasets.length === 1 ? 'dataset' : 'datasets'}
                     </span>
                     <div className={styles.headerActions}>
+                        {/* The guide (viewing a map, uploading data) sits
+                            beside the gear. Shown to every visitor — tenant
+                            users included, minus the Uploading tab. */}
+                        <GuideButton
+                            onClick={() => setGuideOpen(true)}
+                            disabled={!backendReady}
+                        />
                         {!isTenantUser && (
                             <FaGear
                                 className={styles.settingsGear}
@@ -1110,7 +1112,7 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
             {guideOpen && (
                 <GuideModal
                     onClose={() => setGuideOpen(false)}
-                    showOwnDataNote={!isTenantUser}
+                    showUploading={!isTenantUser}
                 />
             )}
             {loginModalTriggered && (

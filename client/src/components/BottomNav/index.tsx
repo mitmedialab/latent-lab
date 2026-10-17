@@ -8,6 +8,9 @@ import {
     FaCalendarAlt,
 } from 'react-icons/fa';
 
+import { FaCircleQuestion } from 'react-icons/fa6';
+
+import GuideModal from '../GuideModal';
 import InfoModal from '../InfoModal';
 import RangeSlider from '../shared/RangeSlider';
 import WindowSlider from '../shared/WindowSlider';
@@ -20,6 +23,7 @@ import Range from '@/types/Range';
 import Data from '@/types/Data';
 import Dataset from '@/types/Dataset';
 import { useUIPanelStore } from '@/stores/useUIPanelStore';
+import { useTenantSession } from '@/hooks/useTenantSession';
 import { useTimelineStore } from '@/stores/useTimelineStore';
 import {
     countPerWindow,
@@ -141,6 +145,10 @@ const BottomNav = ({
         return () => observer.disconnect();
     }, [showWindowToggle, isIdMode, isNumericMode, isWindowMode]);
     const [infoTriggered, setInfoTriggerd] = useState(false);
+    // The guide (viewing / uploading) from the map, on every brand; tenant
+    // users (ADR-053) get it without the Uploading tab.
+    const [guideOpen, setGuideOpen] = useState(false);
+    const { isTenantUser } = useTenantSession();
     const [fieldPickerOpen, setFieldPickerOpen] = useState(false);
 
     // The Year/Month/… dropdown only makes sense in date mode; close it if
@@ -371,6 +379,17 @@ const BottomNav = ({
                     )}
                     <div className={styles.item}>
                         <button
+                            onClick={() => setGuideOpen(true)}
+                            className={styles.navButton}
+                            aria-label="Open the guide"
+                            aria-haspopup="dialog"
+                            title="Guide: viewing and uploading"
+                        >
+                            <FaCircleQuestion />
+                        </button>
+                    </div>
+                    <div className={styles.item}>
+                        <button
                             onClick={() => setInfoTriggerd(true)}
                             className={styles.navButton}
                             aria-label="About this map"
@@ -381,6 +400,12 @@ const BottomNav = ({
                 </div>
                 {infoTriggered && (
                     <InfoModal setInfoTriggerd={setInfoTriggerd} />
+                )}
+                {guideOpen && (
+                    <GuideModal
+                        onClose={() => setGuideOpen(false)}
+                        showUploading={!isTenantUser}
+                    />
                 )}
                 {fieldPickerOpen && (
                     <TimelineFieldModal

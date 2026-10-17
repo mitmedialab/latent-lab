@@ -1,76 +1,67 @@
 /* =====================================================
-   Guide: the left-edge tab on /app and the dialog it opens.
+   Guide: the "?" button and the dialog it opens (home screen header, map
+   timeline bar).
 
-   The base block is the platform (Latent Lab) look and follows the theme
-   tokens, so it reads in both light and dark. Each other brand restyles
-   it below under its `html[data-brand]` hook — the same pattern as
-   InfoModal.module.css and the map panels (CLAUDE.md "Mirror map chrome").
+   The base block is the platform (Latent Lab) look in the home screen's /
+   landing's design language — hairline borders, 6px radii, Geist for
+   text and Geist Mono for eyebrows and controls, near-black panels with a
+   violet accent, warm paper in light mode (the `--g-*` tokens mirror
+   Home.module.css's `--home-*`). Each other brand restyles it below under
+   its `html[data-brand]` hook — the same pattern as InfoModal.module.css
+   and the map panels (CLAUDE.md "Mirror map chrome").
    ===================================================== */
 
-/* ---- The tab on the left edge ---- */
+/* ---- The "?" button (home header action cluster) ---- */
 
-.guideTab {
-  position: fixed;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: var(--z-index-overlay);
-
-  display: flex;
-  flex-direction: column;
+.guideButton {
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  /* 32px wide: exactly the homescreen's left padding, so the tab ends
-     where the first column of tiles begins. */
-  width: 32px;
-  padding: 14px 0;
-  box-sizing: border-box;
-
-  background: var(--color-surface-secondary);
-  color: var(--color-text);
-  border: 1px solid var(--color-border);
-  border-left: none;
-  border-radius: 0 10px 10px 0;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--home-mute, var(--color-text-muted));
+  font-size: 16px;
+  line-height: 1;
   cursor: pointer;
-  opacity: 0.85;
-  transition: opacity 0.15s, background-color 0.15s, width 0.15s;
+  transition: color 120ms ease;
 }
 
-.guideTab:hover:not(:disabled) {
-  opacity: 1;
-  background: var(--color-surface-hover);
-  color: var(--color-text);
-  width: 36px;
+.guideButton:hover:not(:disabled) {
+  background: transparent;
+  color: var(--home-ink, var(--color-text));
 }
 
-.guideTab:focus-visible {
-  outline: 2px solid var(--color-primary);
+.guideButton:focus-visible {
+  outline: 1px solid var(--home-accent, var(--color-primary));
   outline-offset: 2px;
-  opacity: 1;
 }
 
-.guideTab:disabled {
+.guideButton:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-
-.guideTabIcon {
-  font-size: 16px;
-}
-
-.guideTabLabel {
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  line-height: 1;
 }
 
 /* ---- The dialog ---- */
 
 .backdrop {
+  --g-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --g-mono: 'Geist Mono', ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+  --g-bg: #0a0a0e;
+  --g-panel: rgba(255, 255, 255, 0.04);
+  --g-panel-hi: rgba(255, 255, 255, 0.07);
+  --g-line: rgba(255, 255, 255, 0.1);
+  --g-line-hi: rgba(255, 255, 255, 0.2);
+  --g-ink: #fff;
+  --g-ink2: rgba(255, 255, 255, 0.78);
+  --g-mute: rgba(255, 255, 255, 0.46);
+  --g-accent: #a78bfa;
+  --g-accent-line: rgba(167, 139, 250, 0.45);
+  --g-scrim: rgba(0, 0, 0, 0.72);
+
   position: fixed;
   inset: 0;
   z-index: var(--z-index-modal);
@@ -79,72 +70,145 @@
   justify-content: center;
   padding: 24px;
   box-sizing: border-box;
-  background-color: rgba(14, 14, 14, 0.7);
+  background-color: var(--g-scrim);
   backdrop-filter: blur(14px);
 }
 
+:global([data-theme='light']) .backdrop {
+  --g-bg: #fbfaf7;
+  --g-panel: rgba(20, 18, 14, 0.04);
+  --g-panel-hi: rgba(20, 18, 14, 0.07);
+  --g-line: rgba(20, 18, 14, 0.12);
+  --g-line-hi: rgba(20, 18, 14, 0.24);
+  --g-ink: #111;
+  --g-ink2: rgba(17, 17, 17, 0.78);
+  --g-mute: rgba(17, 17, 17, 0.52);
+  --g-accent: #7c3aed;
+  --g-accent-line: rgba(124, 58, 237, 0.4);
+  --g-scrim: rgba(246, 244, 239, 0.8);
+}
+
 .modal {
-  width: 680px;
+  width: 640px;
   max-width: 100%;
   max-height: calc(100vh - 48px);
   overflow-y: auto;
   box-sizing: border-box;
-  padding: 40px 48px 36px;
+  padding: 28px 32px 28px;
 
   display: flex;
   flex-direction: column;
   gap: 14px;
 
-  background: var(--color-surface);
-  color: var(--color-text);
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  font-size: 15px;
+  background: var(--g-bg);
+  color: var(--g-ink2);
+  border: 1px solid var(--g-line-hi);
+  border-radius: 6px;
+  font-family: var(--g-sans);
+  font-size: 14.5px;
   line-height: 1.55;
+  letter-spacing: -0.005em;
   text-align: left;
 }
 
+/* "● guide": the landing's eyebrow pill. */
 .eyebrow {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--g-line-hi);
+  border-radius: 999px;
+  color: var(--g-mute);
+  font-family: var(--g-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--color-text-muted);
+  line-height: 1.3;
+}
+
+.eyebrowDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--g-accent);
+  box-shadow: 0 0 6px var(--g-accent-line);
+  flex-shrink: 0;
 }
 
 .title {
   margin: 0;
+  color: var(--g-ink);
   font-size: 26px;
-  font-weight: 700;
-  line-height: 1.2;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+/* ---- Tabs: Viewing | Uploading, a mono control row with a hairline. ---- */
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--g-line);
+}
+
+.tab {
+  padding: 8px 12px 10px;
+  margin-bottom: -1px;
+  border: none;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--g-mute);
+  font-family: var(--g-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.tab:hover {
+  background: transparent;
+  color: var(--g-ink);
+}
+
+.tab:focus-visible {
+  outline: 1px solid var(--g-accent);
+  outline-offset: -1px;
+}
+
+.tabActive {
+  color: var(--g-ink);
+  border-bottom-color: var(--g-accent);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sectionTitle {
+  margin: 4px 0 0;
+  color: var(--g-ink);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .intro {
   margin: 0;
-  font-size: 16px;
-}
-
-/* Tips beside the recording on a wide screen, stacked on a narrow one. */
-.body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 18px 32px;
-  margin-top: 4px;
-}
-
-@media (min-width: 1024px) {
-  .modal {
-    width: 1000px;
-  }
-
-  .body {
-    grid-template-columns: minmax(0, 1fr) 440px;
-    align-items: start;
-  }
+  color: var(--g-ink);
+  font-size: 15px;
 }
 
 .tips {
-  margin: 0;
+  margin: 4px 0 0;
   padding: 0;
   list-style: none;
   display: flex;
@@ -156,7 +220,7 @@
   margin: 0;
   padding-left: 18px;
   position: relative;
-  color: var(--color-text-secondary);
+  color: var(--g-ink2);
 }
 
 .tip::before {
@@ -164,149 +228,113 @@
   position: absolute;
   left: 2px;
   top: 0.62em;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-primary);
+  width: 5px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--g-accent);
+  box-shadow: 0 0 6px var(--g-accent-line);
 }
 
 .tipTitle {
-  color: var(--color-text);
+  color: var(--g-ink);
   font-weight: 600;
 }
 
-.demo {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.demoVideo {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  background: #000;
-  border-radius: 10px;
-  border: 1px solid var(--color-border);
-}
-
-.demoMissing {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  box-sizing: border-box;
-  padding: 24px;
-  border: 1px dashed var(--color-border-medium);
-  border-radius: 10px;
-  background: var(--color-surface-secondary);
-  color: var(--color-text-muted);
-  font-size: 14px;
-  text-align: center;
-}
-
-.demoCaption {
-  font-size: 12px;
-  color: var(--color-text-muted);
-}
-
-.ownData {
-  margin: 8px 0 0;
-  padding-top: 14px;
-  border-top: 1px solid var(--color-divider);
+.outro {
+  margin: 6px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--g-line);
+  color: var(--g-ink2);
 }
 
 .footnote {
   margin: 0;
-  font-size: 11.5px;
-  color: var(--color-text-muted);
+  font-family: var(--g-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: var(--g-mute);
 }
 
-/* The global `button` rule fills every button with --color-button-bg; the
-   close keeps that but in the dialog's own shape. */
+/* The global `button` rule fills every button; the close is the landing's
+   hairline pill in mono. */
 .close {
   align-self: center;
-  margin-top: 16px;
-  padding: 9px 22px;
-  border: 1px solid var(--color-border-medium);
-  border-radius: 6px;
-  background: var(--color-button-bg);
-  color: var(--color-button-text);
-  font-size: 14px;
-  font-weight: 600;
+  margin-top: 10px;
+  padding: 8px 18px;
+  border: 1px solid var(--g-line-hi);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--g-ink);
+  font-family: var(--g-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
   cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
 }
 
 .close:hover {
-  background: var(--color-button-hover-bg);
-  color: var(--color-button-hover-text);
+  background: var(--g-panel);
+  border-color: var(--g-ink);
+  color: var(--g-ink);
 }
 
 .close:focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: 1px solid var(--g-accent);
   outline-offset: 2px;
 }
 
 @media (max-width: 640px) {
   .modal {
-    padding: 28px 22px 24px;
+    padding: 22px 18px 20px;
   }
 }
 
 /* =====================================================
    Algorithmic Mirror (ADR-074): the guide on the deep indigo surface —
-   glass tab, fog hairlines, no shadows, Instrument Serif for the
-   heading, Instrument Sans body, mono eyebrow, pill close.
+   fog hairlines, no shadows, Instrument Serif for the heading,
+   Instrument Sans body, mono eyebrow and tabs, pill close.
    ===================================================== */
 
-:global(html[data-brand='mirror']) .guideTab {
-  background: var(--am-panel);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--am-fog-1);
-  border-left: none;
-  border-radius: 0 9px 9px 0;
+:global(html[data-brand='mirror']) .guideButton {
   color: var(--am-ink-dim);
-  opacity: 1;
 }
 
-:global(html[data-brand='mirror']) .guideTab:hover:not(:disabled) {
-  background: var(--am-panel);
-  border-color: var(--am-fog-2);
+:global(html[data-brand='mirror']) .guideButton:hover:not(:disabled) {
   color: var(--am-ink);
 }
 
-:global(html[data-brand='mirror']) .guideTabLabel {
-  font-family: var(--am-mono);
-  font-weight: 400;
-  font-size: 10.5px;
-  letter-spacing: 1.4px;
-}
-
 :global(html[data-brand='mirror']) .backdrop {
-  background-color: rgba(10, 8, 24, 0.72);
+  --g-sans: var(--am-sans);
+  --g-mono: var(--am-mono);
+  --g-bg: var(--am-bg);
+  --g-panel: rgba(255, 255, 255, 0.04);
+  --g-line: var(--am-fog-1);
+  --g-line-hi: var(--am-fog-2);
+  --g-ink: var(--am-ink);
+  --g-ink2: var(--am-ink-dim);
+  --g-mute: var(--am-ink-faint);
+  --g-accent: var(--am-violet);
+  --g-accent-line: var(--am-violet);
+  --g-scrim: rgba(10, 8, 24, 0.72);
   backdrop-filter: blur(20px);
 }
 
 :global(html[data-brand='mirror']) .modal {
-  padding: 40px 48px 36px;
-  background: var(--am-bg);
+  padding: 36px 44px 32px;
   border: 1px solid var(--am-fog-1);
   border-radius: 12px;
-  font-family: var(--am-sans);
   font-size: 14.5px;
   line-height: 1.6;
-  color: var(--am-ink-dim);
+  letter-spacing: 0;
 }
 
 :global(html[data-brand='mirror']) .eyebrow {
-  font-family: var(--am-mono);
-  font-weight: 400;
+  border: none;
+  padding: 0;
   font-size: 10.5px;
   letter-spacing: 1.4px;
-  color: var(--am-ink-faint);
 }
 
 :global(html[data-brand='mirror']) .title {
@@ -314,56 +342,21 @@
   font-weight: 400;
   font-size: 34px;
   letter-spacing: -0.01em;
-  color: var(--am-ink);
 }
 
-:global(html[data-brand='mirror']) .intro {
-  font-size: 15.5px;
-  color: var(--am-ink);
+:global(html[data-brand='mirror']) .tab {
+  font-size: 10.5px;
+  letter-spacing: 1.4px;
 }
 
-:global(html[data-brand='mirror']) .tip {
-  color: var(--am-ink-dim);
-}
-
-/* Accents never fill a surface; the bullet is the one glow. */
-:global(html[data-brand='mirror']) .tip::before {
-  background: var(--am-violet);
-  box-shadow: 0 0 8px var(--am-violet);
+:global(html[data-brand='mirror']) .sectionTitle {
+  font-family: var(--am-serif);
+  font-weight: 400;
+  font-size: 22px;
 }
 
 :global(html[data-brand='mirror']) .tipTitle {
-  color: var(--am-ink);
   font-weight: 500;
-}
-
-:global(html[data-brand='mirror']) .demoVideo {
-  border: 1px solid var(--am-fog-1);
-  border-radius: 9px;
-  background: var(--am-bg-deep);
-}
-
-:global(html[data-brand='mirror']) .demoMissing {
-  border: 1px dashed var(--am-fog-2);
-  border-radius: 9px;
-  background: var(--am-bg-deep);
-  color: var(--am-ink-faint);
-  font-family: var(--am-mono);
-  font-size: 10.5px;
-  letter-spacing: 1.4px;
-  text-transform: uppercase;
-}
-
-:global(html[data-brand='mirror']) .demoCaption,
-:global(html[data-brand='mirror']) .footnote {
-  font-family: var(--am-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.6px;
-  color: var(--am-ink-faint);
-}
-
-:global(html[data-brand='mirror']) .ownData {
-  border-top: 1px solid var(--am-fog-1);
 }
 
 /* The global `button` rule fills buttons with ink on this brand, which
@@ -372,120 +365,63 @@
   padding: 9px 18px;
   background: transparent;
   border: 1px solid var(--am-fog-2);
-  border-radius: 999px;
   font-family: var(--am-sans);
   font-size: 12.5px;
   font-weight: 400;
-  color: var(--am-ink);
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 :global(html[data-brand='mirror']) .close:hover {
   background: rgba(255, 255, 255, 0.05);
   border-color: var(--am-fog-3);
-  color: var(--am-ink);
 }
 
 /* =====================================================
-   filescape (ADR-074): glass for the navigation layer (the tab), an
-   opaque window for the content, concentric radii, the system stack,
-   the one blue accent on the close.
+   filescape (ADR-074): an opaque window with concentric radii, the
+   system stack, the one blue accent on the active tab and the close.
    ===================================================== */
 
-:global(html[data-brand='filescape']) .guideTab {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.8) 0%,
-    rgba(255, 255, 255, 0.58) 46%,
-    rgba(255, 255, 255, 0.68) 100%
-  );
-  -webkit-backdrop-filter: blur(32px) saturate(200%);
-  backdrop-filter: blur(32px) saturate(200%);
-  border: none;
-  border-radius: 0 var(--fs-radius-control) var(--fs-radius-control) 0;
-  box-shadow:
-    0 1px 2px rgba(16, 24, 40, 0.07),
-    0 8px 24px rgba(16, 24, 40, 0.09),
-    inset 0 0.5px 0 rgba(255, 255, 255, 0.9),
-    inset 0 0 0 0.5px rgba(255, 255, 255, 0.42);
-  color: var(--fs-text-secondary);
-  opacity: 1;
+:global(html[data-brand='filescape']) .guideButton {
+  color: var(--fs-text-tertiary);
 }
 
-:global(html[data-brand='filescape']) .guideTab:hover:not(:disabled) {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.9) 0%,
-    rgba(255, 255, 255, 0.7) 46%,
-    rgba(255, 255, 255, 0.8) 100%
-  );
+:global(html[data-brand='filescape']) .guideButton:hover:not(:disabled) {
   color: var(--fs-text-primary);
 }
 
-:global(html[data-brand='filescape']) .guideTabLabel {
-  font-weight: 500;
-  letter-spacing: 0.08em;
-}
-
 :global(html[data-brand='filescape']) .backdrop {
-  background-color: rgba(16, 24, 40, 0.28);
+  --g-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif;
+  --g-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --g-bg: var(--fs-bg-window);
+  --g-panel: var(--fs-fill-quiet);
+  --g-line: var(--fs-hairline);
+  --g-line-hi: rgba(16, 24, 40, 0.18);
+  --g-ink: var(--fs-text-primary);
+  --g-ink2: var(--fs-text-secondary);
+  --g-mute: var(--fs-text-quaternary);
+  --g-accent: var(--fs-accent);
+  --g-accent-line: rgba(10, 120, 230, 0.35);
+  --g-scrim: rgba(16, 24, 40, 0.28);
   backdrop-filter: blur(18px) saturate(160%);
 }
 
 :global(html[data-brand='filescape']) .modal {
-  background: var(--fs-bg-window);
   border: 0.5px solid var(--fs-hairline);
   border-radius: var(--fs-radius-window);
   box-shadow:
     0 2px 6px rgba(16, 24, 40, 0.08),
     0 18px 48px rgba(16, 24, 40, 0.14),
     inset 0 0.5px 0 var(--fs-rim-light);
-  color: var(--fs-text-secondary);
-  font-size: 14.5px;
-  line-height: 1.55;
+  letter-spacing: 0;
 }
 
-:global(html[data-brand='filescape']) .eyebrow {
-  color: var(--fs-text-quaternary);
-  font-weight: 500;
-}
-
-:global(html[data-brand='filescape']) .title {
-  color: var(--fs-text-primary);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-:global(html[data-brand='filescape']) .intro {
-  color: var(--fs-text-primary);
-}
-
-:global(html[data-brand='filescape']) .tip::before {
-  background: var(--fs-accent);
-}
-
-:global(html[data-brand='filescape']) .tipTitle {
-  color: var(--fs-text-primary);
-}
-
-:global(html[data-brand='filescape']) .demoVideo {
-  border: 0.5px solid var(--fs-hairline);
-  border-radius: var(--fs-radius-card);
-  background: var(--fs-bg-page);
-}
-
-:global(html[data-brand='filescape']) .demoMissing {
-  border: 1px dashed rgba(16, 24, 40, 0.18);
-  border-radius: var(--fs-radius-card);
-  background: var(--fs-fill-quiet);
-  color: var(--fs-text-tertiary);
-}
-
-:global(html[data-brand='filescape']) .demoCaption {
-  color: var(--fs-text-quaternary);
-}
-
-:global(html[data-brand='filescape']) .ownData {
-  border-top: 0.5px solid var(--fs-hairline);
+:global(html[data-brand='filescape']) .eyebrow,
+:global(html[data-brand='filescape']) .tab,
+:global(html[data-brand='filescape']) .close,
+:global(html[data-brand='filescape']) .footnote {
+  font-family: var(--g-sans);
+  letter-spacing: 0.08em;
 }
 
 :global(html[data-brand='filescape']) .close {
@@ -494,7 +430,10 @@
   border: none;
   border-radius: var(--fs-radius-control);
   color: #fff;
+  font-size: 13px;
   font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
   box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.35);
 }
 
