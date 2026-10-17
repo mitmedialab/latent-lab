@@ -14,6 +14,7 @@ import { ToastProvider } from '@/contexts/ToastContext';
 import { ModalProvider } from '@/contexts/ModalContext';
 import { WebSocketProvider } from '@/contexts/WebSocketProvider';
 import { BrandProvider } from '@/lib/brand/BrandProvider';
+import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import DatasetViz from '@/components/features/visualization';
 import api from '@/lib/api';
 import { useVisualizationDataStore } from '@/stores/useVisualizationDataStore';
@@ -24,6 +25,7 @@ import { useLoadingStateStore } from '@/stores/useLoadingStateStore';
 import { useSearchQAStore } from '@/stores/useSearchQAStore';
 import { useMetadataFiltersStore } from '@/stores/useMetadataFiltersStore';
 import { useToolSelectionStore } from '@/stores/useToolSelectionStore';
+import { useUIPanelStore } from '@/stores/useUIPanelStore';
 
 interface Commit {
     label: string;
@@ -48,6 +50,7 @@ const perf: any = {
         searchQA: useSearchQAStore,
         metadataFilters: useMetadataFiltersStore,
         tools: useToolSelectionStore,
+        uiPanel: useUIPanelStore,
     },
 };
 (window as any).__perf = perf;
@@ -90,6 +93,10 @@ const queryClient = new QueryClient({
 });
 
 async function boot() {
+    // What the root layout does in the app: the brand CSS and the theme key
+    // on <html>, so a branded harness build (PERF_BRAND) renders its chrome.
+    document.documentElement.setAttribute('data-brand', ACTIVE_BRAND.slug);
+    document.documentElement.setAttribute('data-theme', ACTIVE_BRAND.defaultTheme);
     const slug =
         new URLSearchParams(window.location.search).get('slug') ||
         'synthetic-wind-turbine-patents-120k';
