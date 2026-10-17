@@ -96,9 +96,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # pnpm itself goes into a per-job directory, its store into the home
+      # directory. The Lab's self-hosted runners share one host, one user and
+      # so one home, and this action's default `dest` (~/setup-pnpm) is wiped
+      # and re-created by every job — with pnpm's store inside it, since
+      # pnpm puts the store under PNPM_HOME. Two client jobs starting
+      # together raced on that directory: ENOTEMPTY in the installer of one,
+      # `pnpm: command not found` in the other. runner.temp is private to
+      # the job; the store stays at one stable path so setup-node's pnpm
+      # cache (absolute paths, keyed on the lockfile) restores where every
+      # runner's pnpm looks for it, and concurrent installs share it as
+      # pnpm's content-addressable store is designed to.
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: client/package.json
+          dest: ${{ runner.temp }}/setup-pnpm
+      - name: Keep pnpm's store out of the per-job pnpm directory
+        shell: bash
+        run: echo "npm_config_store_dir=$HOME/.local/share/pnpm/store" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
@@ -132,9 +147,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # pnpm itself goes into a per-job directory, its store into the home
+      # directory. The Lab's self-hosted runners share one host, one user and
+      # so one home, and this action's default `dest` (~/setup-pnpm) is wiped
+      # and re-created by every job — with pnpm's store inside it, since
+      # pnpm puts the store under PNPM_HOME. Two client jobs starting
+      # together raced on that directory: ENOTEMPTY in the installer of one,
+      # `pnpm: command not found` in the other. runner.temp is private to
+      # the job; the store stays at one stable path so setup-node's pnpm
+      # cache (absolute paths, keyed on the lockfile) restores where every
+      # runner's pnpm looks for it, and concurrent installs share it as
+      # pnpm's content-addressable store is designed to.
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: client/package.json
+          dest: ${{ runner.temp }}/setup-pnpm
+      - name: Keep pnpm's store out of the per-job pnpm directory
+        shell: bash
+        run: echo "npm_config_store_dir=$HOME/.local/share/pnpm/store" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
@@ -371,9 +401,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # pnpm itself goes into a per-job directory, its store into the home
+      # directory. The Lab's self-hosted runners share one host, one user and
+      # so one home, and this action's default `dest` (~/setup-pnpm) is wiped
+      # and re-created by every job — with pnpm's store inside it, since
+      # pnpm puts the store under PNPM_HOME. Two client jobs starting
+      # together raced on that directory: ENOTEMPTY in the installer of one,
+      # `pnpm: command not found` in the other. runner.temp is private to
+      # the job; the store stays at one stable path so setup-node's pnpm
+      # cache (absolute paths, keyed on the lockfile) restores where every
+      # runner's pnpm looks for it, and concurrent installs share it as
+      # pnpm's content-addressable store is designed to.
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: client/package.json
+          dest: ${{ runner.temp }}/setup-pnpm
+      - name: Keep pnpm's store out of the per-job pnpm directory
+        shell: bash
+        run: echo "npm_config_store_dir=$HOME/.local/share/pnpm/store" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
