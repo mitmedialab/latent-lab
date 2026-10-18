@@ -975,6 +975,12 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                                         {dataset.num_objects != null && (
                                             <span>Points: {dataset.num_objects.toLocaleString()}</span>
                                         )}
+                                        <span
+                                            className={styles.tileId}
+                                            title={`Dataset id ${dataset.id}`}
+                                        >
+                                            id {dataset.id}
+                                        </span>
                                         {dataset.data_type === 'live_folder' && dataset.source_type && (
                                             <span
                                                 className={styles.liveSourceBadge}

@@ -1,0 +1,435 @@
+/* Upload page (/upload, platform brand) — the home screen's design language
+   laid over the shared Tailwind primitives (ui/tabs, ui/button, ui/form,
+   the drop zones and every tab's form) WITHOUT touching their markup or
+   handlers. Everything is scoped to `.llUpload`, the wrapper the platform
+   branch of app/upload/UploadPage.tsx renders; Mirror and filescape return
+   their own screens before that wrapper, so they are untouched.
+
+   Specificity: every rule here is at least (0,2,0) — the wrapper plus a
+   class / attribute / element — so it beats a Tailwind utility (0,1,0)
+   without !important. The attribute selectors key on the utilities the
+   forms use for MEANING (primary vs secondary button, dashed drop zone,
+   the error / success cards), not on layout. */
+
+.llUpload {
+  --u-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;
+  --u-mono: 'Geist Mono', ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+  --u-bg: #000;
+  --u-panel: rgba(255, 255, 255, 0.04);
+  --u-panel-hi: rgba(255, 255, 255, 0.07);
+  --u-line: rgba(255, 255, 255, 0.1);
+  --u-line-hi: rgba(255, 255, 255, 0.2);
+  --u-ink: #fff;
+  --u-ink2: rgba(255, 255, 255, 0.78);
+  --u-mute: rgba(255, 255, 255, 0.46);
+  --u-mute-dim: rgba(255, 255, 255, 0.3);
+  --u-tile: #0a0a0e;
+  --u-accent: #a78bfa;
+  --u-accent-line: rgba(167, 139, 250, 0.45);
+  --u-accent-wash: rgba(167, 139, 250, 0.1);
+  --u-red: #e5484d;
+  --u-red-line: rgba(229, 72, 77, 0.5);
+  --u-red-wash: rgba(229, 72, 77, 0.08);
+  --u-ok: #5dd58f;
+  --u-ok-line: rgba(93, 213, 143, 0.5);
+  --u-ok-wash: rgba(93, 213, 143, 0.08);
+  --u-amber: #e3b341;
+  --u-invert-bg: #fff;
+  --u-invert-fg: #000;
+
+  background: var(--u-bg);
+  color: var(--u-ink);
+  font-family: var(--u-sans);
+  scrollbar-width: thin;
+  scrollbar-color: var(--u-line-hi) transparent;
+}
+
+[data-theme="light"] .llUpload {
+  --u-bg: #f6f4ef;
+  --u-panel: rgba(20, 18, 14, 0.04);
+  --u-panel-hi: rgba(20, 18, 14, 0.07);
+  --u-line: rgba(20, 18, 14, 0.12);
+  --u-line-hi: rgba(20, 18, 14, 0.24);
+  --u-ink: #111;
+  --u-ink2: rgba(17, 17, 17, 0.78);
+  --u-mute: rgba(17, 17, 17, 0.52);
+  --u-mute-dim: rgba(17, 17, 17, 0.34);
+  --u-tile: #fbfaf7;
+  --u-accent: #7c3aed;
+  --u-accent-line: rgba(124, 58, 237, 0.4);
+  --u-accent-wash: rgba(124, 58, 237, 0.08);
+  --u-red: #c62828;
+  --u-red-line: rgba(198, 40, 40, 0.45);
+  --u-red-wash: rgba(198, 40, 40, 0.07);
+  --u-ok: #2f9d63;
+  --u-ok-line: rgba(47, 157, 99, 0.45);
+  --u-ok-wash: rgba(47, 157, 99, 0.08);
+  --u-amber: #b7791f;
+  --u-invert-bg: #111;
+  --u-invert-fg: #fff;
+}
+
+.llUpload::-webkit-scrollbar {
+  width: 8px;
+}
+
+.llUpload::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.llUpload::-webkit-scrollbar-thumb {
+  background: var(--u-line-hi);
+  border-radius: 999px;
+}
+
+/* ---- Page chrome (markup in UploadPage.tsx) ---- */
+
+.llUpload .llUploadHead {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 36px;
+}
+
+.llUpload .llUploadEyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--u-line-hi);
+  border-radius: 999px;
+  color: var(--u-mute);
+  font-family: var(--u-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  line-height: 1.3;
+}
+
+.llUpload .llUploadEyebrowDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--u-accent);
+  box-shadow: 0 0 6px var(--u-accent-line);
+}
+
+.llUpload .llUploadTitle {
+  margin: 0;
+  padding: 0;
+  font-family: var(--u-sans);
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+  text-align: center;
+  color: var(--u-ink);
+}
+
+.llUpload .llUploadBack {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border: 1px solid var(--u-line-hi);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--u-ink2);
+  font-family: var(--u-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.llUpload .llUploadBack:hover {
+  border-color: var(--u-ink);
+  color: var(--u-ink);
+  background: var(--u-panel-hi);
+}
+
+/* ---- Tabs (ui/tabs.tsx) ---- */
+
+.llUpload [role="tablist"] {
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 28px;
+  border: 1px solid var(--u-line-hi);
+  border-radius: 999px;
+  background: var(--u-panel);
+}
+
+.llUpload [role="tab"] {
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--u-mute);
+  font-family: var(--u-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  transition: color 120ms ease, background 120ms ease, border-color 120ms ease;
+}
+
+.llUpload [role="tab"]:hover {
+  color: var(--u-ink);
+  filter: none;
+}
+
+.llUpload [role="tab"][data-state="active"] {
+  border-color: var(--u-line-hi);
+  background: var(--u-invert-bg);
+  color: var(--u-invert-fg);
+}
+
+.llUpload [role="tab"] > div {
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+.llUpload [role="tabpanel"] {
+  border: 1px solid var(--u-line);
+  border-radius: 6px;
+  background: var(--u-tile);
+}
+
+/* ---- Tab headers and dividers (UploadHeader, the 1.5px rule) ---- */
+
+.llUpload [role="tabpanel"] p[class*="font-inter"] {
+  font-family: var(--u-sans);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--u-ink);
+}
+
+.llUpload [class*="border-[1.5px]"] {
+  border-width: 0;
+  border-top: 1px solid var(--u-line);
+}
+
+/* ---- Type colours the forms use for meaning ---- */
+
+.llUpload [class*="text-white"] {
+  color: var(--u-ink);
+}
+
+.llUpload [class*="text-custom-gray-200"],
+.llUpload [class*="text-custom-gray-400"],
+.llUpload [class*="text-custom-gray-500"],
+.llUpload [class*="text-gray-400"],
+.llUpload [class*="text-gray-500"] {
+  color: var(--u-mute);
+}
+
+.llUpload [class*="text-custom-blue-400"],
+.llUpload [class*="text-custom-blue-500"],
+.llUpload [class*="text-blue-400"] {
+  color: var(--u-accent);
+}
+
+.llUpload [class*="font-mono"] {
+  font-family: var(--u-mono);
+}
+
+.llUpload [class*="italic"] {
+  font-style: normal;
+}
+
+.llUpload label {
+  font-size: 12.5px;
+  color: var(--u-ink2);
+}
+
+/* ---- Inputs (ui/form/input, select, native textareas) ---- */
+
+.llUpload input[type="text"],
+.llUpload input[type="url"],
+.llUpload input[type="number"],
+.llUpload input[type="password"],
+.llUpload input[type="email"],
+.llUpload input[type="search"],
+.llUpload textarea,
+.llUpload select {
+  box-sizing: border-box;
+  border: 1px solid var(--u-line-hi);
+  border-radius: 3px;
+  background: var(--u-panel);
+  color: var(--u-ink);
+  font-family: var(--u-sans);
+  font-size: 13.5px;
+  box-shadow: none;
+  outline: none;
+  transition: border-color 120ms ease;
+}
+
+.llUpload input[type="text"]:focus,
+.llUpload input[type="url"]:focus,
+.llUpload input[type="number"]:focus,
+.llUpload input[type="password"]:focus,
+.llUpload input[type="email"]:focus,
+.llUpload input[type="search"]:focus,
+.llUpload textarea:focus,
+.llUpload select:focus {
+  border-color: var(--u-ink);
+}
+
+.llUpload input::placeholder,
+.llUpload textarea::placeholder {
+  color: var(--u-mute-dim);
+  font-style: normal;
+}
+
+/* The Input primitive paints its error state as a red ring; keep it. */
+.llUpload input[class*="rgba(239,68,68"] {
+  border-color: var(--u-red);
+}
+
+.llUpload select option {
+  background: #111;
+  color: #fff;
+}
+
+[data-theme="light"] .llUpload select option {
+  background: #fff;
+  color: #111;
+}
+
+.llUpload input[type="checkbox"],
+.llUpload input[type="radio"] {
+  accent-color: var(--u-accent);
+}
+
+/* The Switch primitive: track and knob. */
+.llUpload label[class*="peer-checked:bg-custom-blue-400"] {
+  background: var(--u-line-hi);
+}
+
+.llUpload input:checked + label[class*="peer-checked:bg-custom-blue-400"] {
+  background: var(--u-accent);
+}
+
+/* ---- Buttons (ui/button variants) ---- */
+
+.llUpload button {
+  font-family: var(--u-sans);
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease, opacity 120ms ease;
+}
+
+/* primary (`default`): inverted */
+.llUpload button[class*="bg-custom-blue-500"],
+.llUpload button[class*="bg-blue-600"] {
+  border: 1px solid var(--u-invert-bg);
+  border-radius: 999px;
+  background: var(--u-invert-bg);
+  color: var(--u-invert-fg);
+  font-weight: 500;
+  font-size: 13.5px;
+}
+
+.llUpload button[class*="bg-custom-blue-500"]:hover,
+.llUpload button[class*="bg-blue-600"]:hover {
+  opacity: 0.88;
+}
+
+/* secondary / outline / contrast / tertiary: hairline pills */
+.llUpload button[class*="bg-custom-gray-200"],
+.llUpload button[class*="border-custom-gray-100"],
+.llUpload button[class*="bg-white"],
+.llUpload button[class*="bg-custom-blue-100"],
+.llUpload button[class*="bg-gray-200"] {
+  border: 1px solid var(--u-line-hi);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--u-ink2);
+  font-weight: 500;
+  font-size: 13.5px;
+}
+
+.llUpload button[class*="bg-custom-gray-200"]:hover,
+.llUpload button[class*="border-custom-gray-100"]:hover,
+.llUpload button[class*="bg-white"]:hover,
+.llUpload button[class*="bg-custom-blue-100"]:hover,
+.llUpload button[class*="bg-gray-200"]:hover {
+  border-color: var(--u-ink);
+  color: var(--u-ink);
+  background: var(--u-panel-hi);
+}
+
+.llUpload button[class*="bg-[rgba(255,0,0"] {
+  border: 1px solid var(--u-red-line);
+  border-radius: 999px;
+  background: var(--u-red-wash);
+  color: var(--u-red);
+}
+
+/* ---- Drop zones (UploadCSVArea / UploadFolderArea / ChangeFileUpload) ---- */
+
+.llUpload [class*="border-dashed"] {
+  border-width: 1px;
+  border-style: dashed;
+  border-color: var(--u-line-hi);
+  border-radius: 6px;
+  background: var(--u-panel);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.llUpload [class*="border-dashed"]:hover {
+  border-color: var(--u-ink);
+}
+
+.llUpload [class*="border-dashed"][class*="bg-custom-blue-400"] {
+  border-color: var(--u-accent);
+  background: var(--u-accent-wash);
+}
+
+/* ---- Cards and notices inside the forms ---- */
+
+.llUpload [class*="bg-gray-800"],
+.llUpload [class*="bg-gray-900"],
+.llUpload [class*="bg-black/40"],
+.llUpload [class*="bg-custom-purple-100"] {
+  border: 1px solid var(--u-line);
+  border-radius: 6px;
+  background: var(--u-panel);
+}
+
+.llUpload [class*="bg-red-900"],
+.llUpload [class*="border-red-500"] {
+  border: 1px solid var(--u-red-line);
+  border-radius: 6px;
+  background: var(--u-red-wash);
+}
+
+.llUpload [class*="bg-green-900"],
+.llUpload [class*="border-green-500"] {
+  border: 1px solid var(--u-ok-line);
+  border-radius: 6px;
+  background: var(--u-ok-wash);
+}
+
+.llUpload [class*="text-red-"] {
+  color: var(--u-red);
+}
+
+.llUpload [class*="text-green-"] {
+  color: var(--u-ok);
+}
+
+.llUpload [class*="text-yellow-"],
+.llUpload [class*="text-amber-"] {
+  color: var(--u-amber);
+}
+
+/* ---- Code blocks (Generate transcript, webhook snippets) ---- */
+
+.llUpload pre,
+.llUpload code {
+  font-family: var(--u-mono);
+}

@@ -43,6 +43,21 @@
   background: var(--home-bg);
   color: var(--home-ink);
   font-family: var(--home-sans);
+  scrollbar-width: thin;
+  scrollbar-color: var(--home-line-hi) transparent;
+}
+
+.container::-webkit-scrollbar {
+  width: 8px;
+}
+
+.container::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.container::-webkit-scrollbar-thumb {
+  background: var(--home-line-hi);
+  border-radius: 999px;
 }
 
 :global([data-theme="light"]) .container {
@@ -174,6 +189,14 @@
 .tileMetadata > span:first-child {
   color: var(--home-ink2);
   white-space: nowrap;
+}
+
+/* The dataset's id, lowest in the hierarchy: mono, smaller, dimmer. */
+.tileId {
+  font-family: var(--home-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: var(--home-mute-dim);
 }
 
 /* The owner's action buttons (select · pause · lock · ×). A static flex

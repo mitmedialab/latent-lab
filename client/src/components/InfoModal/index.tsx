@@ -5,6 +5,7 @@ import { Fragment } from 'react';
 
 import { useBrand } from '@/lib/brand/BrandProvider';
 import type { BrandLink } from '@/lib/brand/registry';
+import { ABOUT_STORY } from '@/lib/brand/platform/about';
 import styles from './InfoModal.module.css';
 
 interface InfoModalProps {
@@ -41,13 +42,102 @@ function NameList({ people }: { people: BrandLink[] }) {
     );
 }
 
+/**
+ * The platform's expanded about sheet: the research, the three
+ * investigations, the engine, publications and where to learn more. Every
+ * string is data in `lib/brand/platform/about.ts` (itself drawn from the
+ * landing's copy), so the landing and this sheet say the same thing.
+ */
+function PlatformStory() {
+    const story = ABOUT_STORY;
+    return (
+        <>
+            <p className={styles.lead}>{story.lead}</p>
+            {story.paragraphs.map((text) => (
+                <p key={text}>{text}</p>
+            ))}
+
+            <h3 className={styles.sectionHeading}>{story.research.heading}</h3>
+            {story.research.paragraphs.map((text) => (
+                <p key={text}>{text}</p>
+            ))}
+
+            <ol className={styles.investigations}>
+                {story.investigations.map((inv) => (
+                    <li key={inv.n} className={styles.investigation}>
+                        <span className={styles.investigationIndex}>{inv.n}</span>
+                        <span className={styles.investigationBody}>
+                            <span className={styles.investigationTitle}>{inv.title}</span>
+                            <span className={styles.investigationText}>{inv.body}</span>
+                        </span>
+                    </li>
+                ))}
+            </ol>
+
+            <h3 className={styles.sectionHeading}>{story.engine.heading}</h3>
+            {story.engine.paragraphs.map((text) => (
+                <p key={text}>{text}</p>
+            ))}
+
+            <h3 className={styles.sectionHeading}>Publications</h3>
+            <ul className={styles.resources}>
+                {story.publications.map((pub) => (
+                    <li key={pub.href} className={styles.resource}>
+                        <span className={styles.resourceKind}>{pub.kind}</span>
+                        <Link
+                            className={styles.resourceTitle}
+                            href={pub.href}
+                            target="_blank"
+                        >
+                            {pub.title}
+                        </Link>
+                        <span className={styles.resourceMeta}>{pub.meta}</span>
+                    </li>
+                ))}
+            </ul>
+
+            <h3 className={styles.sectionHeading}>Learn more</h3>
+            <ul className={styles.resources}>
+                {story.learn.map((item) => (
+                    <li key={item.href} className={styles.resource}>
+                        <span className={styles.resourceKind}>{item.kind}</span>
+                        <Link
+                            className={styles.resourceTitle}
+                            href={item.href}
+                            target="_blank"
+                        >
+                            {item.title}
+                        </Link>
+                        <span className={styles.resourceMeta}>{item.meta}</span>
+                    </li>
+                ))}
+            </ul>
+        </>
+    );
+}
+
 export default function InfoModal({ setInfoTriggerd }: InfoModalProps) {
-    const { displayName, about } = useBrand();
+    const { slug, displayName, about } = useBrand();
     const hasPeople = about.people.length > 0;
+    const isPlatform = slug === 'platform';
 
     return (
-        <div className={styles.infoBackground}>
-            <div className={styles.infoModal}>
+        <div className={styles.infoBackground} onClick={() => setInfoTriggerd(false)}>
+            <div
+                className={styles.infoModal}
+                role="dialog"
+                aria-label={`About ${displayName}`}
+                onClick={(e) => e.stopPropagation()}
+            >
+                {isPlatform && (
+                    <>
+                        <span className={styles.eyebrow}>
+                            <span className={styles.eyebrowDot} aria-hidden="true" />
+                            {ABOUT_STORY.eyebrow}
+                        </span>
+                        <h2 className={styles.heading}>{ABOUT_STORY.heading}</h2>
+                    </>
+                )}
                 {/* No sentence opens with the display name: filescape's is
                     lower-case and must not be capitalised. */}
                 <p>
@@ -72,6 +162,7 @@ export default function InfoModal({ setInfoTriggerd }: InfoModalProps) {
                     {about.builtOnEngine &&
                         ' It is built on the Latent Lab engine.'}
                 </p>
+                {isPlatform && <PlatformStory />}
                 {about.projectUrl && (
                     <p>
                         For more information, see the{' '}
@@ -91,6 +182,11 @@ export default function InfoModal({ setInfoTriggerd }: InfoModalProps) {
                 <div
                     onClick={() => setInfoTriggerd(false)}
                     className={styles.close}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') setInfoTriggerd(false);
+                    }}
                 >
                     Close
                 </div>

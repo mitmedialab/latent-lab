@@ -13,8 +13,6 @@ import FolderUpload from '@/components/features/upload/FolderUpload';
 import { LimitBanner } from '@/components/features/upload/LimitBanner';
 import SheetUpload from '@/components/features/upload/SheetUpload';
 import Tabs, { Tab } from '@/components/ui/tabs';
-import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/ui/icons';
 import { useDatasetUpload } from '@/hooks/useDatasetUpload';
 import { useIsElectron } from '@/hooks/useIsElectron';
 import LiveFolderUpload from '@/components/features/upload/LiveFolderUpload';
@@ -24,6 +22,7 @@ import GenerateUpload from '@/components/features/upload/generate/GenerateUpload
 import NewLandscape from '@/components/brand/filescape/NewLandscape';
 import MirrorUpload from '@/components/brand/mirror/Upload';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
+import '@/styles/upload-theme.css';
 
 const DEFAULT_TAB = 'sheet';
 
@@ -223,11 +222,18 @@ export default function UploadPageClient({
     }
 
     return (
-        <main className="flex flex-row flex-wrap w-full gap-6 pt-[120px] h-screen overflow-y-auto content-start bg-black pb-32">
+        <main className="llUpload flex flex-row flex-wrap w-full gap-6 pt-[72px] h-screen overflow-y-auto content-start pb-32">
             <div className="w-full max-w-3xl mx-auto">
-                <h1 className="text-5xl font-bold mb-12 text-white font-sans text-center m-0 p-0">
-                    Create a New Dataset
-                </h1>
+                {/* Restyle only (the home screen's design language, see
+                    styles/upload-theme.css): the tabs, forms and handlers
+                    below are exactly what they were. */}
+                <div className="llUploadHead">
+                    <span className="llUploadEyebrow">
+                        <span className="llUploadEyebrowDot" aria-hidden="true" />
+                        {ACTIVE_BRAND.displayName} · new dataset
+                    </span>
+                    <h1 className="llUploadTitle">Create a New Dataset</h1>
+                </div>
                 <Tabs
                     defaultValue={activeTab}
                     tabs={tabs}
@@ -236,15 +242,13 @@ export default function UploadPageClient({
                 {errorType === 'max_files' && <LimitBanner className="mt-6" />}
 
                 <div className="flex justify-center mt-12">
-                    <Button
-                        variant="default"
-                        size="default"
+                    <button
+                        type="button"
+                        className="llUploadBack"
                         onClick={() => router.push('/app')}
-                        className="py-5 min-w-[350px] font-bold text-xl"
                     >
-                        <Icon name="home" size={20} className="mr-2" />
-                        Home
-                    </Button>
+                        ← Back to datasets
+                    </button>
                 </div>
                 <div className="h-48" /> {/* Adjust h-32 to h-40, h-48, etc., if needed */}
             </div>
