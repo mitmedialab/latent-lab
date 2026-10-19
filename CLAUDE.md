@@ -928,6 +928,50 @@ visitor to sign in. Behind nginx, an HTML error page signed
 `client_body_temp_path`, `client_max_body_size`) — see
 `nginx/example.mirror.conf`.
 
+### Transferring a dataset between deployments
+
+`scripts/transfer_dataset.py --source-env A.env --target-env B.env
+--dataset <id|slug> [--dry-run] [--mode move --confirm-move <id>]` copies
+one dataset from one deployment to another without re-embedding, on
+either engine. Every owned row is inserted with fresh ids and every
+id-bearing field rewritten. Legacy: `dataset`, reducers + association,
+`object`, `topic`, the object↔topic association, `reduced_object`,
+`reduced_topic`, `centroid_embedding`, `cluster_label`,
+`concept_projection` + variants, `metadata-table-{id}`; sister groups
+renumbered above the target's highest (`centroid_embedding` keys on
+them), `object.image` thumbnail URLs, `object.link` public content URLs,
+label parents and `member_object_ids`, concept `exemplar_spec.object_ids`,
+`reducer.projection_variant_metadata`. v2: `source`, `embedding_space`,
+`item`, `item_version`, `chunk_set`, `chunk`, `metadata_field`,
+`chunk_embedding`, `item_embedding` (pgvector columns travel as their text
+form), `space_alignment`, `projection` (`aligned_to`, `params.reducer_id`
+/ `concept_projection_id`, `model_ref`), `projection_point`, `topic_set`,
+`topic_node` (parents), `topic_member`, `item_topic_extraction`, plus the
+legacy-shaped `cluster_label` / concept rows v2 writes with WIRE ids
+(`item.id + 10^12`); jobs, the event feed and Generate conversations are
+history and are not copied. Object storage: `data/{slug}/` and
+`thumbnails/{slug}/` under the target slug with per-unit PNGs renamed and
+`atlas_metadata.json` re-keyed (merged when the prefix is shared),
+`v2/raw/{id}/` and `v2/projections/{id}/{pid}/` under the new ids. The
+copy is stamped in `dataset.settings.copied_from`, so a re-run only
+finishes the bucket sync and re-verifies; an identical clone on the target
+(same slug, creation time and unit count) is skipped; owners are matched
+by email and created from the source's user row when missing; live
+sources land paused; non-complete datasets (`--allow-incomplete`) and
+differing Alembic heads are refused. A new dataset-owned table must be
+added to the script's copy, delete and count lists:
+`tests/test_transfer_dataset.py` (SQLite, legacy lane) and
+`tests/test_transfer_dataset_v2.py` (pgvector Postgres via
+`TEST_DATABASE_URL`, v2 lane) pin the plans to the models and run the
+whole thing against directory buckets. The script reads the deployments'
+`.env` files directly (Cloud SQL connector, local Postgres or
+`DATABASE_URL`; `gcp`, `minio`/`s3` or a `local` directory store),
+reflects every table in one pass (per-table autoload over a Cloud SQL
+public IP cost minutes) and imports nothing from `shared`, so it also runs
+from a checkout with only `sqlalchemy pg8000 cloud-sql-python-connector
+google-cloud-storage minio` installed; by default it logs datasets by id
+only (`--log-names` adds slugs and emails).
+
 ### Session gate on the upload routes
 
 Creating a dataset needs an owner, so every upload endpoint answers 401
