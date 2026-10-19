@@ -789,7 +789,10 @@ def _make_v2_dataset(world, monkeypatch, slug):
         "name": slug, "slug": slug, "description": "projects", "public": False,
         "topics": [], "csv_string": csv_string,
         "field_map": {"title": "Title", "text": "Description", "link": "Link"},
-        "settings": {"engine": "v2"},
+        # These tests exercise the bottom-up topic producer (topic search,
+        # tree, promotion); pin it, since the v2 scheduler now follows the
+        # legacy precedence and defaults to top-down.
+        "settings": {"engine": "v2", "topic_mode": "bottom_up"},
     }
     r = world["client"].post("/upload/sheet", json=body, headers=_h(world, "u1"))
     assert r.status_code == 200, r.text
