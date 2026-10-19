@@ -495,6 +495,39 @@ def upsert_batch(
     return result
 
 
+TOPIC_MODES = ("bottom_up", "top_down")
+
+
+def resolve_topic_modes(dataset_settings: Optional[dict]) -> tuple:
+    """Which topic producers a dataset runs, by the SAME precedence the
+    legacy pipeline applies: the dataset's own ``topic_methods`` /
+    ``topic_mode`` (request, user or tenant tier), else the admin AI
+    Settings (``topic_methods``, legacy ``topic_mode``), else the
+    ``TOPIC_MODE`` environment variable, else top-down. The v2 scheduler
+    used to read only the dataset key and the environment variable and to
+    default to BOTTOM-UP — one chat call per row — so a deployment whose
+    admin had chosen top-down in AI Settings got the opposite, costlier
+    producer on v2. Both producers run when both are selected (the serving
+    layer prefers the top-down set for cluster colours)."""
+    import os as _os
+
+    settings = dataset_settings or {}
+    chosen = settings.get("topic_methods")
+    if not (isinstance(chosen, list) and chosen):
+        single = settings.get("topic_mode")
+        chosen = [single] if single else None
+    if not chosen:
+        try:
+            from shared.ai_client.settings import get_topic_methods
+
+            chosen = list(get_topic_methods() or [])
+        except Exception as exc:  # no DB / stubbed settings: env, then default
+            logger.debug(f"topic mode: AI Settings unavailable ({exc}); using env")
+            chosen = [_os.getenv("TOPIC_MODE") or "top_down"]
+    modes = tuple(m for m in TOPIC_MODES if m in chosen)
+    return modes or ("top_down",)
+
+
 def schedule_batch_followups(
     session: Session,
     dataset_id: int,
@@ -550,13 +583,9 @@ def schedule_batch_followups(
     # per fitted layout (its per-batch nearest-centroid assignment lands
     # with the streaming-assign work). Gated on the item DAG + projection
     # so extraction sees chunks and anchoring sees points.
-    import os as _os
-
-    topic_mode = (dataset_settings or {}).get("topic_mode") or _os.getenv(
-        "TOPIC_MODE", "bottom_up"
-    )
+    topic_modes = resolve_topic_modes(dataset_settings)
     touched = result.touched()
-    if topic_mode == "bottom_up" and (touched or result.retracted):
+    if "bottom_up" in topic_modes and (touched or result.retracted):
         import hashlib as _hashlib
         import json as _json
 
@@ -584,7 +613,7 @@ def schedule_batch_followups(
             force=True,
         )
         followups.append(topics_job.id)
-    elif topic_mode == "top_down" and touched:
+    if "top_down" in topic_modes and (touched or result.retracted):
         from shared.database.v2.models import TopicSet as _TopicSet
 
         has_ready = (
@@ -597,7 +626,39 @@ def schedule_batch_followups(
             .first()
             is not None
         )
-        if not has_ready:
+        if has_ready:
+            # Streaming assign: later batches join the nearest existing
+            # cluster (and retracted items leave theirs) instead of waiting
+            # for the next full rebuild — so appended / synced / pushed
+            # points are coloured and counted like the rest of the map.
+            import hashlib as _hashlib
+            import json as _json
+
+            digest = _hashlib.sha256(
+                _json.dumps(
+                    [sorted(touched), sorted(result.retracted)],
+                    separators=(",", ":"),
+                ).encode()
+            ).hexdigest()
+            assign_job = enqueue(
+                session,
+                "topics_assign",
+                dataset_id=dataset_id,
+                payload={
+                    "dataset_id": dataset_id,
+                    "space_id": space_id,
+                    "item_ids": touched,
+                    "retracted_ids": result.retracted,
+                },
+                key_inputs={
+                    "dataset_id": dataset_id, "kind": "topics_assign",
+                    "changes": digest,
+                },
+                depends_on=deps + followups,
+                force=True,
+            )
+            followups.append(assign_job.id)
+        elif touched:
             topics_job = enqueue(
                 session,
                 "topics_top_down",
@@ -617,6 +678,32 @@ def schedule_batch_followups(
             )
             followups.append(topics_job.id)
 
+    # Thumbnails / atlases for items that carry image chunks (phase E):
+    # one cheap job per batch that touched items; a no-op for text-only
+    # datasets. Needs the dataset slug, which lives on the legacy row.
+    if touched:
+        slug = _dataset_slug(session, dataset_id)
+        if slug:
+            import hashlib as _hashlib
+            import json as _json
+
+            digest = _hashlib.sha256(
+                _json.dumps(sorted(touched), separators=(",", ":")).encode()
+            ).hexdigest()
+            # Not a finalize dependency: the map is complete without its
+            # tiles, and a slow image host must never hold the dataset on
+            # 'processing' (the step itself never fails a job either).
+            enqueue(
+                session,
+                "thumbnails_v2",
+                dataset_id=dataset_id,
+                payload={"dataset_id": dataset_id, "dataset_slug": slug},
+                key_inputs={"dataset_id": dataset_id, "kind": "thumbnails_v2", "changes": digest},
+                depends_on=deps,
+                weight_class="io",
+                force=True,
+            )
+
     if (dataset_status or "") != "complete":
         enqueue(
             session,
@@ -628,6 +715,24 @@ def schedule_batch_followups(
             force=True,
         )
     return followups
+
+
+def _dataset_slug(session: Session, dataset_id: int) -> Optional[str]:
+    """The legacy dataset row's slug (lazy import: the legacy database module
+    connects at import time, and this module must stay import-safe)."""
+    from sqlalchemy import text as _text
+
+    try:
+        # A savepoint: a schema without the column (the redesign suites'
+        # minimal dataset table) must not poison the caller's transaction.
+        with session.begin_nested():
+            row = session.execute(
+                _text("SELECT slug FROM dataset WHERE id = :id"), {"id": dataset_id}
+            ).first()
+        return row[0] if row else None
+    except Exception as exc:
+        logger.debug(f"dataset {dataset_id}: slug lookup skipped: {exc}")
+        return None
 
 
 def drain_queue_sync(

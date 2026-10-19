@@ -130,6 +130,63 @@ behavior:
   routes `POST /upload/sheet` and `POST /create-live-url-dataset` through the
   v2 engine; the legacy poller, watcher dispatch legs, and boot recovery all
   skip such datasets. Dev compose starts one job worker by default.
+- **Deployment default (ADR-078, draft)**: `shared/engine_routing.py` is the
+  ONE place that decides a new dataset's engine — request `settings.engine`
+  > user / tenant AI Settings `engine` > deployment default
+  (`default_engine` in the admin AI Settings → `LATENTLAB_DEFAULT_ENGINE` →
+  the built-in `v2`; it was `legacy` until the parity phases below closed
+  the viewer gaps, `LATENTLAB_DEFAULT_ENGINE=legacy` restores that byte for
+  byte, and existing datasets keep the engine stored on their row) —
+  gated by the per-door parity table `DOOR_V2_SUPPORT`: the
+  default moves `sheet` (CSV / Google Sheets / SDK), `tenant-push` and
+  `generate`; `live-url` is explicit-only (the v2 sync is UTF-8-text-only
+  and has no author lane); `folder`, `live-folder` and `mirror` have no v2
+  lane, stay on legacy with the reason logged, and answer an explicit `v2`
+  with a 422 (a user-tier pin is normalised to `legacy` on the row — it used
+  to strand a legacy row stamped v2). `upload_sheet` keys the Mirror door on
+  its `notes` marker. Every door logs one `engine=… (decided by the … tier)`
+  line. The env var is passed to the app-server services by every compose
+  file (compose enumerates environment explicitly, defaulting to `v2`). v2
+  needs a job worker: every Docker stack starts one (`LATENTLAB_JOB_WORKERS`
+  defaults to 1) and Electron forces one. The ADR holds the door × feature
+  parity audit and an "Implementation status" section. Viewer
+  parity landed in phases on top of it: the search bar projects the query
+  with the promoted layout's model (`serving_v2.project_query`), the home
+  tile counts v2 items and reads progress from the job table
+  (`serving_v2.get_progress`), `/data` rows + the bounds overview carry
+  cluster fields from the dataset's cluster topic set
+  (`cluster_assignments`, a per-page join) and `/cluster-labels` serves
+  that set's nodes; the chat agent's current-dataset tools read v2 through
+  `app_server/qa_v2.py` (`V2Docs`, resolved once per session by
+  `agentic_qa._v2_docs` via `session.get`, so the stubbed unit tests stay
+  on the legacy path); `/append` is a delta batch through the diff engine
+  (CSV-backed v2 only) with `topics_assign` joining later items to the
+  nearest top-down cluster; `thumbnails_v2` stores wire-id-keyed tiles and
+  atlases through the processing server's thumbnail toolkit (seam
+  `_backend()`; `skipped` elsewhere; never a failed job); v2 live items
+  are dated from frontmatter or mtime (`ingest_v2._event_date_for`); the
+  ADR-075 timeline field resolves against `item.metadata`; the Organized
+  Grid assigns v2 items by cluster membership
+  (`serving_v2.grid_topic_assignment`); `/manipulate` and `/timeseries`
+  score keyset-paged item vectors against words embedded in the frozen
+  space; `addl` overlays are placed in either direction — a v2 base
+  places v2 or legacy overlays with its projection model
+  (`serving_v2.overlay_rows`), a legacy base transforms a v2 overlay's
+  item vectors with its reducer model (`serving_v2.legacy_overlay_rows`);
+  same space required, mismatch skipped loudly; the Convergence Lens and
+  the agent's `find_convergence` run on any engine pairing
+  (`convergence.load_pair_points`; the artifact key carries a v2 content
+  stamp); concept projections run on v2 through
+  `shared/analysis/concepts_v2.py` (item vectors by wire id, description
+  embedded in the FROZEN space, variants as `concept_variant` projection
+  rows keyed to the legacy `Reducer` id the client sees, labels in
+  `cluster_label` with wire member ids, served by `/data?reducer_id=` and
+  `/cluster-labels?reducer_id=`); synthetic ideas are embedded in the
+  frozen space and placed with the promoted projection. The v2 topic
+  producer follows the legacy precedence (dataset > AI Settings >
+  `TOPIC_MODE` > top-down; `resolve_topic_modes`). Tests:
+  `tests/test_default_engine.py`, `tests/test_default_engine_doors.py`,
+  `tests/test_v2_viewer_parity.py`, `tests/test_topic_mode_resolution.py`.
 - **Live bridge + serving (ADR-070)**: v2 live git datasets sync via
   `source_sync` jobs (`processing_server/ingest_v2.py`) — all four change
   legs consumed incl. modified; sync token persists AFTER the batch commits

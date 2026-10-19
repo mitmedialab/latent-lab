@@ -254,7 +254,11 @@ def test_v2_bounds_carry_median_and_no_stream_max(world, monkeypatch):
     ).json()
     assert b["total"] == 3 and b["stream_key"] == "id"
     assert b["stream_max"] is None
-    assert b["overview"] == [] and b["overview_clusters"] == []
+    # ADR-078 phase B: v2 bounds carry the first-paint overview in the /data
+    # stream order (unit id) with cluster records (none here: no topic set).
+    assert [p[0] for p in b["overview"]] == sorted(p[0] for p in b["overview"])
+    assert len(b["overview"]) == 3 and all(len(p) == 4 for p in b["overview"])
+    assert all(b["overview_clusters"][p[3]] is not None for p in b["overview"])
     assert b["x_min"] <= b["median_x"] <= b["x_max"]
     assert b["y_min"] <= b["median_y"] <= b["y_max"]
 

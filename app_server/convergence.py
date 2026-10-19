@@ -833,24 +833,52 @@ def build_payload(
 # (shared.* imports deferred so pure tests don't need them)
 # =========================================================================
 
-def embedding_model_of(dataset: Any) -> Optional[str]:
+def _is_v2(dataset: Any) -> bool:
     settings = getattr(dataset, "settings", None) or {}
     if isinstance(settings, str):
         try:
             settings = json.loads(settings)
         except (TypeError, ValueError):
             settings = {}
+    return settings.get("engine") == "v2"
+
+
+def _is_v2_id(session: Any, dataset_id: int) -> bool:
+    from shared.database.database import Dataset
+
+    row = session.get(Dataset, dataset_id) if session is not None else None
+    return row is not None and _is_v2(row)
+
+
+def embedding_model_of(dataset: Any, session: Any = None) -> Optional[str]:
+    """The model a dataset's vectors were produced with: the frozen primary
+    space on a v2 dataset (when a session is given), else the settings
+    snapshot both engines stamp at creation."""
+    settings = getattr(dataset, "settings", None) or {}
+    if isinstance(settings, str):
+        try:
+            settings = json.loads(settings)
+        except (TypeError, ValueError):
+            settings = {}
+    if session is not None and settings.get("engine") == "v2":
+        import serving_v2
+
+        space = serving_v2._primary_space(session, dataset.id)
+        if space is not None and space.model:
+            return space.model
     return settings.get("embedding_model")
 
 
-def check_embedding_compatibility(dataset_a: Any, dataset_b: Any, mode: str) -> None:
+def check_embedding_compatibility(
+    dataset_a: Any, dataset_b: Any, mode: str, session: Any = None
+) -> None:
     """422 guard (spec §2.1): a cross-model pair can only be compared by
     density — the affinity term (and the overlay projection itself) assumes
     one embedding space."""
     if mode == "density":
         return
-    model_a = embedding_model_of(dataset_a)
-    model_b = embedding_model_of(dataset_b)
+    model_a = embedding_model_of(dataset_a, session)
+    model_b = embedding_model_of(dataset_b, session)
     if model_a != model_b:
         raise ConvergenceError(
             f"Embedding models differ: dataset {dataset_a.id} uses "
@@ -932,6 +960,132 @@ def fetch_points(
     return points
 
 
+def _v2_points(session: Any, dataset: Any, rows: List[dict], with_embeddings: bool) -> Dict[str, Any]:
+    """The `fetch_points` dict for a v2 dataset from its placed /data rows
+    (its promoted layout as a base, or its placement in the other side's
+    layout as an overlay). Items are documents, so `sisters` is None; the
+    vectors come from the frozen primary space by wire id."""
+    import serving_v2
+
+    coords = np.asarray([[r["x"], r["y"]] for r in rows], dtype=np.float64).reshape(-1, 2)
+    wire_ids = [int(r["id"]) for r in rows]
+    links: Dict[int, Optional[str]] = {}
+    if wire_ids:
+        from shared.database.v2.models import Item
+
+        item_ids = [serving_v2.from_wire_id(w) for w in wire_ids]
+        for start in range(0, len(item_ids), 2000):
+            for item_id, link in (
+                session.query(Item.id, Item.link)
+                .filter(Item.id.in_(item_ids[start:start + 2000]))
+                .all()
+            ):
+                links[serving_v2.to_wire_id(item_id)] = link
+    points: Dict[str, Any] = {
+        "coords": coords,
+        "object_ids": wire_ids,
+        "titles": [r.get("title") for r in rows],
+        "links": [links.get(w) for w in wire_ids],
+        "sisters": [None] * len(rows),
+        "emb": None,
+        "emb_coords": None,
+    }
+    if with_embeddings and wire_ids:
+        vectors = serving_v2.item_vectors_by_wire_id(session, dataset.id, wire_ids)
+        embedded = [(r, vectors[int(r["id"])]) for r in rows if int(r["id"]) in vectors]
+        if embedded:
+            try:
+                points["emb"] = np.asarray([v for _, v in embedded], dtype=np.float32)
+            except ValueError:
+                raise ConvergenceError(
+                    f"Dataset {dataset.id} has embeddings of inconsistent "
+                    "dimensions; recompute them or use mode=density."
+                )
+            points["emb_coords"] = np.asarray(
+                [[r["x"], r["y"]] for r, _ in embedded], dtype=np.float64
+            )
+    return points
+
+
+def load_pair_points(
+    session: Any, dataset_a: Any, dataset_b: Any, reducer: Any, with_embeddings: bool
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Both sides' points in A's layout, whatever engine each is on:
+
+    - legacy A: B rides A's reducer — a legacy B is materialized as
+      ReducedObject rows (the /data addl leg), a v2 B is transformed with
+      the reducer model (`serving_v2.legacy_overlay_rows`);
+    - v2 A: `reducer` is A's promoted projection; B — v2 or legacy — is
+      placed with its model (`serving_v2.overlay_rows`), the same placement
+      the comparative overlay draws.
+    A placement the serving layer refuses (another embedding space, no
+    model) is a ConvergenceError, never a mis-plotted field."""
+    import serving_v2
+
+    a_v2, b_v2 = _is_v2(dataset_a), _is_v2(dataset_b)
+    try:
+        if a_v2:
+            rows_a = serving_v2.get_data(session, dataset_a)
+            rows_b = serving_v2.overlay_rows(session, dataset_a, dataset_b)
+            points_a = _v2_points(session, dataset_a, rows_a, with_embeddings)
+            points_b = (
+                _v2_points(session, dataset_b, rows_b, with_embeddings)
+                if b_v2 else _legacy_rows_points(session, dataset_b, rows_b, with_embeddings)
+            )
+            return points_a, points_b
+        points_a = fetch_points(session, dataset_a.id, reducer.id, with_embeddings)
+        if b_v2:
+            rows_b = serving_v2.legacy_overlay_rows(session, dataset_a, reducer, dataset_b)
+            return points_a, _v2_points(session, dataset_b, rows_b, with_embeddings)
+    except serving_v2.OverlaySkipped as exc:
+        raise ConvergenceError(
+            f"Dataset {dataset_b.id} cannot be placed in dataset {dataset_a.id}'s "
+            f"layout: {exc}. Retry with mode=density only if both share an "
+            "embedding space."
+        )
+    ensure_overlay_reduced_objects(session, dataset_b, reducer)
+    return points_a, fetch_points(session, dataset_b.id, reducer.id, with_embeddings)
+
+
+def _legacy_rows_points(session: Any, dataset: Any, rows: List[dict], with_embeddings: bool) -> Dict[str, Any]:
+    """`fetch_points` dict for a LEGACY overlay placed in a v2 base's layout
+    (rows from `serving_v2.overlay_rows`: object ids + coords)."""
+    from shared.database import Object
+
+    object_ids = [int(r["id"]) for r in rows]
+    meta: Dict[int, Tuple[Any, Any, Any, Any]] = {}
+    for start in range(0, len(object_ids), 2000):
+        columns = [Object.id, Object.title, Object.link, Object.sisters]
+        if with_embeddings:
+            columns.append(Object.embedding)
+        for row in session.query(*columns).filter(Object.id.in_(object_ids[start:start + 2000])).all():
+            meta[row[0]] = tuple(row[1:]) + ((None,) if not with_embeddings else ())
+    coords = np.asarray([[r["x"], r["y"]] for r in rows], dtype=np.float64).reshape(-1, 2)
+    points: Dict[str, Any] = {
+        "coords": coords,
+        "object_ids": object_ids,
+        "titles": [meta.get(o, (None, None, None, None))[0] for o in object_ids],
+        "links": [meta.get(o, (None, None, None, None))[1] for o in object_ids],
+        "sisters": [meta.get(o, (None, None, None, None))[2] for o in object_ids],
+        "emb": None,
+        "emb_coords": None,
+    }
+    if with_embeddings:
+        embedded = [(r, meta[int(r["id"])][3]) for r in rows if meta.get(int(r["id"]), (0, 0, 0, None))[3]]
+        if embedded:
+            points["emb"] = np.asarray([e for _, e in embedded], dtype=np.float32)
+            points["emb_coords"] = np.asarray([[r["x"], r["y"]] for r, _ in embedded], dtype=np.float64)
+    return points
+
+
+def _v2_metadata_fields(session: Any, dataset_id: int) -> List[dict]:
+    import serving_v2
+    from shared.database.database import Dataset
+
+    dataset = session.get(Dataset, dataset_id)
+    return serving_v2.get_metadata_fields(session, dataset) if dataset is not None else []
+
+
 def _metadata_table(session: Any, dataset_id: int):
     """Reflect the dataset's dynamic metadata table, or None if it has no
     metadata (same table the metadata endpoint reads)."""
@@ -956,6 +1110,8 @@ _RESERVED_METADATA_COLUMNS = ("object_id", "dataset_id", "sisters")
 
 
 def metadata_field_names(session: Any, dataset_id: int) -> List[str]:
+    if _is_v2_id(session, dataset_id):
+        return [f["name"] for f in _v2_metadata_fields(session, dataset_id)]
     table = _metadata_table(session, dataset_id)
     if table is None:
         return []
@@ -969,6 +1125,28 @@ def fetch_metadata_column(
 ) -> Dict[int, Any]:
     """object_id → stored value for one metadata column ({} when the table
     or column doesn't exist)."""
+    if _is_v2_id(session, dataset_id):
+        # v2: item metadata keyed by WIRE id (what the points carry).
+        import serving_v2
+        from shared.database.v2.models import Item
+
+        out: Dict[int, Any] = {}
+        last = 0
+        while True:
+            rows = (
+                session.query(Item.id, Item.item_metadata)
+                .filter(Item.dataset_id == dataset_id, Item.lifecycle == "active", Item.id > last)
+                .order_by(Item.id)
+                .limit(2000)
+                .all()
+            )
+            if not rows:
+                return out
+            for item_id, meta in rows:
+                value = (meta or {}).get(field)
+                if value is not None:
+                    out[serving_v2.to_wire_id(item_id)] = value
+            last = rows[-1][0]
     table = _metadata_table(session, dataset_id)
     if table is None or field not in table.columns:
         return {}
@@ -991,6 +1169,12 @@ def list_numeric_metadata_fields(session: Any, dataset_id: int) -> List[str]:
     """Numeric metadata fields of a dataset, classified exactly like
     `get_metadata_fields_for_dataset` (a field counts as numeric when at
     least one stored value parses as a finite float)."""
+    if _is_v2_id(session, dataset_id):
+        return [
+            f["name"] for f in _v2_metadata_fields(session, dataset_id)
+            if f.get("is_numeric")
+            and any(_is_numeric_value(v.get("value")) for v in f.get("values") or [])
+        ]
     table = _metadata_table(session, dataset_id)
     if table is None:
         return []
@@ -1212,12 +1396,30 @@ def default_label_fn(
 
 
 def convergence_cache_key(
-    primary_id: int, secondary_id: int, reducer_id: int, params: ConvergenceParams
+    primary_id: int,
+    secondary_id: int,
+    reducer_id: int,
+    params: ConvergenceParams,
+    stamp: Optional[str] = None,
 ) -> str:
+    """`stamp` versions the artifact for sides whose points change without a
+    new reducer (a live v2 dataset syncing items): legacy pairs keep the
+    historical key."""
+    salt = f"_{stamp}" if stamp else ""
     return (
-        f"convergence/{primary_id}_{secondary_id}_{reducer_id}_"
+        f"convergence/{primary_id}_{secondary_id}_{reducer_id}{salt}_"
         f"{params.signature()}.json"
     )
+
+
+def _pair_stamp(session: Any, dataset_a: Any, dataset_b: Any) -> Optional[str]:
+    import serving_v2
+
+    parts = []
+    for side, dataset in (("a", dataset_a), ("b", dataset_b)):
+        if _is_v2(dataset):
+            parts.append(f"{side}{serving_v2.content_stamp(session, dataset.id)}")
+    return "-".join(parts) or None
 
 
 def get_or_compute_convergence(
@@ -1242,9 +1444,10 @@ def get_or_compute_convergence(
     from shared.storage.operations import file_exists, get_file, upload_file
 
     params.validate()
-    check_embedding_compatibility(dataset_a, dataset_b, params.mode)
+    check_embedding_compatibility(dataset_a, dataset_b, params.mode, session)
     cache_key = convergence_cache_key(
-        dataset_a.id, dataset_b.id, reducer.id, params
+        dataset_a.id, dataset_b.id, reducer.id, params,
+        stamp=_pair_stamp(session, dataset_a, dataset_b),
     )
     if not force:
         try:
@@ -1255,13 +1458,13 @@ def get_or_compute_convergence(
         except Exception as exc:  # cache read failure → recompute
             logger.warning(f"[convergence] cache read failed for {cache_key}: {exc}")
 
-    # B rides A's reducer space — materialize its projection on first use
-    # (same lazy leg as /data's addl overlays).
-    ensure_overlay_reduced_objects(session, dataset_b, reducer)
-
+    # B rides A's layout — a legacy reducer or a v2 promoted projection
+    # (materialized / placed on first use, the same leg as /data's addl
+    # overlays).
     with_embeddings = params.mode == "convergence"
-    points_a = fetch_points(session, dataset_a.id, reducer.id, with_embeddings)
-    points_b = fetch_points(session, dataset_b.id, reducer.id, with_embeddings)
+    points_a, points_b = load_pair_points(
+        session, dataset_a, dataset_b, reducer, with_embeddings
+    )
     if len(points_a["coords"]) == 0:
         raise ConvergenceError(
             f"Dataset {dataset_a.id} has no projected points for reducer "

@@ -287,13 +287,20 @@ def _ensure_dataset_for_user(
     if embedding_dimensions:
         settings["embedding_dimensions"] = embedding_dimensions
 
-    # Backend-redesign opt-in for NEW push datasets (deployment-wide flag
-    # until the Phase 4 migration moves existing ones): route this stream
-    # through the v2 engine — content-hash diffed items, provided-vector
-    # lane, job-queue DAG.
-    v2_engine = os.environ.get("LATENTLAB_V2_PUSH_DATASETS", "").lower() in (
+    # Backend-redesign routing for NEW push datasets: the legacy
+    # `LATENTLAB_V2_PUSH_DATASETS=1` opt-in (ADR-071) still forces v2, and
+    # otherwise the deployment default decides (ADR-078: `default_engine`
+    # in AI Settings → `LATENTLAB_DEFAULT_ENGINE` → legacy) — the push
+    # lane is at ingest parity (provided vectors, metadata, group), so it
+    # follows the default like the CSV door. v2 here means content-hash
+    # diffed items, the provided-vector lane and the job-queue DAG.
+    from shared.engine_routing import UPLOAD_TENANT_PUSH as _PUSH_DOOR, decide_engine
+
+    forced_v2 = os.environ.get("LATENTLAB_V2_PUSH_DATASETS", "").lower() in (
         "1", "true", "yes",
     )
+    decision = decide_engine(_PUSH_DOOR)
+    v2_engine = forced_v2 or decision.is_v2
     spec = get_source_spec(source_type)
     if v2_engine:
         settings["engine"] = "v2"

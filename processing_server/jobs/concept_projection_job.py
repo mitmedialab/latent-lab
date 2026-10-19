@@ -184,6 +184,72 @@ def _load_dataset_embeddings(dataset_id: int) -> Tuple[List[int], np.ndarray]:
     return object_ids, E
 
 
+# ── v2-engine lane (ADR-078 phase N) ──────────────────────────────────
+# A v2 dataset keeps its vectors in item_embedding, its layout in the
+# promoted projection, and cannot hold reduced_object rows (object_id is a
+# foreign key into the legacy object table). shared.analysis.concepts_v2
+# supplies the same facts in the same shapes, keyed by WIRE ids.
+
+
+def _is_v2(settings: dict) -> bool:
+    return (settings or {}).get("engine") == "v2"
+
+
+def _load_dataset_embeddings_v2(dataset_id: int) -> Tuple[List[int], np.ndarray]:
+    from shared.analysis import concepts_v2
+
+    with next(get_database()) as session:
+        return concepts_v2.load_item_vectors(session, dataset_id)
+
+
+def _embed_description_v2(dataset_id: int, description: str) -> Tuple[str, list]:
+    """(model name, vector) — the description embedded in the dataset's
+    FROZEN space, never with the deployment's current embedding setting."""
+    from shared.analysis import concepts_v2
+
+    with next(get_database()) as session:
+        space = concepts_v2.primary_space(session, dataset_id)
+        if space is None or not space.dims:
+            raise RuntimeError(f"dataset {dataset_id} has no frozen embedding space yet")
+        return space.model, concepts_v2.embed_in_space(space, [description])[0]
+
+
+def _base_points_v2(dataset_id: int) -> dict:
+    from shared.analysis import concepts_v2
+
+    with next(get_database()) as session:
+        return concepts_v2.promoted_points(session, dataset_id)
+
+
+def _save_variant_projection_v2(
+    dataset_id: int, concept_id: int, k: float, reducer_id: int,
+    wire_ids: List[int], coords_2d: np.ndarray,
+) -> int:
+    from shared.analysis import concepts_v2
+
+    with next(get_database()) as session:
+        pid = concepts_v2.persist_variant_projection(
+            session, dataset_id, concept_id, k, reducer_id, wire_ids, coords_2d,
+        )
+        session.commit()
+        return pid
+
+
+def _v2_sample_fn(object_ids: List[int], E: np.ndarray):
+    """The top-down labeller's sampler for v2: nearest members by cosine
+    from the vectors already in memory, texts from the v2 chunk tables."""
+    from shared.analysis import concepts_v2
+
+    vectors_by_id = {oid: E[i] for i, oid in enumerate(object_ids)}
+
+    def sample(member_ids, centroid_embedding, n):
+        nearest = concepts_v2.nearest_members(member_ids, centroid_embedding, vectors_by_id, n)
+        with next(get_database()) as session:
+            return concepts_v2.item_samples(session, nearest)
+
+    return sample
+
+
 def _build_aligned_umap_relations(n_points: int, n_slices: int) -> List[dict]:
     """AlignedUMAP relations: identity mapping between consecutive slices.
 
@@ -272,6 +338,8 @@ async def _cluster_and_label_variant(
     embeddings_hd: np.ndarray,
     settings: dict,
     item_type: Optional[str],
+    sample_fn=None,
+    writeback: bool = True,
 ) -> int:
     """Run HDBSCAN on the variant's 2D coords, top-down LLM-label the clusters,
     persist labels scoped to this reducer, AND write per-object cluster
@@ -296,7 +364,8 @@ async def _cluster_and_label_variant(
 
     if not cluster_info:
         logger.info(f"variant reducer {reducer_id}: HDBSCAN found no clusters")
-        _writeback_variant_clusters(reducer_id, object_to_cluster, object_to_topic)
+        if writeback:
+            _writeback_variant_clusters(reducer_id, object_to_cluster, object_to_topic)
         return 0
 
     for cid, info in cluster_info.items():
@@ -306,6 +375,7 @@ async def _cluster_and_label_variant(
     sample_size = int(settings.get("topdown_sample_size", 10))
     topic_data = await extract_topics_topdown(
         dataset_id, cluster_info, item_type=item_type, sample_size=sample_size,
+        sample_fn=sample_fn,
     )
 
     labels_payload = []
@@ -324,7 +394,10 @@ async def _cluster_and_label_variant(
         for oid in cinfo.get("member_ids", []):
             object_to_topic[oid] = label
 
-    _writeback_variant_clusters(reducer_id, object_to_cluster, object_to_topic)
+    if writeback:
+        # Legacy: the variant's reduced_object rows carry the assignment.
+        # v2 serves it from the cluster_label rows' wire member ids.
+        _writeback_variant_clusters(reducer_id, object_to_cluster, object_to_topic)
 
     if not labels_payload:
         return 0
@@ -427,10 +500,16 @@ async def run_concept_projection_job(
     try:
         # ── 1. VALIDATING ────────────────────────────────────────────
         await _emit_progress(notify, concept_id, "VALIDATING", "started")
-        current_model = get_embedding_model()
-        check_model_match(settings, current_model, dataset_name=dataset_name)
-
-        object_ids, E = _load_dataset_embeddings(dataset_id)
+        v2 = _is_v2(settings)
+        if v2:
+            # The description is embedded in the dataset's frozen space, so
+            # the deployment's current model is irrelevant (no mismatch).
+            current_model = None
+            object_ids, E = _load_dataset_embeddings_v2(dataset_id)
+        else:
+            current_model = get_embedding_model()
+            check_model_match(settings, current_model, dataset_name=dataset_name)
+            object_ids, E = _load_dataset_embeddings(dataset_id)
         n_points = len(object_ids)
         if n_points < 5:
             raise RuntimeError(
@@ -458,9 +537,12 @@ async def run_concept_projection_job(
         # embeddings, which are produced with task_type=CLUSTERING for
         # providers that have task-typed subspaces (Cohere v3+, Gemini).
         # Match the subspace so the cosine similarity is meaningful.
-        desc_emb = get_embedding_response(
-            snap["description"], model=current_model, task_type="CLUSTERING"
-        )
+        if v2:
+            current_model, desc_emb = _embed_description_v2(dataset_id, snap["description"])
+        else:
+            desc_emb = get_embedding_response(
+                snap["description"], model=current_model, task_type="CLUSTERING"
+            )
         # Some providers return [[...]]; normalize to 1-D
         if isinstance(desc_emb, list) and desc_emb and isinstance(desc_emb[0], list):
             desc_emb = desc_emb[0]
@@ -509,9 +591,12 @@ async def run_concept_projection_job(
         await _emit_progress(notify, concept_id, "PROCRUSTES_ALIGNING", "started")
         # {oid: [x, y]} — primary reducer only, so variants are aligned to
         # the layout the map actually displays (not stale/variant rows).
-        base_id_to_point = get_reduced_object_points(
-            dataset_id, reducer_id=get_primary_reducer_id(dataset_id)
-        )
+        if v2:
+            base_id_to_point = _base_points_v2(dataset_id)
+        else:
+            base_id_to_point = get_reduced_object_points(
+                dataset_id, reducer_id=get_primary_reducer_id(dataset_id)
+            )
         # Restrict to objects that have base reducer points (intersection)
         common = [oid for oid in object_ids if oid in base_id_to_point]
         if len(common) < 5:
@@ -553,9 +638,14 @@ async def run_concept_projection_job(
                 except Exception as e:
                     logger.warning(f"failed to pickle variant reducer {reducer_id}: {e}")
 
-            _save_variant_reduced_objects(
-                dataset_id, reducer_id, object_ids, aligned_coords[i],
-            )
+            if v2:
+                _save_variant_projection_v2(
+                    dataset_id, concept_id, k, reducer_id, object_ids, aligned_coords[i],
+                )
+            else:
+                _save_variant_reduced_objects(
+                    dataset_id, reducer_id, object_ids, aligned_coords[i],
+                )
 
             with next(get_database()) as session:
                 v = ConceptProjectionVariant(
@@ -585,6 +675,8 @@ async def run_concept_projection_job(
                     embeddings_hd=E,  # high-dim originals (k=0 semantics for centroids)
                     settings=settings,
                     item_type=item_type,
+                    sample_fn=_v2_sample_fn(object_ids, E) if v2 else None,
+                    writeback=not v2,
                 )
                 logger.info(f"variant k={k} (reducer {reducer_id}): {count} cluster labels")
             except Exception as e:
