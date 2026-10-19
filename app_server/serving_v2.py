@@ -835,7 +835,11 @@ def get_cluster_labels(session: Session, dataset, method: Optional[str] = None) 
     for start in range(0, len(leaf_ids), 5000):
         for topic_id, unit_id in (
             session.query(TopicMember.topic_id, TopicMember.unit_id)
-            .filter(TopicMember.topic_id.in_(leaf_ids[start : start + 5000]))
+            .join(Item, Item.id == TopicMember.unit_id)
+            .filter(
+                TopicMember.topic_id.in_(leaf_ids[start : start + 5000]),
+                Item.lifecycle == "active",
+            )
             .all()
         ):
             leaf_members.setdefault(topic_id, set()).add(unit_id)

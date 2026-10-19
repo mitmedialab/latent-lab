@@ -70,7 +70,12 @@ viewer loses until the serving gaps close.
 | SDK / MCP | `latentlab_upload_csv` → `POST /upload/sheet`; `latentlab_upload_folder` → `POST /upload/folder`; `latentlab_create_live_url_dataset` → `POST /create-live-url-dataset` (`python/src/latentlab/mcp/client.py:278-364, 480-589, 452-460`; tools at `server.py:182-265`). All three accept `settings` (the vendored `PipelineSettings`, incl. `engine`) and none sets it by default. | Same as the endpoint they call. | `latentlab_wait_for_processing` polls only `status` (`server.py:565-577`), which v2's finalize step sets, so it is engine-agnostic; it times out silently if `LATENTLAB_JOB_WORKERS=0`. | Follows the endpoint. No SDK change. |
 | `make migrate-v2` | `processing_server/migrate_v2.py`, `shared/migration_v2.py` | Per-dataset cutover of existing rows. | Refuses author-chunked datasets (`shared/migration_v2.py:110`). | Unchanged; this ADR is about *new* datasets. |
 
-### B. What a viewer loses on a v2 dataset today (serving-layer coverage)
+### B. What a viewer loses on a v2 dataset (serving-layer coverage, as audited)
+
+> This table is the audit as of the knob's design. Phases A–E (see
+> *Implementation status*) have since closed the rows marked in bold here
+> except concepts, synthetic ideas, the Organized Grid assignment,
+> overlays, convergence and semantic axes.
 
 Every endpoint the dataset page calls (`client/src` inventory), against
 `app_server/serving_v2.py` and the v2 branches in `app_server/main.py`
@@ -242,25 +247,21 @@ v2 counterpart.
 
 ## What the owner must decide
 
-1. **Whether to flip the default now, or after the viewer gaps close.**
-   Recommendation: not yet on the hosted deployments. Today a v2 dataset
-   opens with no search bar, no chat, no cluster colours and a home tile
-   that says 0 points — users would read that as a broken upload. Flip it
-   on the dev stack first, and on production once the items in (2) land.
-2. **The order of the serving fixes**, each of which is engine-wide and
-   independent of this ADR (rough sizes):
-   - `GET /dataset/{id}/search` → branch to `serving_v2.search_items`
-     (small: the v2 search already exists at `/v2/dataset/{id}/search`).
-   - `GET /dataset` `num_objects` from `item` for v2 rows, and a v2
-     `/progress` answer from the job table (small / medium).
-   - Cluster colouring from `topic_member` (top-down producer) on `/data`
-     rows and `/cluster-labels` (medium).
-   - Chat agent current-dataset tools on v2 (`agentic_qa.py`) (large).
-   - Thumbnails / atlas for v2 media chunks (medium); `/append` for v2
-     (medium — the retained-batch machinery already exists);
-     concepts / grid / overlays / convergence / semantic axes (large, and
-     partly superseded by the P5 topic tree and the planned cross-dataset
-     concepts track).
+1. **Whether to flip the default now.** With phases A–E in, a v2 CSV
+   dataset opens with its search bar, chat agent, cluster colours and
+   labels, thumbnails, a correct home tile and a working `/append`.
+   Recommendation: flip `LATENTLAB_DEFAULT_ENGINE=v2` on the dev stack
+   first and watch one real upload end to end (job workers draining, the
+   tile's progress ladder, the map), then production. What a viewer still
+   loses on v2 is listed in (2).
+2. **Whether the remaining legacy-only features gate the flip**, each
+   engine-wide and independent of this ADR: concept projections and
+   synthetic ideas (need a v2 variant-projection story), the Organized
+   Grid assignment (`grid-topic-assignment` reads legacy topics — the P5
+   topic tree is the natural replacement), comparative overlays and the
+   Convergence Lens (cross-dataset projection into one layout), semantic
+   axes / timeseries, and the ADR-075 timeline-field mapping (resolves
+   against the legacy metadata table; `item.metadata` could serve it).
 3. **Whether live URL sources should follow the default once the binary
    lane and frontmatter dates land**, or stay explicit-only until the
    author lane exists too (the `DOOR_V2_SUPPORT` row is the switch).
@@ -303,10 +304,34 @@ tests in `tests/test_v2_viewer_parity.py`:
   highlight_topic, focus_object, metadata filters — answers from v2;
   citations and topic chips resolve wire ids; `find_convergence`
   declines on v2 with a message instead of computing over nothing.
-- **Phase D — `/append` for v2 datasets.** Pending.
-- **Phase E — thumbnails / atlas for v2 media chunks.** Pending.
-- **Later** — concept projections, synthetic ideas, Organized Grid
-  assignment, comparative overlays, convergence, semantic axes; the live
-  URL binary lane, frontmatter dates and the author lane; the Mirror
-  enrichment stages as v2 job kinds.
+- **Phase D — `/append` (done).** `POST /dataset/{id}/append` on a CSV-backed
+  v2 dataset translates the canonical-keyed items back through the
+  source's field map and pushes them as a DELTA batch (`upsert_batch`,
+  `snapshot=False`), retains the batch for `/reprocess`, flips the row to
+  `updating` and lets the usual follow-ups finalize it; live, push and
+  generated datasets answer 400 (their source owns their rows). With it
+  came the ADR-072 "streaming assign" follow-up: `topics_assign`
+  (`shared/analysis/topics_top_down.py`) joins later-batch items to the
+  nearest existing top-down cluster (raw-space cosine to the leaf's mean
+  member vector) and drops retracted members, so appended / synced /
+  pushed points are coloured and counted; `schedule_batch_followups`
+  enqueues it whenever a ready top-down set exists.
+- **Phase E — thumbnails (done).** `thumbnails_v2`
+  (`shared/analysis/thumbnails.py`, enqueued after every batch that
+  touched items, never a finalize dependency, never a failed job) stores
+  a PNG per item with an http(s) image chunk under
+  `thumbnails/{slug}/{wire_id}.png` and repacks the atlases from every
+  stored tile, through the processing server's `utils/thumbnail.py`
+  (reached by a seam; the step reports `skipped` where that toolkit is
+  not on the path). Incremental: stored tiles are never re-downloaded.
+  Known gap shared with legacy: `DELETE /dataset/{id}` does not remove
+  the `thumbnails/{slug}/` prefix from object storage.
+- **Still legacy-only** — concept projections, synthetic ideas, Organized
+  Grid assignment (`grid-topic-assignment`), comparative overlays
+  (`addl`), the Convergence Lens, semantic axes / timeseries, the ADR-075
+  timeline-field mapping (it resolves against the legacy metadata
+  table); the live URL binary lane, frontmatter dates and the author
+  lane; the Mirror enrichment stages as v2 job kinds. The parity table
+  in `DOOR_V2_SUPPORT` is unchanged by phases A–E: the CSV / push doors
+  follow the default, the rest still need their ingest-side lanes.
 

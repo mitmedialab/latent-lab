@@ -212,9 +212,11 @@ def world():
 
     # Storage is never contacted: raw-batch retention is best-effort and
     # logs on failure, but keep the test log quiet and deterministic.
+    import shared.ingest as ingest_pkg
     from shared.ingest import raw_batches
 
-    raw_batches.persist_raw_batch = lambda session, source, deliveries: None
+    raw_batches.persist_raw_batch = lambda session, source, deliveries, replace=False: None
+    ingest_pkg.persist_raw_batch = raw_batches.persist_raw_batch
     main.upload_csv = lambda csv_string, name: True
 
     from shared.database.models.auth import User
@@ -738,3 +740,206 @@ def test_agent_turn_resolves_v2_citations_and_topic_refs(world, ds, monkeypatch)
     assert len(topic_refs) == 1 and topic_refs[0]["cluster_id"] == 1
     assert len(topic_refs[0]["object_ids"]) == 3
     assert highlight_ids == [captured["wire_id"]]
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Phase D: /append on a v2 dataset
+# ─────────────────────────────────────────────────────────────────────
+
+def test_append_adds_rows_through_the_diff_engine(world, ds, mp):
+    """Canonical-keyed items (the legacy door's contract) land as new items,
+    get placed in the promoted layout and clustered; re-appending the same
+    rows is a content-hash no-op; the dataset ends complete again."""
+    from shared.database.database import Dataset
+    from shared.ingest import drain_queue_sync, steps
+    from shared.analysis import topics_top_down
+
+    mp.setattr(steps, "_embed_texts", _fake_embed)
+    mp.setattr(topics_top_down, "_llm_label_cluster", _fake_label)
+    c = world["client"]
+    items = [
+        {"title": "Comet", "text": "Comets and asteroids on long orbits beyond mars", "link": "https://x/7", "Team": "9"},
+        {"title": "Pie", "text": "Baking an apple pie in the kitchen oven", "link": "https://x/8", "Team": "1"},
+    ]
+    assert c.post(f"/dataset/{ds['id']}/append", json={"items": items}).status_code == 401
+    assert c.post(f"/dataset/{ds['id']}/append", json={"items": items}, headers=_h(world, "u2")).status_code == 403
+    r = c.post(f"/dataset/{ds['id']}/append", json={"items": items}, headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["engine"] == "v2" and body["appended"] == 2 and body["modified"] == 0
+    with world["S"]() as s:
+        assert s.get(Dataset, ds["id"]).status == "updating"
+    drain_queue_sync(world["S"])
+    with world["S"]() as s:
+        assert s.get(Dataset, ds["id"]).status == "complete"
+
+    rows = _rows(world, ds)
+    assert len(rows) == 8
+    comet = next(row for row in rows if row["title"] == "Comet")
+    assert comet["cluster_topic"] and isinstance(comet["x"], float)
+    # The appended row's extra key is a metadata value like the originals'.
+    meta = c.get(f"/dataset/{ds['id']}/metadata?field=Team", headers=_h(world, "u1")).json()
+    team = next(f for f in meta if f["name"] == "Team")
+    assert {v["object_id"]: v["value"] for v in team["values"]}[comet["id"]] == 9.0
+    # Home tile count follows.
+    listed = next(d for d in c.get("/dataset", headers=_h(world, "u1")).json() if d["id"] == ds["id"])
+    assert listed["num_objects"] == 8
+
+    # Same rows again: identity by link → nothing new.
+    r = c.post(f"/dataset/{ds['id']}/append", json={"items": items}, headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    assert r.json()["appended"] == 0 and r.json()["unchanged"] == 2
+    drain_queue_sync(world["S"])
+    assert len(_rows(world, ds)) == 8
+
+    # Contract errors.
+    assert c.post(f"/dataset/{ds['id']}/append", json={"items": []}, headers=_h(world, "u1")).status_code == 400
+    assert c.post(f"/dataset/{ds['id']}/append", json={"items": ["x"]}, headers=_h(world, "u1")).status_code == 422  # pydantic: items must be objects
+    r = c.post(f"/dataset/{ds['id']}/append", json={"items": [{"Team": "3"}]}, headers=_h(world, "u1"))
+    assert r.status_code == 400 and "content column" in r.json()["detail"]
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Phase E: thumbnails / atlases for v2 image chunks
+# ─────────────────────────────────────────────────────────────────────
+
+class _FakeImage:
+    def __init__(self, url):
+        self.url = url
+        self.size = (900, 600)
+
+    def thumbnail(self, box):
+        self.size = box
+
+
+class _FakeToolkit:
+    """Stands in for processing_server/utils/thumbnail.py: records what the
+    step asks of it and keeps an in-memory 'storage' of thumbnail keys."""
+
+    def __init__(self, fail_urls=()):
+        self.stored = {}
+        self.downloads = []
+        self.atlas_calls = []
+        self.fail_urls = set(fail_urls)
+
+    def get_thumbnails_in_storage(self, slug):
+        return [k for k in self.stored if k.startswith(f"thumbnails/{slug}/")]
+
+    def download_and_validate_image(self, url):
+        self.downloads.append(url)
+        if url in self.fail_urls:
+            return None
+        return _FakeImage(url)
+
+    def upload_thumbnail_to_storage(self, img, object_id, slug, file_type):
+        key = f"thumbnails/{slug}/{object_id}.png"
+        self.stored[key] = img
+        return key
+
+    def load_image_from_storage(self, key):
+        return self.stored.get(key)
+
+    def generate_texture_atlas_from_images(self, slug, tiles):
+        self.atlas_calls.append([name for _, name in tiles])
+        return ([f"thumbnails/{slug}/atlas_0.png"], f"thumbnails/{slug}/atlas_metadata.json")
+
+
+IMAGE_CSV = (
+    "Title,Description,Image,Link\n"
+    "Pic A,A photo of a red bicycle leaning on a wall,https://img.example/a.png,https://x/a\n"
+    "Pic B,A photo of a blue boat on a lake,https://img.example/b.png,https://x/b\n"
+    "No Pic,A row without any image at all,,https://x/c\n"
+    "Broken,A row whose image host is down,https://img.example/broken.png,https://x/d\n"
+)
+
+
+def test_thumbnails_job_builds_wire_id_tiles_and_atlas(world, mp, monkeypatch):
+    from shared.analysis import thumbnails as thumbs_mod
+    from shared.database.database import Dataset
+    from shared.database.v2.models import Job
+    from shared.ingest import drain_queue_sync, steps
+
+    mp.setattr(steps, "_embed_texts", _fake_embed)
+    toolkit = _FakeToolkit(fail_urls={"https://img.example/broken.png"})
+    monkeypatch.setattr(thumbs_mod, "_backend", lambda: toolkit)
+
+    body = {
+        "name": "v2 pics", "slug": "v2-pics", "description": "d", "public": False,
+        "topics": [], "csv_string": IMAGE_CSV,
+        "field_map": {"title": "Title", "text": "Description", "image": "Image", "link": "Link"},
+        "settings": {"engine": "v2", "topic_mode": "top_down"},
+    }
+    mp.setattr(__import__("shared.analysis.topics_top_down", fromlist=["x"]), "_llm_label_cluster", _fake_label)
+    r = world["client"].post("/upload/sheet", json=body, headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    drain_queue_sync(world["S"])
+
+    with world["S"]() as s:
+        ds_row = s.query(Dataset).filter(Dataset.slug == "v2-pics").one()
+        assert ds_row.status == "complete"
+        job = (
+            s.query(Job)
+            .filter(Job.dataset_id == ds_row.id, Job.kind == "thumbnails_v2")
+            .order_by(Job.id.desc())
+            .first()
+        )
+        assert job is not None and job.state == "done", (job and job.error)
+        assert job.result["downloaded"] == 2 and job.result["failed"] == 1
+        assert job.result["thumbnails"] == 2 and job.result["atlases"] == 1
+        assert job.result["metadata_key"] == "thumbnails/v2-pics/atlas_metadata.json"
+
+    rows = world["client"].get("/dataset/slug/v2-pics/data", headers=_h(world, "u1")).json()
+    by_title = {row["title"]: row["id"] for row in rows}
+    # Tiles are keyed by WIRE id — the id the map holds and the client asks for.
+    assert set(toolkit.stored) == {
+        f"thumbnails/v2-pics/{by_title['Pic A']}.png",
+        f"thumbnails/v2-pics/{by_title['Pic B']}.png",
+    }
+    assert toolkit.atlas_calls == [[f"{by_title['Pic A']}.png", f"{by_title['Pic B']}.png"]]
+    assert sorted(toolkit.downloads) == sorted([
+        "https://img.example/a.png", "https://img.example/b.png", "https://img.example/broken.png",
+    ])
+
+    # Incremental: an append with one more image downloads only that one and
+    # repacks the atlas from all stored tiles.
+    r = world["client"].post(
+        f"/dataset/{ds_row.id}/append",
+        json={"items": [{"title": "Pic C", "text": "A photo of a green tent in a field", "image": "https://img.example/c.png", "link": "https://x/e"}]},
+        headers=_h(world, "u1"),
+    )
+    assert r.status_code == 200, r.text
+    toolkit.downloads.clear()
+    drain_queue_sync(world["S"])
+    # Only the new image and the one that failed last time are fetched;
+    # stored tiles are never re-downloaded.
+    assert sorted(toolkit.downloads) == ["https://img.example/broken.png", "https://img.example/c.png"]
+    assert len(toolkit.stored) == 3 and len(toolkit.atlas_calls[-1]) == 3
+
+    # The detail payload still points at the source image (no atlas needed
+    # to show a picture) and the atlas endpoint answers (empty storage here).
+    detail = world["client"].get(f"/object/{by_title['Pic A']}", headers=_h(world, "u1")).json()
+    assert detail["image"] == "https://img.example/a.png"
+    assert world["client"].get("/dataset/v2-pics/atlas", headers=_h(world, "u1")).status_code == 200
+
+
+def test_thumbnails_job_is_a_noop_without_images_and_never_fails(world, ds, monkeypatch):
+    from shared.analysis import thumbnails as thumbs_mod
+
+    with world["S"]() as s:
+        # Text-only dataset: skipped before any toolkit call.
+        monkeypatch.setattr(thumbs_mod, "_backend", lambda: _FakeToolkit())
+        out = thumbs_mod.thumbnails_v2(s, {"dataset_id": ds["id"], "dataset_slug": ds["slug"]})
+        assert out["skipped"] == "no image chunks"
+        # No toolkit (app server, unit harness): skipped, never raised.
+        monkeypatch.setattr(thumbs_mod, "_backend", lambda: None)
+        out = thumbs_mod.thumbnails_v2(s, {"dataset_id": ds["id"], "dataset_slug": ds["slug"]})
+        assert out["skipped"].startswith("thumbnail toolkit unavailable")
+
+        class _Broken:
+            def get_thumbnails_in_storage(self, slug):
+                raise RuntimeError("storage down")
+
+        monkeypatch.setattr(thumbs_mod, "_backend", lambda: _Broken())
+        monkeypatch.setattr(thumbs_mod, "_image_items", lambda session, did: [(1, "https://img.example/x.png")])
+        out = thumbs_mod.thumbnails_v2(s, {"dataset_id": ds["id"], "dataset_slug": ds["slug"]})
+        assert out["error"] == "storage down" and out["thumbnails"] == 0

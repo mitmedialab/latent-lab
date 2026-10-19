@@ -144,11 +144,25 @@ behavior:
   its `notes` marker. Every door logs one `engine=… (decided by the … tier)`
   line. The env var is passed to the app-server services by every compose
   file (compose enumerates environment explicitly). The ADR holds the door ×
-  feature parity audit: on a v2 dataset the search bar (`/dataset/{id}/search`)
-  404s, the chat agent reads legacy tables, `/cluster-labels` is empty, no
-  thumbnails / concepts / grid / overlays / append, home tile shows 0 points
-  and no progress — close those before flipping a hosted deployment. Tests:
-  `tests/test_default_engine.py`, `tests/test_default_engine_doors.py`.
+  feature parity audit and an "Implementation status" section. Viewer
+  parity landed in phases on top of it: the search bar projects the query
+  with the promoted layout's model (`serving_v2.project_query`), the home
+  tile counts v2 items and reads progress from the job table
+  (`serving_v2.get_progress`), `/data` rows + the bounds overview carry
+  cluster fields from the dataset's cluster topic set
+  (`cluster_assignments`, a per-page join) and `/cluster-labels` serves
+  that set's nodes; the chat agent's current-dataset tools read v2 through
+  `app_server/qa_v2.py` (`V2Docs`, resolved once per session by
+  `agentic_qa._v2_docs` via `session.get`, so the stubbed unit tests stay
+  on the legacy path); `/append` is a delta batch through the diff engine
+  (CSV-backed v2 only) with `topics_assign` joining later items to the
+  nearest top-down cluster; `thumbnails_v2` stores wire-id-keyed tiles and
+  atlases through the processing server's thumbnail toolkit (seam
+  `_backend()`; `skipped` elsewhere; never a failed job). Still
+  legacy-only: concepts, synthetic ideas, Organized Grid assignment,
+  `addl` overlays, convergence, semantic axes, the ADR-075 timeline-field
+  mapping. Tests: `tests/test_default_engine.py`,
+  `tests/test_default_engine_doors.py`, `tests/test_v2_viewer_parity.py`.
 - **Live bridge + serving (ADR-070)**: v2 live git datasets sync via
   `source_sync` jobs (`processing_server/ingest_v2.py`) — all four change
   legs consumed incl. modified; sync token persists AFTER the batch commits

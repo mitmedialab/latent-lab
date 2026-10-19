@@ -1436,10 +1436,7 @@ def append_items_to_dataset(
     import serving_v2
 
     if serving_v2.is_v2_dataset(dataset):
-        raise HTTPException(
-            status_code=400,
-            detail="Append is not yet supported for v2-engine datasets",
-        )
+        return _append_items_v2(session, dataset, body.items or [])
 
     # Load existing CSV (if any)
     key = f"data/{dataset.slug}/converted_data.csv"
@@ -1504,6 +1501,114 @@ def append_items_to_dataset(
 
     return {"success": True, "appended": len(normalized_incoming), "dataset_id": dataset.id}
 
+
+
+def _append_items_v2(session: Session, dataset, incoming: list) -> dict:
+    """Append rows to a CSV-backed v2 dataset (ADR-078 follow-up, phase D):
+    the same canonical-keyed items the legacy door accepts, translated with
+    the source's recorded field map and pushed through the diff engine as a
+    DELTA batch (nothing retracts; a row whose identity already exists is a
+    modification or a no-op by content hash). The batch is retained like
+    the original upload, so /reprocess replays it, and the usual follow-ups
+    (place the new points in the promoted layout, update topics, finalize)
+    flip the dataset back to complete."""
+    from shared.database.v2.models import Source as V2Source
+    from shared.ingest import build_deliveries, ensure_primary_space, persist_raw_batch, upsert_batch
+    from shared.ingest.engine import schedule_batch_followups
+
+    if not isinstance(incoming, list) or not incoming:
+        raise HTTPException(status_code=400, detail="No items provided")
+    for it in incoming:
+        if not isinstance(it, dict):
+            raise HTTPException(status_code=400, detail="Each item must be an object")
+
+    source = (
+        session.query(V2Source)
+        .filter(V2Source.dataset_id == dataset.id)
+        .order_by(V2Source.id)
+        .first()
+    )
+    if source is None or source.adapter_type != "upload":
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Append is only supported for CSV-backed v2 datasets; live, "
+                "push and generated datasets take new rows from their source."
+            ),
+        )
+    config = source.config or {}
+    field_map = dict(config.get("field_map") or {})
+
+    # Incoming rows are keyed by canonical field (title, text, date, group,
+    # image, link) plus any extra metadata keys; the source's field map says
+    # which SOURCE column each canonical field came from, and build_deliveries
+    # reads source columns — so translate back, keeping identity and content
+    # hashing consistent with the original upload. Unknown extra keys ride
+    # through as metadata columns.
+    rows = []
+    for item in incoming:
+        row = dict(item)
+        for canonical, column in field_map.items():
+            if canonical in row and column and column != canonical and column not in row:
+                row[column] = row.pop(canonical)
+        rows.append(row)
+    for row in rows:
+        for column in row:
+            field_map.setdefault(column, column)
+
+    deliveries = build_deliveries(
+        rows,
+        field_map,
+        content_columns=config.get("content_columns"),
+        key_column=config.get("key_column"),
+    )
+    if not deliveries:
+        raise HTTPException(
+            status_code=400,
+            detail="None of the items has content in a content column (title / text).",
+        )
+
+    settings = dataset.settings or {}
+    status = dataset.status
+    try:
+        space = ensure_primary_space(session, dataset.id, settings)
+        result = upsert_batch(session, source, deliveries, space.id, snapshot=False)
+        persist_raw_batch(session, source, deliveries)
+        if status not in ("processing", "updating"):
+            DatasetTable().update_record(session, dataset, status="updating")
+            status = "updating"
+            session.commit()
+        batch_no = len((source.config or {}).get("raw_batches") or [])
+        schedule_batch_followups(
+            session,
+            dataset.id,
+            space.id,
+            result,
+            batch_label=f"append-{batch_no}",
+            dataset_status=status,
+            dataset_settings=settings,
+        )
+        session.commit()
+    except HTTPException:
+        raise
+    except Exception as e:
+        session.rollback()
+        logger.error(f"append[v2] dataset {dataset.id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to append items: {e}")
+
+    logger.info(
+        f"append[v2] dataset {dataset.id}: {len(result.created)} created, "
+        f"{len(result.modified)} modified, {len(result.unchanged)} unchanged, "
+        f"{len(result.jobs)} jobs enqueued"
+    )
+    return {
+        "success": True,
+        "appended": len(result.created),
+        "modified": len(result.modified),
+        "unchanged": len(result.unchanged),
+        "dataset_id": dataset.id,
+        "engine": "v2",
+    }
 
 
 # Datasets with at most this many un-numbered rows get their stream_order

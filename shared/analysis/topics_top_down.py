@@ -234,3 +234,145 @@ def topics_top_down(session: Session, payload: dict) -> dict:
         {"set": topic_set.id, "producer": "top_down", "clusters": created},
     )
     return {"topic_set": topic_set.id, "clusters": created, "k": int(k)}
+
+
+@step("topics_assign")
+def topics_assign(session: Session, payload: dict) -> dict:
+    """Streaming assignment for the top-down producer (the ADR-072 "per-batch
+    nearest-centroid assignment" follow-up): items that arrived AFTER the
+    ready set was built (an append, a live sync, a push batch) join the
+    leaf whose members they are nearest to — cosine between the item's
+    vector and the leaf's mean member vector in the RAW space (the mid-dim
+    PCA of the build is not persisted; the raw-space centroid is the same
+    decision up to that rotation) — as ``provenance='assign'`` members.
+    Retracted items leave their leaf. Member counts, ranks and date spans
+    recount. A full rebuild (``topics_top_down``) still runs on refits."""
+    import numpy as np
+
+    dataset_id = payload["dataset_id"]
+    space_id = payload["space_id"]
+    item_ids = [int(i) for i in payload.get("item_ids") or []]
+    retracted_ids = [int(i) for i in payload.get("retracted_ids") or []]
+    topic_set = (
+        session.query(TopicSet)
+        .filter(
+            TopicSet.dataset_id == dataset_id,
+            TopicSet.producer == "top_down",
+            TopicSet.state == "ready",
+        )
+        .order_by(TopicSet.id.desc())
+        .first()
+    )
+    if topic_set is None:
+        return {"skipped": "no ready top-down set (the build assigns everything)"}
+    leaves = (
+        session.query(TopicNode)
+        .filter(TopicNode.topic_set_id == topic_set.id, TopicNode.level == 0)
+        .order_by(TopicNode.id)
+        .all()
+    )
+    if not leaves:
+        return {"skipped": "top-down set has no leaves"}
+    leaf_ids = [n.id for n in leaves]
+
+    removed = 0
+    if retracted_ids:
+        removed = (
+            session.query(TopicMember)
+            .filter(TopicMember.topic_id.in_(leaf_ids), TopicMember.unit_id.in_(retracted_ids))
+            .delete(synchronize_session=False)
+        )
+
+    assigned = 0
+    if item_ids:
+        already = {
+            uid
+            for (uid,) in session.query(TopicMember.unit_id).filter(
+                TopicMember.topic_id.in_(leaf_ids), TopicMember.unit_id.in_(item_ids)
+            )
+        }
+        rows = (
+            session.query(Item.id, ItemEmbedding.vector)
+            .join(ItemEmbedding, ItemEmbedding.item_id == Item.id)
+            .filter(
+                Item.id.in_([i for i in item_ids if i not in already]),
+                Item.dataset_id == dataset_id,
+                Item.lifecycle == "active",
+                ItemEmbedding.space_id == space_id,
+            )
+            .all()
+        )
+        if rows:
+            # Raw-space centroid per leaf from (a bounded sample of) its
+            # current members' vectors; leaves without any embedded member
+            # cannot attract and are skipped.
+            centroids = []
+            centroid_leaves = []
+            for leaf in leaves:
+                member_vecs = [
+                    v
+                    for (v,) in session.query(ItemEmbedding.vector)
+                    .join(TopicMember, TopicMember.unit_id == ItemEmbedding.item_id)
+                    .filter(
+                        TopicMember.topic_id == leaf.id,
+                        ItemEmbedding.space_id == space_id,
+                    )
+                    .limit(500)
+                    .all()
+                ]
+                if member_vecs:
+                    centroids.append(np.asarray(member_vecs, dtype=float).mean(axis=0))
+                    centroid_leaves.append(leaf)
+            if centroids:
+                C = np.asarray(centroids, dtype=float)
+                C = C / (np.linalg.norm(C, axis=1, keepdims=True) + 1e-12)
+                for item_id, vector in rows:
+                    v = np.asarray(vector, dtype=float)
+                    v = v / (np.linalg.norm(v) + 1e-12)
+                    best = int(np.argmax(C @ v))
+                    session.add(
+                        TopicMember(
+                            topic_id=centroid_leaves[best].id,
+                            unit_id=item_id,
+                            weight=1.0,
+                            provenance="assign",
+                        )
+                    )
+                    assigned += 1
+    session.flush()
+
+    # Recount, re-rank and re-span every leaf (cheap: one grouped query).
+    from sqlalchemy import func as _func
+
+    counts = dict(
+        session.query(TopicMember.topic_id, _func.count(TopicMember.unit_id))
+        .join(Item, Item.id == TopicMember.unit_id)
+        .filter(TopicMember.topic_id.in_(leaf_ids), Item.lifecycle == "active")
+        .group_by(TopicMember.topic_id)
+        .all()
+    )
+    spans = {
+        tid: (lo, hi)
+        for tid, lo, hi in session.query(
+            TopicMember.topic_id, _func.min(Item.event_date), _func.max(Item.event_date)
+        )
+        .join(Item, Item.id == TopicMember.unit_id)
+        .filter(TopicMember.topic_id.in_(leaf_ids), Item.lifecycle == "active")
+        .group_by(TopicMember.topic_id)
+        .all()
+    }
+    for leaf in leaves:
+        leaf.member_count = int(counts.get(leaf.id, 0))
+        leaf.span_start, leaf.span_end = spans.get(leaf.id, (None, None))
+    for rank, node in enumerate(
+        sorted(leaves, key=lambda n: (-n.member_count, n.canonical_text)), start=1
+    ):
+        node.rank = rank
+    session.commit()
+    if assigned or removed:
+        append_event(
+            session, dataset_id, "topics_updated",
+            {"set": topic_set.id, "producer": "top_down", "assigned": assigned, "removed": removed},
+        )
+    return {"topic_set": topic_set.id, "assigned": assigned, "removed": removed}
+

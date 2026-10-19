@@ -1147,7 +1147,11 @@ def test_v2_addl_overlays_skip_loudly_never_500(world, monkeypatch):
     assert r.status_code == 404
 
 
-def test_v2_append_is_rejected_cleanly(world, monkeypatch):
+def test_v2_append_goes_through_the_diff_engine(world, monkeypatch):
+    """ADR-078 phase D: /append on a CSV-backed v2 dataset is a delta batch
+    through the diff engine (it used to answer 400). Canonical keys map back
+    onto the source's field map; the dataset flips to 'updating' until the
+    follow-ups finalize it; the new row renders."""
     _make_v2_dataset(world, monkeypatch, "v2-append")
     c = world["client"]
 
@@ -1158,11 +1162,25 @@ def test_v2_append_is_rejected_cleanly(world, monkeypatch):
 
     r = c.post(
         f"/dataset/{v2_id}/append",
-        json={"items": [{"title": "x", "text": "y"}]},
+        json={"items": [{"title": "Fourth", "text": "A fourth project about yet another thing", "link": "https://x/4"}]},
         headers=_h(world, "u1"),
     )
-    assert r.status_code == 400
-    assert "v2" in r.json()["detail"]
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "success": True, "appended": 1, "modified": 0, "unchanged": 0,
+        "dataset_id": v2_id, "engine": "v2",
+    }
+    with world["S"]() as s:
+        assert s.get(Dataset, v2_id).status == "updating"
+    from shared.ingest import drain_queue_sync
+
+    drain_queue_sync(world["S"])
+    with world["S"]() as s:
+        assert s.get(Dataset, v2_id).status == "complete"
+    rows = c.get("/dataset/slug/v2-append/data", headers=_h(world, "u1")).json()
+    assert {row["title"] for row in rows} == {"Latent Lab", "Mapper", "Third", "Fourth"}
+    # Non-owners cannot append; a missing dataset is 404.
+    assert c.post(f"/dataset/{v2_id}/append", json={"items": [{"title": "x", "text": "y"}]}, headers=_h(world, "u2")).status_code == 403
 
 
 # ─────────────────────────────────────────────────────────────────────
