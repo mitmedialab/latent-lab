@@ -311,6 +311,10 @@ def test_dataset_list_counts_v2_items(world, ds):
     assert r.status_code == 200
     row = next(d for d in r.json() if d["id"] == ds["id"])
     assert row["num_objects"] == 6
+    # The single-row GET agents poll after an upload agrees with the list.
+    one = world["client"].get(f"/dataset/{ds['id']}", headers=_h(world, "u1"))
+    assert one.status_code == 200 and one.json()["num_objects"] == 6
+    assert world["client"].get("/dataset/999999", headers=_h(world, "u1")).status_code == 404
 
 
 def test_progress_complete_dataset(world, ds):

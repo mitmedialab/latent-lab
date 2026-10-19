@@ -129,7 +129,7 @@ at `GET /api/openapi.json`. The most-used ones:
 | Live URL dataset (git) | POST | `/api/create-live-url-dataset` |
 | Update settings | PATCH | `/api/dataset/{id}/settings` |
 | Reprocess | POST | `/api/dataset/{id}/reprocess` |
-| Search | GET | `/api/dataset/{id}/search?q=…&k=…` |
+| Search | GET | `/api/dataset/{id}/search?query=…` (places the query in the map; `/api/v2/dataset/{id}/search?query=…&k=…` returns the nearest items on a v2 dataset) |
 
 ### Step 3 — wait for processing
 

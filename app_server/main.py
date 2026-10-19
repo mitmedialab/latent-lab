@@ -752,7 +752,21 @@ def get_dataset(
     session: Session = Depends(get_database)
 ):
     dataset_table = DatasetTable()
-    return public_mapping_to_dict(dataset_table.get_record_by_id(session, id).__dict__)
+    dataset = dataset_table.get_record_by_id(session, id)
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    body = public_mapping_to_dict(dataset.__dict__)
+    # v2 datasets keep their rows in the v2 item table; the list endpoint
+    # counts them (phase A) and the single-row GET agents poll must agree.
+    import serving_v2
+
+    if serving_v2.is_v2_dataset(dataset):
+        try:
+            body["num_objects"] = serving_v2.active_item_counts(session, [dataset.id]).get(dataset.id, 0)
+        except Exception as e:  # a missing v2 schema must not break the row
+            logger.warning(f"GET /dataset/{id}: v2 item count unavailable: {e}")
+            session.rollback()
+    return body
 
 
 # FastAPI endpoint to get dataset processing progress

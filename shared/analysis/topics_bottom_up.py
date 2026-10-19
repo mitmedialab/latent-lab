@@ -94,11 +94,23 @@ Candidates:
 # ─────────────────────────────────────────────────────────────────────
 
 def _chat_json(prompt: str):
-    """One temperature-0 chat call, JSON-parsed (fenced blocks tolerated)."""
-    from shared.ai_client.settings import get_chat_client, get_chat_model_name
+    """One temperature-0 chat call, JSON-parsed (fenced blocks tolerated).
+
+    The deployment's chat provider and model come from the same resolvers
+    the legacy pipeline uses (AI Settings → ``CHAT_PROVIDER`` /
+    ``CHAT_MODEL`` env). This used to import two names that do not exist
+    (``get_chat_client`` from ``settings``, ``get_chat_model_name``), so
+    every v2 LLM call raised ImportError inside its caller's try/except
+    and the fallbacks silently took over: cluster labels became the first
+    member's title, bottom-up extraction returned nothing. The seams are
+    monkeypatched in tests, which is how it went unnoticed;
+    ``tests/test_v2_chat_json.py`` now drives this function for real
+    against a fake provider."""
+    from shared.ai_client.factory import get_chat_client
+    from shared.ai_client.settings import get_chat_model
 
     client = get_chat_client()
-    model = get_chat_model_name()
+    model = get_chat_model()
     response = client.chat_completion(
         model=model,
         messages=[{"role": "user", "content": prompt}],
