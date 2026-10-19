@@ -130,6 +130,25 @@ behavior:
   routes `POST /upload/sheet` and `POST /create-live-url-dataset` through the
   v2 engine; the legacy poller, watcher dispatch legs, and boot recovery all
   skip such datasets. Dev compose starts one job worker by default.
+- **Deployment default (ADR-078, draft)**: `shared/engine_routing.py` is the
+  ONE place that decides a new dataset's engine — request `settings.engine`
+  > user / tenant AI Settings `engine` > deployment default
+  (`default_engine` in the admin AI Settings → `LATENTLAB_DEFAULT_ENGINE` →
+  `legacy`) — gated by the per-door parity table `DOOR_V2_SUPPORT`: the
+  default moves `sheet` (CSV / Google Sheets / SDK), `tenant-push` and
+  `generate`; `live-url` is explicit-only (the v2 sync is UTF-8-text-only,
+  undated, no author lane); `folder`, `live-folder` and `mirror` have no v2
+  lane, stay on legacy with the reason logged, and answer an explicit `v2`
+  with a 422 (a user-tier pin is normalised to `legacy` on the row — it used
+  to strand a legacy row stamped v2). `upload_sheet` keys the Mirror door on
+  its `notes` marker. Every door logs one `engine=… (decided by the … tier)`
+  line. The env var is passed to the app-server services by every compose
+  file (compose enumerates environment explicitly). The ADR holds the door ×
+  feature parity audit: on a v2 dataset the search bar (`/dataset/{id}/search`)
+  404s, the chat agent reads legacy tables, `/cluster-labels` is empty, no
+  thumbnails / concepts / grid / overlays / append, home tile shows 0 points
+  and no progress — close those before flipping a hosted deployment. Tests:
+  `tests/test_default_engine.py`, `tests/test_default_engine_doors.py`.
 - **Live bridge + serving (ADR-070)**: v2 live git datasets sync via
   `source_sync` jobs (`processing_server/ingest_v2.py`) — all four change
   legs consumed incl. modified; sync token persists AFTER the batch commits

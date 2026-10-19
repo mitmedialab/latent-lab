@@ -97,6 +97,15 @@ from shared.ai_client import (
 )
 from shared.ai_client.settings_schema import PipelineSettings
 from shared.ai_client.settings import build_dataset_settings_seed
+from shared.engine_routing import (
+    EngineDecision,
+    EngineUnavailable,
+    apply_engine_decision,
+    decide_engine,
+    describe_decision,
+    get_default_engine,
+    normalize_engine,
+)
 from shared.auth.roles import can_set_dataset_visibility, effective_public, is_admin, require_admin
 from shared.image_client import (
     get_image_response,
@@ -133,6 +142,7 @@ import shared.database.models.auth
 from shared.app_registry import (
     UPLOAD_FOLDER,
     UPLOAD_LIVE_FOLDER,
+    UPLOAD_LIVE_URL,
     UPLOAD_MIRROR,
     UPLOAD_SHEET,
     get_active_app,
@@ -682,9 +692,23 @@ def get_all_datasets(
         .all()
     )
 
+    # v2 datasets keep their rows in the v2 item table (no legacy objects):
+    # count those too, or every v2 tile reads "0 points".
+    import serving_v2
+
+    all_datasets = dataset_table.get_all_records(session)
+    v2_counts = {}
+    v2_ids = [d.id for d in all_datasets if serving_v2.is_v2_dataset(d)]
+    if v2_ids:
+        try:
+            v2_counts = serving_v2.active_item_counts(session, v2_ids)
+        except Exception as e:  # a missing v2 schema must not break the list
+            logger.warning(f"GET /dataset: v2 item counts unavailable: {e}")
+            session.rollback()
+
     results = []
     uid = str(current_user.id) if current_user is not None else None
-    for dataset in dataset_table.get_all_records(session):
+    for dataset in all_datasets:
         if uid is None:
             # Anonymous: public rows only. Private rows — ownerless legacy
             # ones included — never leave the server for a visitor.
@@ -702,7 +726,11 @@ def get_all_datasets(
         if not visible:
             continue
         d = public_mapping_to_dict(dataset.__dict__)
-        d["num_objects"] = object_counts.get(dataset.id, 0)
+        d["num_objects"] = (
+            v2_counts.get(dataset.id, 0)
+            if dataset.id in v2_ids
+            else object_counts.get(dataset.id, 0)
+        )
         results.append(d)
     return results
 
@@ -731,9 +759,22 @@ def get_dataset(
 @app.get("/dataset/{id}/progress")
 def get_dataset_progress(
     id: int,
-    current_user = Depends(get_current_user)
+    current_user = Depends(get_current_user),
+    session: Session = Depends(get_database),
 ):
     """Get processing progress for a dataset from the processing server"""
+    # v2 datasets are built by the job queue, which the legacy processor's
+    # progress map never sees: answer from the job table instead (step /
+    # total_steps / progress / message, the same document the tile renders).
+    try:
+        import serving_v2
+
+        dataset = DatasetTable().get_record_by_id(session, id)
+        if dataset is not None and serving_v2.is_v2_dataset(dataset):
+            return serving_v2.get_progress(session, dataset)
+    except Exception as e:
+        logger.error(f"Error computing v2 progress for dataset {id}: {e}")
+        session.rollback()
     try:
         processing_server_url = os.getenv("PROCESSING_SERVER_URL", "http://processing-server:8766")
         # The processing-server runs the pipeline and this HTTP API in the
@@ -2243,9 +2284,19 @@ def get_cluster_labels(
     Without it: returns labels scoped to the primary reducer (rows with
     reducer_id IS NULL — the legacy/default scope).
     """
-    require_dataset_read_access(
-        DatasetTable().get_record_by_id(session, id), current_user
-    )
+    dataset = DatasetTable().get_record_by_id(session, id)
+    require_dataset_read_access(dataset, current_user)
+    import serving_v2
+
+    if serving_v2.is_v2_dataset(dataset):
+        # v2 clusters are the topic set's membership (ADR-072); no variant
+        # reducers exist, so a reducer_id scope has nothing to answer.
+        if reducer_id is not None:
+            return []
+        labels = serving_v2.get_cluster_labels(session, dataset, method=method)
+        if level is not None:
+            labels = [l for l in labels if l["hierarchy_level"] == level]
+        return labels
     from shared.database import ClusterLabel
     query = session.query(ClusterLabel).filter(ClusterLabel.dataset_id == id)
     if method:
@@ -2686,6 +2737,11 @@ def get_object_embeddings(
     ids = [int(x) for x in object_ids.split(",") if x.strip()]
     if not ids:
         return []
+
+    import serving_v2
+
+    if serving_v2.is_v2_dataset(dataset):
+        return serving_v2.get_item_embeddings(session, dataset.id, ids)
 
     object_table = ObjectTable()
     rows = object_table.get_embeddings_by_ids(session, ids)
@@ -3292,9 +3348,12 @@ def get_dataset_metadata(
                 status_code=401, detail="Unauthorized access to private dataset"
             )
 
+    import serving_v2
     from metadata_summary import metadata_view_mode
 
     mode = metadata_view_mode(fields, field)
+    if serving_v2.is_v2_dataset(dataset):
+        return _metadata_view(serving_v2.get_metadata_fields(session, dataset), mode, field)
     fields_json = get_metadata_fields_json(session, id, mode=mode, field=field)
     if fields_json is not None:
         return Response(content=fields_json, media_type="application/json")
@@ -3413,12 +3472,21 @@ def summarize_data(
     try:
         dataset_table = DatasetTable()
         dataset = dataset_table.get_record_by_id(session, id)
+        if not dataset:
+            raise HTTPException(status_code=404, detail="Dataset not found")
+        require_dataset_read_access(dataset, current_user)
         description = dataset.description
 
-        object_table = ObjectTable()
+        import serving_v2
 
         # Concatenation of the texts in set of objects (limited to the first 1000 characters of each object text)
-        texts = [object[1][:1000] for object in object_table.get_text_by_ids(session, body.ids)]
+        if serving_v2.is_v2_dataset(dataset):
+            texts = [text for _, text in serving_v2.get_item_texts(session, body.ids, max_chars=1000)]
+        else:
+            object_table = ObjectTable()
+            texts = [object[1][:1000] for object in object_table.get_text_by_ids(session, body.ids)]
+        if not texts:
+            raise HTTPException(status_code=404, detail="None of the requested items has text to summarize")
 
         messages = [
             {
@@ -3438,6 +3506,8 @@ def summarize_data(
             temperature=0.5,
         )
         return summary
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"[summarize] Error for dataset {id}: {e}")
         import traceback
@@ -3639,6 +3709,22 @@ def get_search_result(
     try:
         dataset_table = DatasetTable()
         dataset = dataset_table.get_record_by_id(session, id)
+        if not dataset:
+            raise HTTPException(status_code=404, detail="Dataset not found")
+        require_dataset_read_access(dataset, current_user)
+
+        # v2 datasets have no legacy reducer: the query is embedded with the
+        # dataset's frozen space and placed with the promoted projection's
+        # model (k-NN fallback), the same [x, y] contract the client draws
+        # its search marker from.
+        import serving_v2
+
+        if serving_v2.is_v2_dataset(dataset):
+            try:
+                return serving_v2.project_query(session, dataset.id, query)
+            except serving_v2.V2SearchNotReady as exc:
+                raise HTTPException(status_code=404, detail=str(exc))
+
         primary_reducer = dataset_table.get_primary_reducer(session, dataset)
         if primary_reducer is None:
             raise HTTPException(
@@ -3953,6 +4039,30 @@ def _decide_embedding_pair_or_422(
         )
 
 
+def _decide_engine_or_422(
+    door: str,
+    request_overrides: Optional[dict],
+    settings_seed: Optional[dict],
+    *,
+    label: str,
+) -> EngineDecision:
+    """Decide which engine this door creates its dataset on (ADR-078):
+    request ``settings.engine`` > user / tenant AI Settings pin >
+    deployment default (``default_engine`` in AI Settings →
+    ``LATENTLAB_DEFAULT_ENGINE`` → legacy), gated by the door's parity
+    level in ``shared.engine_routing.DOOR_V2_SUPPORT``. An explicit ask
+    the door cannot honour is a 422 with the reason, never a dataset row
+    no engine will advance. One log line per decision."""
+    try:
+        decision = decide_engine(
+            door, request_overrides=request_overrides, settings_seed=settings_seed
+        )
+    except EngineUnavailable as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    logger.info(f"{label}: {describe_decision(decision)}")
+    return decision
+
+
 def _upload_sheet_v2(
     body: "CSVUploadBody",
     sheet_data,
@@ -4123,12 +4233,20 @@ def upload_sheet(
                     f"{best!r} so embedding has something to chew on."
                 )
 
-        # Backend-redesign opt-in (ADR-069): settings.engine == "v2" routes
-        # the dataset through the v2 ingest engine; legacy pipeline otherwise.
+        # Which engine (ADR-078): an explicit settings.engine on the request
+        # wins, then a user / tenant AI Settings pin, then the deployment
+        # default — and the Algorithmic Mirror merge (which calls this
+        # function directly with its notes marker) always stays on legacy,
+        # because its enrichment stages run only there.
         request_overrides = (
             body.settings.model_dump(exclude_none=True) if body.settings else None
         )
-        if (request_overrides or {}).get("engine") == "v2":
+        settings_seed = build_dataset_settings_seed(current_user, request_overrides)
+        door = UPLOAD_MIRROR if notes == "algorithmic_mirror_dataset" else UPLOAD_SHEET
+        decision = _decide_engine_or_422(
+            door, request_overrides, settings_seed, label=f"upload_sheet[{body.slug}]"
+        )
+        if decision.is_v2:
             return _upload_sheet_v2(
                 body, sheet_data, field_map, current_user, session,
                 request_overrides, notes,
@@ -4141,7 +4259,7 @@ def upload_sheet(
         # runtime precedence is: request > user > system. The embedding
         # pair is decided (and refused, 422) HERE — before the CSV is
         # converted and uploaded to object storage, not after.
-        settings_seed = build_dataset_settings_seed(current_user, request_overrides)
+        settings_seed = apply_engine_decision(settings_seed, decision)
         _decide_embedding_pair_or_422(settings_seed, v2=False)
 
         logger.info("Converting Data...")
@@ -4379,8 +4497,16 @@ async def upload_folder(
             parsed_settings.model_dump(exclude_none=True) if parsed_settings else None
         )
         settings_seed = build_dataset_settings_seed(current_user, request_overrides)
-        # Folder uploads run on the legacy engine: validate the deployment
-        # pair now rather than after a multi-minute upload.
+        # Folder uploads run on the legacy engine (no v2 lane — ADR-078): an
+        # explicit settings.engine="v2" is a 422 here, before the upload,
+        # and a stale AI Settings pin is normalised away so the row can
+        # never be flagged v2 and skipped by the legacy poller. Then
+        # validate the deployment pair now rather than after a
+        # multi-minute upload.
+        decision = _decide_engine_or_422(
+            UPLOAD_FOLDER, request_overrides, settings_seed, label=f"upload_folder[{slug}]"
+        )
+        settings_seed = apply_engine_decision(settings_seed, decision)
         _decide_embedding_pair_or_422(settings_seed, v2=False)
         owner_id = str(current_user.id)
         owner_email = current_user.email
@@ -4465,6 +4591,9 @@ def upload_folder_path(
         raise HTTPException(status_code=401, detail="Authentication required to upload datasets")
 
     logger.info("Starting the upload process for folder path")  # Print start of the process
+    # No settings body on this door; the decision is legacy (no v2 lane,
+    # ADR-078) and the call only records why in the log.
+    _decide_engine_or_422(UPLOAD_FOLDER, None, None, label=f"upload_folder_path[{slug}]")
 
     files = list_files_in_folder(folder_path)
 
@@ -5292,8 +5421,10 @@ async def create_live_dataset(
             detail=f"Folder not found: {folder_path}"
         )
 
-    # Legacy engine, no settings seed: the deployment pair is the one this
-    # dataset will embed with — refuse now if it cannot embed at all.
+    # Legacy engine (no v2 lane for locally watched folders — ADR-078; the
+    # decision is logged), no settings seed: the deployment pair is the one
+    # this dataset will embed with — refuse now if it cannot embed at all.
+    _decide_engine_or_422(UPLOAD_LIVE_FOLDER, None, None, label="create_live_dataset")
     _decide_embedding_pair_or_422(None, v2=False)
 
     try:
@@ -5434,11 +5565,21 @@ async def create_live_url_dataset(
     try:
         request_overrides = body.settings.model_dump(exclude_none=True) if body.settings else None
         settings_seed = build_dataset_settings_seed(current_user, request_overrides)
+        # Which engine (ADR-078): live URL sources reach v2 only on an
+        # explicit ask (request or AI Settings pin) — the deployment default
+        # leaves them on legacy, because the v2 sync skips binary files,
+        # frontmatter dates and author chunks. The seed then carries the
+        # decided engine, which the v2 branch below keys on.
+        decision = _decide_engine_or_422(
+            UPLOAD_LIVE_URL,
+            request_overrides,
+            settings_seed,
+            label=f"create_live_url_dataset[{body.source_type}]",
+        )
+        settings_seed = apply_engine_decision(settings_seed, decision)
         # Decide the embedding pair before the row exists (stamped into a
         # v2 seed; the deployment pair validated for the legacy engine).
-        _decide_embedding_pair_or_422(
-            settings_seed, v2=(settings_seed or {}).get("engine") == "v2"
-        )
+        _decide_embedding_pair_or_422(settings_seed, v2=decision.is_v2)
         ds = DatasetTable().create_record(
             session,
             name=body.name,
@@ -5882,15 +6023,25 @@ async def download_live_folder_file(
             if not current_user or str(current_user.id) != dataset.owner_id:
                 raise HTTPException(status_code=403, detail="Access denied")
 
+        # Check if it's a live folder dataset with local file
+        if dataset.data_type != "live_folder":
+            raise HTTPException(status_code=400, detail="File serving only available for live folder datasets")
+
+        import serving_v2
+
+        if serving_v2.is_v2_dataset(dataset):
+            link = serving_v2.get_item_link(session, dataset_id, object_id)
+            if not link:
+                raise HTTPException(status_code=404, detail="File not found")
+            if not link.startswith("file://"):
+                raise HTTPException(status_code=404, detail="No local file available")
+            return _serve_local_file_link(link)
+
         # Get the object
         object_table = ObjectTable()
         obj = object_table.get_object_by_id_short(session, object_id)
         if not obj or obj.dataset_id != dataset_id:
             raise HTTPException(status_code=404, detail="File not found")
-
-        # Check if it's a live folder dataset with local file
-        if dataset.data_type != "live_folder":
-            raise HTTPException(status_code=400, detail="File serving only available for live folder datasets")
 
         if not obj.link or not obj.link.startswith("file://"):
             raise HTTPException(status_code=404, detail="No local file available")
@@ -6780,6 +6931,18 @@ def serve_thumbnail_image(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+def _serve_local_file_link(link: str):
+    """FileResponse for a ``file://`` item link (live folder sources)."""
+    import mimetypes
+    import os.path
+
+    file_path = link[7:]
+    if not os.path.isfile(file_path):
+        raise HTTPException(status_code=404, detail="File not found on disk")
+    content_type, _ = mimetypes.guess_type(file_path)
+    return FileResponse(file_path, media_type=content_type or "application/octet-stream")
+
+
 @app.get("/dataset/{dataset_id}/content/{object_id}")
 def serve_object_content(
     dataset_id: int,
@@ -6797,6 +6960,24 @@ def serve_object_content(
         if not dataset.public:
             if not current_user or str(current_user.id) != dataset.owner_id:
                 raise HTTPException(status_code=403, detail="Access denied")
+
+        import serving_v2
+
+        if serving_v2.is_v2_dataset(dataset):
+            # v2 items carry their source link: a URL (redirect) or, for a
+            # locally watched folder, a file:// path (served from disk).
+            link = serving_v2.get_item_link(session, dataset_id, object_id)
+            if not link:
+                raise HTTPException(status_code=404, detail="Object not found")
+            if link.startswith("file://"):
+                return _serve_local_file_link(link)
+            from urllib.parse import urlparse
+
+            if urlparse(link).scheme in ("http", "https"):
+                from starlette.responses import RedirectResponse
+
+                return RedirectResponse(url=link)
+            raise HTTPException(status_code=404, detail="No content file available for this item")
 
         object_table = ObjectTable()
         obj = object_table.get_object_by_id_short(session, object_id)
@@ -6927,6 +7108,9 @@ def get_system_settings_endpoint(
         "concept_seeding_count": _ss.get("concept_seeding_count", 3),
         "concept_k_values": _ss.get("concept_k_values", [-1, 0, 2, 5]),
         "concept_exemplar_count": _ss.get("concept_exemplar_count", 30),
+        # ADR-078: the engine NEW datasets are created on (doors at parity
+        # only; see shared/engine_routing.py). AI Settings → env → legacy.
+        "default_engine": get_default_engine(_ss),
     }
 
     # Include masked API keys for any hosted providers
@@ -6960,6 +7144,7 @@ def get_system_settings_endpoint(
         "image_embedding_method": "db" if _ss.get("image_embedding_method") else "env",
         "clustering_methods": "db" if _ss.get("clustering_methods") else "env",
         "topic_methods": "db" if _ss.get("topic_methods") else "env",
+        "default_engine": "db" if _ss.get("default_engine") else "env",
     }
 
     # Surface provider/model incompatibilities (e.g. a claude-* model resolved
@@ -7003,10 +7188,27 @@ def update_system_settings_endpoint(
         # Latent manipulation / concept seeding
         "concept_seeding_enabled", "concept_seeding_count",
         "concept_k_values", "concept_exemplar_count",
+        # ADR-078: deployment default engine for new datasets
+        "default_engine",
     }
 
     # Only accept known keys
     updates = {k: v for k, v in body.items() if k in ALLOWED_KEYS}
+
+    # The default engine is an enum; refuse anything else before it is
+    # stored (a typo must not read as "legacy" by accident). "" / None
+    # clear the key so the environment variable applies again.
+    if "default_engine" in updates and updates["default_engine"] not in ("", None):
+        engine = normalize_engine(updates["default_engine"])
+        if engine is None:
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "detail": "default_engine must be 'legacy' or 'v2'",
+                    "errors": ["default_engine must be 'legacy' or 'v2'"],
+                },
+            )
+        updates["default_engine"] = engine
 
     row = session.query(SystemSettings).filter(SystemSettings.id == 1).first()
     if row is None:

@@ -193,6 +193,7 @@ services:
       - PROCESSING_SERVER_URL=http://processing-server:8766
       # Branded app this deployment is (ADR-074): platform | mirror | filescape
       - LATENTLAB_APP=${LATENTLAB_APP:-platform}
+      - LATENTLAB_DEFAULT_ENGINE=${LATENTLAB_DEFAULT_ENGINE:-legacy}
       - FILESCAPE_DMG_URL=${FILESCAPE_DMG_URL:-}
       - MIRROR_SAMPLE_DATASET_SLUG=${MIRROR_SAMPLE_DATASET_SLUG:-}
 

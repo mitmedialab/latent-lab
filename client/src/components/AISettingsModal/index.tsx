@@ -126,6 +126,9 @@ interface SettingsState {
     // Latent manipulation / concept seeding
     concept_seeding_enabled: boolean;
     concept_seeding_count: number;
+    // ADR-078: the engine NEW datasets are created on (deployment tier
+    // only — the per-user tier has no such key; its schema forbids it).
+    default_engine: 'legacy' | 'v2';
 }
 
 const DEFAULT_STATE: SettingsState = {
@@ -156,6 +159,7 @@ const DEFAULT_STATE: SettingsState = {
     topdown_sample_size: 10,
     concept_seeding_enabled: false,
     concept_seeding_count: 3,
+    default_engine: 'legacy',
 };
 
 /** Ensure `current` is in the list; if not, prepend it. */
@@ -282,6 +286,7 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                         topdown_sample_size: data.topdown_sample_size ?? 10,
                         concept_seeding_enabled: data.concept_seeding_enabled ?? false,
                         concept_seeding_count: data.concept_seeding_count ?? 3,
+                        default_engine: data.default_engine === 'v2' ? 'v2' : 'legacy',
                     });
                 }
             } catch (e) {
@@ -453,6 +458,12 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                 if (dirtyFields.has(key)) {
                     body[key] = settings[key];
                 }
+            }
+            // Deployment tier only: PATCH /v1/auth/me/settings validates
+            // against PipelineSettings (extra='forbid'), which has no
+            // default_engine key, so the user tier must never send it.
+            if (mode === 'admin' && dirtyFields.has('default_engine')) {
+                body.default_engine = settings.default_engine;
             }
             if (resetEmbeddingPair && mode === 'user') {
                 // null deletes the key from the user tier (see the PATCH
@@ -1416,6 +1427,39 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                         </div>
                     )}
                 </div>
+
+                {/* ADR-078: default engine for new datasets (deployment tier only) */}
+                {mode === 'admin' && (
+                    <>
+                        <hr className={styles.divider} />
+                        <div className={styles.section}>
+                            <div className={styles.sectionLabel}>Processing Engine</div>
+                            <div className={styles.fieldRow}>
+                                <label className={styles.fieldLabel}>Default engine for new datasets</label>
+                                <select
+                                    className={styles.select}
+                                    value={settings.default_engine}
+                                    onChange={(e) =>
+                                        update({
+                                            default_engine: e.target.value === 'v2' ? 'v2' : 'legacy',
+                                        })
+                                    }
+                                >
+                                    <option value="legacy">Legacy pipeline (default)</option>
+                                    <option value="v2">v2 engine</option>
+                                </select>
+                                <span className={styles.fieldHint}>
+                                    Applies to CSV / Google Sheets uploads and partner push
+                                    streams; folder uploads, live folders, live URL sources and
+                                    Algorithmic Mirror uploads stay on the legacy pipeline until
+                                    their v2 lanes reach parity. v2 datasets do not yet have
+                                    cluster colours, thumbnails, the chat agent, concept
+                                    projections or the Organized Grid.
+                                </span>
+                            </div>
+                        </div>
+                    </>
+                )}
 
                 {/* API Keys Section */}
                 {(needsOpenAIKey || needsAnthropicKey || needsAzureConfig || needsCohereKey || needsHuggingFaceKey) && (

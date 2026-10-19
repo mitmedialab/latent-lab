@@ -1,0 +1,564 @@
+"""Viewer parity for v2-engine datasets (ADR-078 follow-up, phases A–B):
+the dataset-page and home-screen endpoints that used to read only legacy
+tables, exercised against the REAL app on pgvector Postgres with a v2
+dataset built by the real queue (fake embedder, fake cluster labeller).
+
+- ``GET /dataset`` counts v2 items (``num_objects`` was 0 for every v2 tile);
+- ``GET /dataset/{id}/progress`` answers from the job table: stage ladder
+  while building, "Complete" at the end, the root failure on error, and a
+  loud "waiting for a job worker" when nothing is queued or running;
+- ``GET /dataset/{id}/search`` (the search bar) places the query in the
+  promoted layout with the projection model, k-NN fallback included, and
+  no longer 404s with "No primary reducer";
+- ``GET /dataset/{id}/cluster-labels`` serves the topic set's membership
+  as cluster labels (wire ids, inverted hierarchy levels, echoed method)
+  and ``/data`` rows carry matching ``cluster`` / ``*_cluster_topic`` fields,
+  so the clustering views colour and list v2 points;
+- ``GET /dataset/{id}/metadata`` (the id route) has the slug route's v2 branch;
+- ``POST /dataset/{id}/summarize`` reads chunk text by wire id;
+- ``GET /dataset/{id}/object-embeddings`` serves primary-space vectors;
+- ``GET /dataset/{id}/content/{wire_id}`` redirects to the item link or
+  serves a ``file://`` link from disk.
+
+ACL is checked on every new branch. Same harness as test_app_server_auth
+(own scratch database). Skips without TEST_DATABASE_URL.
+"""
+
+from __future__ import annotations
+
+import datetime
+import importlib
+import os
+import sys
+import types
+
+import pytest
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
+
+pytest.importorskip("fastapi")
+pytest.importorskip("sqlalchemy")
+pytest.importorskip("pgvector")
+pytest.importorskip("numpy")
+
+TEST_DB_URL = os.getenv("TEST_DATABASE_URL")
+pytestmark = pytest.mark.skipif(
+    not TEST_DB_URL, reason="TEST_DATABASE_URL not set (needs pgvector Postgres)"
+)
+SCRATCH_DB = "latentlab_v2_viewer_test"
+AUTH_SECRET = os.environ.setdefault(
+    "AUTH_SECRET", "viewer-suite-secret-0123456789abcdef0123456789abcdef"
+)
+
+
+def _scratch_url():
+    base, _, _db = (TEST_DB_URL or "").rpartition("/")
+    return f"{base}/{SCRATCH_DB}"
+
+
+class _Anything:
+    def __init__(self, *a, **k):
+        pass
+
+    def __call__(self, *a, **k):
+        return _Anything()
+
+    def __getattr__(self, item):
+        return _Anything()
+
+
+def _permissive_module(name):
+    mod = types.ModuleType(name)
+    mod.__getattr__ = lambda item: _Anything()  # PEP 562
+    return mod
+
+
+_STUB_NAMES = [
+    "torch", "torch.nn", "torch.nn.functional", "transformers", "PIL", "PIL.Image",
+    "playwright", "playwright.async_api", "lap", "notion_client",
+]
+
+
+def _install_stubs():
+    for name in _STUB_NAMES:
+        if name not in sys.modules:
+            sys.modules[name] = _permissive_module(name)
+    sys.modules["torch"].nn = sys.modules["torch.nn"]
+    sys.modules["torch.nn"].functional = sys.modules["torch.nn.functional"]
+    sys.modules["PIL"].Image = sys.modules["PIL.Image"]
+    sys.modules["torch"].Tensor = type("Tensor", (), {})
+    sys.modules["torch"].__version__ = "0.0.0-stub"
+
+
+def _mint_session_jwt(user_id: int, email: str) -> str:
+    import jwt as pyjwt
+
+    return pyjwt.encode(
+        {
+            "sub": str(user_id),
+            "email": email,
+            "name": email.split("@")[0],
+            "exp": datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=1),
+        },
+        AUTH_SECRET,
+        algorithm="HS256",
+    )
+
+
+def _h(world, who):
+    return {"Authorization": f"Bearer {_mint_session_jwt(world[who]['id'], world[who]['email'])}"}
+
+
+# Six rows in two obvious groups (the fake embedder puts "space" rows and
+# "kitchen" rows far apart), so k-means with k=2 splits them cleanly.
+CSV = (
+    "Title,Description,Link,Team\n"
+    "Orbit,Satellites and rockets in low earth orbit around the planet,https://x/1,4\n"
+    "Lander,Rockets landing on the moon and mars with new engines,https://x/2,7\n"
+    "Probe,Deep space probes and satellites exploring the outer planets,https://x/3,4\n"
+    "Bread,Baking sourdough bread in a home kitchen oven every weekend,https://x/4,2\n"
+    "Soup,Simmering vegetable soup and stock in the kitchen all afternoon,https://x/5,2\n"
+    "Cake,Kitchen tips for baking a layered chocolate cake with frosting,https://x/6,3\n"
+)
+SPACE_WORDS = ("orbit", "rocket", "satellite", "moon", "mars", "space", "planet", "probe")
+KITCHEN_WORDS = ("kitchen", "baking", "bread", "soup", "cake", "oven", "stock", "frosting")
+
+
+def _fake_embed(space, texts):
+    out = []
+    for t in texts:
+        low = t.lower()
+        a = sum(low.count(w) for w in SPACE_WORDS)
+        b = sum(low.count(w) for w in KITCHEN_WORDS)
+        out.append([float(a), float(b), float(len(low) % 5) / 10.0])
+    return out
+
+
+def _fake_label(samples):
+    titles = sorted(s["title"] for s in samples)
+    return "cluster:" + "+".join(titles)
+
+
+@pytest.fixture(scope="module")
+def world():
+    import sqlalchemy as sa
+    from sqlalchemy.orm import sessionmaker
+
+    admin = sa.create_engine(TEST_DB_URL, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"'))
+        conn.execute(sa.text(f'CREATE DATABASE "{SCRATCH_DB}"'))
+    admin.dispose()
+
+    from urllib.parse import urlparse
+
+    parsed = urlparse((TEST_DB_URL or "").replace("postgresql+pg8000", "postgresql"))
+    os.environ.update(
+        {
+            "DB_LOCAL": "true",
+            "DB_HOST": parsed.hostname or "localhost",
+            "DB_PORT": str(parsed.port or 5432),
+            "DB_USER": parsed.username or "postgres",
+            "DB_PASSWORD": parsed.password or "",
+            "DB_NAME": SCRATCH_DB,
+            "OBJECT_STORAGE_TYPE": "minio",
+            "STORAGE_HOST": "localhost:59999",
+            "MINIO_ROOT_USER": "x",
+            "MINIO_ROOT_PASSWORD": "x",
+            "EMBEDDING_PROVIDER": "openai",
+            "EMBEDDING_MODEL": "fake-embed-model",
+            "OPENAI_API_KEY": "sk-test-not-real",
+            "LATENTLAB_APP": "platform",
+        }
+    )
+    os.environ.pop("LATENTLAB_DEFAULT_ENGINE", None)
+    scratch = sa.create_engine(_scratch_url())
+    with scratch.begin() as conn:
+        conn.execute(sa.text("CREATE EXTENSION IF NOT EXISTS vector"))
+
+    _install_stubs()
+    from tests.conftest import evict_pathless_shared_stubs
+
+    evict_pathless_shared_stubs()
+    import shared.database.database as legacy_db
+    from shared.database.database import Base
+    from shared.database.v2.models import V2Base
+
+    Base.metadata.create_all(scratch)
+    V2Base.metadata.create_all(scratch)
+    S = sessionmaker(bind=scratch, expire_on_commit=False)
+    old_session_local = legacy_db.SessionLocal
+    legacy_db.SessionLocal = S
+
+    def _is_helper_ns(mod):
+        return (
+            mod == "utils" or mod.startswith("utils.")
+            or mod == "format" or mod.startswith("format.")
+        )
+
+    saved_sys_path = list(sys.path)
+    saved_helper_modules = {m: sys.modules[m] for m in list(sys.modules) if _is_helper_ns(m)}
+    for mod in saved_helper_modules:
+        del sys.modules[mod]
+    sys.path = [p for p in sys.path if "processing_server" not in p]
+    sys.path.insert(0, os.path.join(REPO, "app_server"))
+    main = importlib.import_module("main")
+
+    from fastapi.testclient import TestClient
+
+    client = TestClient(main.app, raise_server_exceptions=False)
+
+    # Storage is never contacted: raw-batch retention is best-effort and
+    # logs on failure, but keep the test log quiet and deterministic.
+    from shared.ingest import raw_batches
+
+    raw_batches.persist_raw_batch = lambda session, source, deliveries: None
+    main.upload_csv = lambda csv_string, name: True
+
+    from shared.database.models.auth import User
+
+    with S() as s:
+        u1 = User(email="owner@example.com", settings={})
+        u2 = User(email="stranger@example.com", settings={})
+        s.add_all([u1, u2])
+        s.commit()
+        ctx = {
+            "S": S,
+            "client": client,
+            "main": main,
+            "u1": {"id": u1.id, "email": u1.email},
+            "u2": {"id": u2.id, "email": u2.email},
+        }
+    yield ctx
+
+    legacy_db.SessionLocal = old_session_local
+    sys.path[:] = saved_sys_path
+    for mod in [m for m in list(sys.modules) if _is_helper_ns(m)]:
+        del sys.modules[mod]
+    sys.modules.update(saved_helper_modules)
+    scratch.dispose()
+    admin = sa.create_engine(TEST_DB_URL, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(
+            sa.text(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                f"WHERE datname = '{SCRATCH_DB}' AND pid <> pg_backend_pid()"
+            )
+        )
+        conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{SCRATCH_DB}"'))
+    admin.dispose()
+
+
+@pytest.fixture(scope="module")
+def mp():
+    """A module-scoped monkeypatch (the fake embedder + labeller must stay
+    in place for every test that re-embeds a query)."""
+    from _pytest.monkeypatch import MonkeyPatch
+
+    m = MonkeyPatch()
+    yield m
+    m.undo()
+
+
+@pytest.fixture(scope="module")
+def ds(world, mp):
+    """One v2 dataset, fully built by the real queue: items, chunks,
+    embeddings, PCA layout, a top-down topic set with two clusters."""
+    from shared.analysis import topics_top_down
+    from shared.ingest import drain_queue_sync, steps
+
+    mp.setattr(steps, "_embed_texts", _fake_embed)
+    mp.setattr(topics_top_down, "_llm_label_cluster", _fake_label)
+    body = {
+        "name": "v2 viewer", "slug": "v2-viewer", "description": "projects", "public": False,
+        "topics": [], "csv_string": CSV,
+        "field_map": {"title": "Title", "text": "Description", "link": "Link"},
+        "settings": {"engine": "v2", "topic_mode": "top_down"},
+    }
+    r = world["client"].post("/upload/sheet", json=body, headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    drain_queue_sync(world["S"])
+    from shared.database.database import Dataset
+
+    with world["S"]() as s:
+        row = s.query(Dataset).filter(Dataset.slug == "v2-viewer").one()
+        assert row.status == "complete", row.status
+        return {"id": row.id, "slug": row.slug}
+
+
+def _rows(world, ds):
+    r = world["client"].get(f"/dataset/slug/{ds['slug']}/data", headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Home screen: counts + progress
+# ─────────────────────────────────────────────────────────────────────
+
+def test_dataset_list_counts_v2_items(world, ds):
+    r = world["client"].get("/dataset", headers=_h(world, "u1"))
+    assert r.status_code == 200
+    row = next(d for d in r.json() if d["id"] == ds["id"])
+    assert row["num_objects"] == 6
+
+
+def test_progress_complete_dataset(world, ds):
+    r = world["client"].get(f"/dataset/{ds['id']}/progress", headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["engine"] == "v2"
+    assert body["step"] == body["total_steps"] and body["progress"] == 100
+    assert body["message"] == "Complete"
+    assert body["jobs"]["done"] > 0 and body["jobs"]["failed"] == 0
+
+
+def test_progress_while_building_and_when_no_worker(world, mp):
+    """A second dataset that is NOT drained: the tile reads the first stage
+    with queued work; with its jobs gone it says a worker is missing."""
+    from shared.database.database import Dataset
+    from shared.database.v2.models import Job
+    from shared.ingest import steps
+
+    mp.setattr(steps, "_embed_texts", _fake_embed)
+    body = {
+        "name": "v2 building", "slug": "v2-building", "description": "d", "public": False,
+        "topics": [], "csv_string": CSV,
+        "field_map": {"title": "Title", "text": "Description", "link": "Link"},
+        "settings": {"engine": "v2", "topic_mode": "top_down"},
+    }
+    r = world["client"].post("/upload/sheet", json=body, headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    with world["S"]() as s:
+        did = s.query(Dataset).filter(Dataset.slug == "v2-building").one().id
+
+    p = world["client"].get(f"/dataset/{did}/progress", headers=_h(world, "u1")).json()
+    assert p["engine"] == "v2" and p["step"] == 2 and p["total_steps"] == 8
+    assert p["message"].startswith("Preparing · 0/6 items")
+    assert p["progress"] == 0 and p["jobs"]["queued"] > 0
+
+    # No jobs at all while 'processing' → the one state a person must fix.
+    with world["S"]() as s:
+        s.query(Job).filter(Job.dataset_id == did).delete(synchronize_session=False)
+        s.commit()
+    p = world["client"].get(f"/dataset/{did}/progress", headers=_h(world, "u1")).json()
+    assert p["step"] == 0 and "job worker" in p["message"]
+
+    # Error: the root failure is named.
+    with world["S"]() as s:
+        s.add(Job(dataset_id=did, kind="embed", key="k-fail", state="failed",
+                  error="provider said no", payload={}))
+        s.query(Dataset).filter(Dataset.id == did).update({"status": "error"})
+        s.commit()
+    p = world["client"].get(f"/dataset/{did}/progress", headers=_h(world, "u1")).json()
+    assert p["message"] == "Processing failed in embed: provider said no"
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Search bar
+# ─────────────────────────────────────────────────────────────────────
+
+def test_search_bar_places_the_query_in_the_layout(world, ds):
+    c = world["client"]
+    rows = _rows(world, ds)
+    bounds = c.get(f"/dataset/slug/{ds['slug']}/data/bounds", headers=_h(world, "u1")).json()
+    r = c.get(f"/dataset/{ds['id']}/search?query=rockets+in+orbit", headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    xy = r.json()
+    assert isinstance(xy, list) and len(xy) == 2 and all(isinstance(v, float) for v in xy)
+    # A space query lands nearer the space rows than the kitchen rows.
+    space = [row for row in rows if row["title"] in ("Orbit", "Lander", "Probe")]
+    kitchen = [row for row in rows if row["title"] not in ("Orbit", "Lander", "Probe")]
+
+    def _dist(a, b):
+        return ((a[0] - b["x"]) ** 2 + (a[1] - b["y"]) ** 2) ** 0.5
+
+    assert min(_dist(xy, p) for p in space) < min(_dist(xy, p) for p in kitchen)
+    assert bounds["total"] == 6
+    # ACL on the new branch.
+    assert c.get(f"/dataset/{ds['id']}/search?query=x").status_code == 401
+    assert c.get(f"/dataset/{ds['id']}/search?query=x", headers=_h(world, "u2")).status_code == 403
+
+
+def test_search_bar_knn_fallback_when_the_model_cannot_place(world, ds):
+    from shared.database.v2.models import Projection
+
+    with world["S"]() as s:
+        proj = (
+            s.query(Projection)
+            .filter(Projection.dataset_id == ds["id"], Projection.state == "promoted")
+            .one()
+        )
+        original = proj.method
+        proj.method = "mystery"
+        s.commit()
+    try:
+        r = world["client"].get(
+            f"/dataset/{ds['id']}/search?query=chocolate+cake", headers=_h(world, "u1")
+        )
+        assert r.status_code == 200, r.text
+        xy = r.json()
+        assert isinstance(xy, list) and len(xy) == 2
+        rows = _rows(world, ds)
+        kitchen = [row for row in rows if row["title"] in ("Bread", "Soup", "Cake")]
+        space = [row for row in rows if row["title"] not in ("Bread", "Soup", "Cake")]
+
+        def _dist(a, b):
+            return ((a[0] - b["x"]) ** 2 + (a[1] - b["y"]) ** 2) ** 0.5
+
+        # The softmax-weighted k-NN average (the legacy rule, k=10 over all
+        # six items) leans towards the kitchen rows for a kitchen query.
+        assert min(_dist(xy, p) for p in kitchen) < min(_dist(xy, p) for p in space)
+    finally:
+        with world["S"]() as s:
+            s.query(Projection).filter(Projection.id == proj.id).update({"method": original})
+            s.commit()
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Clusters: labels + point fields
+# ─────────────────────────────────────────────────────────────────────
+
+def test_cluster_labels_and_point_fields_agree(world, ds):
+    c = world["client"]
+    r = c.get(f"/dataset/{ds['id']}/cluster-labels?method=hdbscan", headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    labels = r.json()
+    assert len(labels) == 2
+    from serving_v2 import V2_ID_OFFSET
+
+    assert {l["clustering_method"] for l in labels} == {"hdbscan"}
+    assert {l["hierarchy_level"] for l in labels} == {0}
+    assert sorted(l["cluster_id"] for l in labels) == [0, 1]
+    assert all(l["id"] >= V2_ID_OFFSET for l in labels)
+    assert all(l["label"].startswith("cluster:") for l in labels)
+    assert all(l["centroid_x"] is not None for l in labels)
+    members = {l["label"]: set(l["member_object_ids"]) for l in labels}
+    all_members = set().union(*members.values())
+    assert len(all_members) == 6 and all(m >= V2_ID_OFFSET for m in all_members)
+    assert {l["member_count"] for l in labels} == {3}
+
+    rows = _rows(world, ds)
+    for row in rows:
+        assert row["cluster_topic"] in members
+        assert row["id"] in members[row["cluster_topic"]]
+        assert row["hdbscan_cluster_topic"] == row["cluster_topic"]
+        assert row["kmeans_cluster_topic"] == row["cluster_topic"]
+        assert isinstance(row["cluster"], int) and row["hdbscan_cluster"] == row["cluster"]
+    by_label = {}
+    for row in rows:
+        by_label.setdefault(row["cluster_topic"], set()).add(row["title"])
+    assert {frozenset(v) for v in by_label.values()} == {
+        frozenset({"Orbit", "Lander", "Probe"}), frozenset({"Bread", "Soup", "Cake"}),
+    }
+
+    # The method is echoed, a reducer scope has nothing to answer, level filters apply.
+    assert {l["clustering_method"] for l in c.get(
+        f"/dataset/{ds['id']}/cluster-labels?method=kmeans", headers=_h(world, "u1")
+    ).json()} == {"kmeans"}
+    assert c.get(f"/dataset/{ds['id']}/cluster-labels?reducer_id=9", headers=_h(world, "u1")).json() == []
+    assert c.get(f"/dataset/{ds['id']}/cluster-labels?level=3", headers=_h(world, "u1")).json() == []
+    assert c.get(f"/dataset/{ds['id']}/cluster-labels").status_code == 401
+
+
+def test_bounds_overview_carries_cluster_records(world, ds):
+    """First-paint placeholders colour like their real points."""
+    c = world["client"]
+    b = c.get(f"/dataset/slug/{ds['slug']}/data/bounds", headers=_h(world, "u1")).json()
+    rows = {row["id"]: row for row in _rows(world, ds)}
+    assert len(b["overview"]) == 6 and len(b["overview_clusters"]) == 2
+    for wire_id, x, y, ci in b["overview"]:
+        record = b["overview_clusters"][ci]
+        assert record["cluster_topic"] == rows[wire_id]["cluster_topic"]
+        assert record["cluster"] == rows[wire_id]["cluster"]
+        assert (x, y) == (rows[wire_id]["x"], rows[wire_id]["y"])
+    # Overview order is the /data stream order (unit id), so offset paging pairs with it.
+    assert [p[0] for p in b["overview"]] == [row["id"] for row in _rows(world, ds)]
+
+
+def test_paged_data_keeps_cluster_fields(world, ds):
+    c = world["client"]
+    page = c.get(f"/dataset/slug/{ds['slug']}/data?limit=2&offset=2", headers=_h(world, "u1")).json()
+    assert len(page) == 2 and all(row["cluster_topic"] for row in page)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Metadata (id route), summarize, embeddings, content
+# ─────────────────────────────────────────────────────────────────────
+
+def test_metadata_id_route_matches_slug_route(world, ds):
+    c = world["client"]
+    by_id = c.get(f"/dataset/{ds['id']}/metadata", headers=_h(world, "u1"))
+    by_slug = c.get(f"/dataset/slug/{ds['slug']}/metadata", headers=_h(world, "u1"))
+    assert by_id.status_code == 200 and by_slug.status_code == 200
+    assert by_id.json() == by_slug.json()
+    names = {f["name"] for f in by_id.json()}
+    assert "Team" in names
+    summary = c.get(f"/dataset/{ds['id']}/metadata?fields=summary", headers=_h(world, "u1")).json()
+    team = next(f for f in summary if f["name"] == "Team")
+    assert team["is_numeric"] and team["values"] == [] and team["count"] == 6
+    assert c.get(f"/dataset/{ds['id']}/metadata").status_code == 401
+
+
+def test_summarize_reads_chunk_text_by_wire_id(world, ds):
+    main = world["main"]
+    rows = _rows(world, ds)
+    ids = [row["id"] for row in rows if row["title"] in ("Orbit", "Bread")]
+    seen = {}
+
+    def _fake_chat(model, messages, **kwargs):
+        seen["texts"] = messages[1]["content"]
+        return "One sentence."
+
+    original = main.get_chat_completion_response
+    main.get_chat_completion_response = _fake_chat
+    try:
+        r = world["client"].post(
+            f"/dataset/{ds['id']}/summarize", json={"ids": ids}, headers=_h(world, "u1")
+        )
+        assert r.status_code == 200, r.text
+        assert "low earth orbit" in seen["texts"] and "sourdough" in seen["texts"]
+        r = world["client"].post(
+            f"/dataset/{ds['id']}/summarize", json={"ids": [10**12 + 999999]}, headers=_h(world, "u1")
+        )
+        assert r.status_code == 404
+        assert world["client"].post(f"/dataset/{ds['id']}/summarize", json={"ids": ids}).status_code == 401
+    finally:
+        main.get_chat_completion_response = original
+
+
+def test_object_embeddings_serve_primary_space_vectors(world, ds):
+    rows = _rows(world, ds)
+    ids = [row["id"] for row in rows[:3]]
+    r = world["client"].get(
+        f"/dataset/{ds['id']}/object-embeddings?object_ids={','.join(map(str, ids))}",
+        headers=_h(world, "u1"),
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert {b["object_id"] for b in body} == set(ids)
+    assert all(len(b["embedding"]) == 3 for b in body)
+
+
+def test_content_redirects_to_link_or_serves_local_file(world, ds, tmp_path):
+    from shared.database.v2.models import Item
+
+    c = world["client"]
+    rows = _rows(world, ds)
+    orbit = next(row for row in rows if row["title"] == "Orbit")
+    r = c.get(f"/dataset/{ds['id']}/content/{orbit['id']}", headers=_h(world, "u1"), follow_redirects=False)
+    assert r.status_code in (302, 307), r.text
+    assert r.headers["location"] == "https://x/1"
+
+    local = tmp_path / "note.txt"
+    local.write_text("hello from disk")
+    bread = next(row for row in rows if row["title"] == "Bread")
+    with world["S"]() as s:
+        s.query(Item).filter(Item.id == bread["id"] - 10**12).update({"link": f"file://{local}"})
+        s.commit()
+    r = c.get(f"/dataset/{ds['id']}/content/{bread['id']}", headers=_h(world, "u1"))
+    assert r.status_code == 200 and r.text == "hello from disk"
+    assert c.get(f"/dataset/{ds['id']}/content/{10**12 + 424242}", headers=_h(world, "u1")).status_code == 404
+    assert c.get(f"/dataset/{ds['id']}/content/{orbit['id']}").status_code == 403
