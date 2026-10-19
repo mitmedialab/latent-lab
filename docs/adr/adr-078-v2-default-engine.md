@@ -1,6 +1,9 @@
 # ADR-078: A deployment-level default engine, routed per door by parity
 
-**Status:** Proposed (draft — not yet reviewed by the owner)
+**Status:** Proposed (draft — not yet reviewed by the owner). The built-in
+default is `v2` since phase P (see *Implementation status*); a deployment
+keeps the 12-step pipeline for new datasets with
+`LATENTLAB_DEFAULT_ENGINE=legacy` or the admin AI Settings.
 **Date:** 2026-10-18
 **Builds on:** ADR-068..072 (the v2 engine), ADR-073 (Generate), ADR-056
 (settings tiers), ADR-058 (author chunking), ADR-064 (frontmatter dates),
@@ -150,14 +153,15 @@ v2 counterpart.
    request settings.engine  >  user / tenant AI Settings engine
      >  deployment default:  AI Settings default_engine
                             →  LATENTLAB_DEFAULT_ENGINE
-                            →  legacy
+                            →  v2   (built-in; legacy before phase P)
    ```
 
    `get_default_engine()` reads the stored `default_engine` through
    `get_system_settings()` (30 s TTL cache, same as the provider knobs),
-   then the environment variable, then the built-in `legacy`. An
+   then the environment variable, then the built-in default — `v2` since
+   phase P, after the parity phases below closed the viewer gaps. An
    unrecognised value at either tier is logged and skipped; it never
-   reads as v2.
+   reads as v2 on its own.
 
 2. **The default moves a door only when that door is at ingest parity.**
    `DOOR_V2_SUPPORT` holds one row per door from `shared/app_registry.py`
@@ -246,19 +250,26 @@ v2 counterpart.
 
 ## What the owner must decide
 
-1. **Whether to flip the default now.** With phases A–E in, a v2 CSV
-   dataset opens with its search bar, chat agent, cluster colours and
-   labels, thumbnails, a correct home tile and a working `/append`.
-   Recommendation: flip `LATENTLAB_DEFAULT_ENGINE=v2` on the dev stack
-   first and watch one real upload end to end (job workers draining, the
-   tile's progress ladder, the map), then production. What a viewer still
-   loses on v2 is listed in (2).
-2. **Whether the remaining legacy-only features gate the flip**, each
-   engine-wide and independent of this ADR: concept projections and
-   synthetic ideas (need a v2 variant-projection story), the Convergence
-   Lens (needs a shared layout for two datasets; overlays now have one on
-   a v2 base, so this is the next natural step), and v2 overlays on a
-   legacy base.
+1. **Whether to keep the built-in default at `v2`** (phase P flipped it,
+   with every viewer feature of the audit at parity — phases A–O). The
+   switch is one line per deployment: `LATENTLAB_DEFAULT_ENGINE=legacy`
+   (the compose files pass it through, defaulting to `v2`) or the admin
+   AI Settings "Processing Engine" select. Precondition for v2: a job
+   worker — every Docker stack starts one (`LATENTLAB_JOB_WORKERS`
+   defaults to 1) and the Electron launcher forces one; the home tile
+   says "waiting for a job worker" when none runs. Existing datasets are
+   unaffected: the engine is decided once, at creation, and stored on the
+   row, so legacy datasets keep processing, serving and reprocessing on
+   the 12-step pipeline, and the two engines mix on one map (overlays and
+   the Lens work in every pairing). Recommendation: watch one real upload
+   end to end on the dev stack (job worker draining, the tile's progress
+   ladder, the map, a concept), then production.
+2. **What still differs on v2** (engine-wide, independent of this ADR):
+   the live URL binary / parser lane and the author lane (hence
+   `live-url` stays explicit-only), the Mirror enrichment stages, the
+   folder doors (no v2 lane), and the analysis-plane knobs
+   (`clustering_method`, the HDBSCAN parameters, `projection_method`)
+   that the v2 top-down producer does not read yet (§C).
 3. **Whether live URL sources should follow the default once the binary
    lane and frontmatter dates land**, or stay explicit-only until the
    author lane exists too (the `DOOR_V2_SUPPORT` row is the switch).
@@ -390,9 +401,19 @@ tests in `tests/test_v2_viewer_parity.py`:
 - **Phase O — synthetic ideas on v2 (done).** `POST /dataset/{id}/generate`
   embeds the idea in the frozen space and places it with the promoted
   projection model.
+- **Phase P — the built-in default is `v2` (done).**
+  `BUILTIN_DEFAULT_ENGINE = "v2"` in `shared/engine_routing.py`, the
+  compose files default `LATENTLAB_DEFAULT_ENGINE` to `v2`, the env
+  templates and the admin select say so. The routing itself is
+  unchanged: the default still moves only `sheet`, `tenant-push` and
+  `generate`; `live-url` stays explicit-only and the doors without a lane
+  stay on legacy with the reason logged. `LATENTLAB_DEFAULT_ENGINE=legacy`
+  (or the AI Settings) restores the previous behaviour byte for byte —
+  `tests/test_default_engine.py::test_env_legacy_is_the_one_line_opt_out`,
+  `tests/test_default_engine_doors.py` (the knob unset / `legacy` / `v2`
+  matrix at every door).
 - **Still legacy-only** — the live URL binary / parser lane and the
   author lane; the Mirror enrichment stages as v2 job kinds; the folder
   and local live-folder doors. `DOOR_V2_SUPPORT` is unchanged by phases
-  A–O: live URL sources stay explicit-only until the binary lane lands,
-  and the doors without a lane stay on legacy.
+  A–P.
 

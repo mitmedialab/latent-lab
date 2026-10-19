@@ -2,12 +2,14 @@
 FastAPI app on SQLite with storage stubbed — the harness of
 ``test_mirror_upload.py``, on a platform build so every door is open.
 
-What it pins, per door, with the knob unset / ``LATENTLAB_DEFAULT_ENGINE=v2``
-/ the homescreen ``default_engine`` setting / an explicit ``settings.engine``
-/ a user-tier AI Settings pin:
+What it pins, per door, with the knob unset (built-in ``v2`` since phase P)
+/ ``LATENTLAB_DEFAULT_ENGINE=legacy`` / ``=v2`` / the homescreen
+``default_engine`` setting / an explicit ``settings.engine`` / a user-tier
+AI Settings pin:
 
-- ``POST /upload/sheet`` follows the default (the v2 front door is called,
-  not the legacy CSV path) and an explicit ``legacy`` still wins; a user-tier
+- ``POST /upload/sheet`` follows the default (the v2 front door is called
+  with the knob unset or ``v2``, the legacy CSV path under ``legacy``) and an
+  explicit ``legacy`` still wins; a user-tier
   ``engine: v2`` now ROUTES to v2 instead of stamping a legacy row that the
   legacy poller would then skip forever;
 - the Algorithmic Mirror merge, which calls ``upload_sheet()`` as a plain
@@ -22,7 +24,8 @@ What it pins, per door, with the knob unset / ``LATENTLAB_DEFAULT_ENGINE=v2``
 - ``GET`` / ``PATCH /system-settings`` publish and store ``default_engine``
   (admin), refusing anything but ``legacy`` / ``v2``.
 
-With the knob unset the legacy rows these doors create carry exactly the
+Under ``LATENTLAB_DEFAULT_ENGINE=legacy`` — and on the doors the default
+leaves on legacy — the legacy rows these doors create carry exactly the
 settings they carried before (no ``engine`` key appears).
 
 The v2 front door itself (``_upload_sheet_v2``) is replaced by a recorder:
@@ -305,16 +308,28 @@ def _post_folder(world, slug, settings_json=None):
 # POST /upload/sheet (CSV + Google Sheets + the SDK / MCP upload_csv tool)
 # ===========================================================================
 
-def test_sheet_knob_unset_is_legacy_and_the_row_is_unchanged(world):
+def test_sheet_knob_unset_takes_the_v2_front_door(world):
+    """The built-in default is v2 (phase P): a plain CSV upload with no
+    knob anywhere goes through the v2 front door."""
     r = _post_sheet(world, "s-unset")
     assert r.status_code == 200, r.text
+    assert [c["slug"] for c in world["v2_calls"]] == ["s-unset"]
+    assert world["v2_calls"][0]["request_overrides"] in (None, {})
+    assert "data/s-unset/converted_data.csv" not in world["blobs"]
+    assert _dataset(world, "s-unset") is None
+
+
+def test_sheet_env_knob_legacy_keeps_the_legacy_door_and_the_row_unchanged(world, monkeypatch):
+    monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "legacy")
+    r = _post_sheet(world, "s-legacy")
+    assert r.status_code == 200, r.text
     assert world["v2_calls"] == []
-    ds = _dataset(world, "s-unset")
+    ds = _dataset(world, "s-legacy")
     assert ds is not None and ds.data_type == "csv"
     # No seed at all (user has no settings): exactly what the door stored
     # before ADR-078 — no `engine` key sneaks in.
     assert not (ds.settings or {}).get("engine")
-    assert "data/s-unset/converted_data.csv" in world["blobs"]
+    assert "data/s-legacy/converted_data.csv" in world["blobs"]
 
 
 def test_sheet_env_knob_v2_takes_the_v2_front_door(world, monkeypatch):
@@ -545,11 +560,11 @@ def test_live_url_user_pin_v2_plus_author_chunking_falls_back_to_legacy(world):
 def test_system_settings_publish_the_default_engine(world, monkeypatch):
     r = world["client"].get("/system-settings")
     assert r.status_code == 200, r.text
-    assert r.json()["default_engine"] == "legacy"
+    assert r.json()["default_engine"] == "v2"  # the built-in default
     assert r.json()["_sources"]["default_engine"] == "env"
 
-    monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "v2")
-    assert world["client"].get("/system-settings").json()["default_engine"] == "v2"
+    monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "legacy")
+    assert world["client"].get("/system-settings").json()["default_engine"] == "legacy"
 
     _system(monkeypatch, default_engine="legacy")
     body = world["client"].get("/system-settings").json()

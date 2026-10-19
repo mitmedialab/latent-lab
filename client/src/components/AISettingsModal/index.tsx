@@ -159,7 +159,7 @@ const DEFAULT_STATE: SettingsState = {
     topdown_sample_size: 10,
     concept_seeding_enabled: false,
     concept_seeding_count: 3,
-    default_engine: 'legacy',
+    default_engine: 'v2',
 };
 
 /** Ensure `current` is in the list; if not, prepend it. */
@@ -286,7 +286,7 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                         topdown_sample_size: data.topdown_sample_size ?? 10,
                         concept_seeding_enabled: data.concept_seeding_enabled ?? false,
                         concept_seeding_count: data.concept_seeding_count ?? 3,
-                        default_engine: data.default_engine === 'v2' ? 'v2' : 'legacy',
+                        default_engine: data.default_engine === 'legacy' ? 'legacy' : 'v2',
                     });
                 }
             } catch (e) {
@@ -1445,16 +1445,16 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                                         })
                                     }
                                 >
-                                    <option value="legacy">Legacy pipeline (default)</option>
-                                    <option value="v2">v2 engine</option>
+                                    <option value="v2">v2 engine (default)</option>
+                                    <option value="legacy">Legacy pipeline</option>
                                 </select>
                                 <span className={styles.fieldHint}>
-                                    Applies to CSV / Google Sheets uploads and partner push
-                                    streams; folder uploads, live folders, live URL sources and
-                                    Algorithmic Mirror uploads stay on the legacy pipeline until
-                                    their v2 lanes reach parity. v2 datasets do not yet have
-                                    cluster colours, thumbnails, the chat agent, concept
-                                    projections or the Organized Grid.
+                                    Applies to new CSV / Google Sheets uploads, partner push
+                                    streams and Generate; folder uploads, live folders, live URL
+                                    sources and Algorithmic Mirror uploads stay on the legacy
+                                    pipeline until their v2 lanes reach parity. Existing datasets
+                                    keep the engine they were built with. The v2 engine needs a
+                                    running job worker.
                                 </span>
                             </div>
                         </div>

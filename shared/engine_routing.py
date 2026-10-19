@@ -56,8 +56,12 @@ DEFAULT_ENGINE_ENV = "LATENTLAB_DEFAULT_ENGINE"
 #: ``system_settings`` key (homescreen AI Settings, admin tier) that
 #: overrides the environment variable.
 DEFAULT_ENGINE_SETTING = "default_engine"
-#: What applies when neither tier says anything.
-BUILTIN_DEFAULT_ENGINE = ENGINE_LEGACY
+#: What applies when neither tier says anything. v2 since the ADR-078
+#: parity phases closed the viewer gaps (A–O); ``LATENTLAB_DEFAULT_ENGINE=
+#: legacy`` or the admin AI Settings keep the 12-step pipeline for new
+#: datasets. Existing datasets are untouched: the engine is decided once,
+#: at creation, and stored on the row.
+BUILTIN_DEFAULT_ENGINE = ENGINE_V2
 
 # ── Door parity levels ───────────────────────────────────────────────
 #: The deployment default routes this door to v2: its v2 lane ingests

@@ -3,8 +3,9 @@
 Pins, without a database or the FastAPI app:
 
 - precedence of the deployment tier: homescreen AI Settings
-  ``default_engine`` → ``LATENTLAB_DEFAULT_ENGINE`` → ``legacy``, with
-  unrecognised values at either tier skipped (never read as v2);
+  ``default_engine`` → ``LATENTLAB_DEFAULT_ENGINE`` → the built-in ``v2``
+  (phase P of ADR-078), with unrecognised values at either tier skipped
+  (never read as v2 — pinned with the built-in forced to legacy);
 - precedence of the tiers above it: an explicit request ``settings.engine``
   beats a user / tenant AI Settings pin beats the deployment default;
 - the per-door parity table: the default moves only the doors at ingest
@@ -17,8 +18,8 @@ Pins, without a database or the FastAPI app:
 - author-level chunking refuses v2 on a live URL dataset (no v2 author
   lane — the same refusal ``make migrate-v2`` makes);
 - ``apply_engine_decision`` never touches a legacy seed that carries no
-  ``engine`` key (knob unset ⇒ legacy datasets' settings are byte-identical
-  to before).
+  ``engine`` key (``LATENTLAB_DEFAULT_ENGINE=legacy`` ⇒ legacy datasets'
+  settings are byte-identical to before the knob existed).
 
 The door-level routing against the real app is ``test_default_engine_doors.py``.
 """
@@ -44,9 +45,20 @@ def er(monkeypatch):
 # ── deployment tier ──────────────────────────────────────────────────
 
 
-def test_builtin_default_is_legacy(er):
+def test_builtin_default_is_v2(er):
+    assert er.get_default_engine(system={}) == "v2"
+    assert er.BUILTIN_DEFAULT_ENGINE == "v2"
+
+
+def test_env_legacy_is_the_one_line_opt_out(er, monkeypatch):
+    monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "legacy")
     assert er.get_default_engine(system={}) == "legacy"
-    assert er.BUILTIN_DEFAULT_ENGINE == "legacy"
+    for door in ("sheet", "tenant-push", "generate", "live-url", "folder", "live-folder", "mirror"):
+        d = er.decide_engine(door, system={})
+        assert d.engine == "legacy" and d.source == "deployment" and d.note is None, door
+        # Nothing about a legacy dataset's settings changes.
+        assert er.apply_engine_decision(None, d) is None
+        assert er.apply_engine_decision({"topic_mode": "top_down"}, d) == {"topic_mode": "top_down"}
 
 
 def test_env_var_sets_the_default(er, monkeypatch):
@@ -66,9 +78,10 @@ def test_ai_settings_override_the_env_var(er, monkeypatch):
 @pytest.mark.parametrize("bad", ["v3", "V2!", "yes", "1", "true", 7])
 def test_unrecognised_values_are_skipped_never_read_as_v2(er, monkeypatch, bad):
     # A bad stored value falls through to the env var, a bad env var to the
-    # built-in default.
+    # built-in default (forced to legacy here so "skipped" is observable).
     monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "v2")
     assert er.get_default_engine(system={"default_engine": bad}) == "v2"
+    monkeypatch.setattr(er, "BUILTIN_DEFAULT_ENGINE", "legacy")
     monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", str(bad))
     assert er.get_default_engine(system={}) == "legacy"
 
@@ -84,7 +97,7 @@ def test_live_system_settings_are_read_when_no_dict_is_passed(er, monkeypatch):
     monkeypatch.setattr(settings_mod, "get_system_settings", lambda: {"default_engine": "v2"})
     assert er.get_default_engine() == "v2"
     monkeypatch.setattr(settings_mod, "get_system_settings", lambda: {})
-    assert er.get_default_engine() == "legacy"
+    assert er.get_default_engine() == "v2"
 
 
 def test_normalize_engine(er):
@@ -133,13 +146,17 @@ def test_unregistered_door_fails_closed(er):
 # ── decide_engine: knob unset ────────────────────────────────────────
 
 
-@pytest.mark.parametrize(
-    "door", ["sheet", "tenant-push", "generate", "live-url", "folder", "live-folder", "mirror"]
-)
-def test_knob_unset_every_door_is_legacy(er, door):
+@pytest.mark.parametrize("door", ["sheet", "tenant-push", "generate"])
+def test_knob_unset_doors_at_parity_are_v2(er, door):
+    d = er.decide_engine(door, system={})
+    assert d.is_v2 and d.source == "builtin" and d.note is None
+
+
+@pytest.mark.parametrize("door", ["live-url", "folder", "live-folder", "mirror"])
+def test_knob_unset_doors_without_parity_stay_legacy_with_a_reason(er, door):
     d = er.decide_engine(door, system={})
     assert d.engine == "legacy" and not d.is_v2
-    assert d.source == "builtin" and d.note is None
+    assert d.source == "door" and d.note == er.DOOR_V2_SUPPORT[door][1]
 
 
 # ── decide_engine: knob = v2 ─────────────────────────────────────────
@@ -276,7 +293,8 @@ def test_author_chunking_on_legacy_is_untouched(er):
 
 
 def test_apply_legacy_decision_leaves_a_seed_without_engine_untouched(er):
-    d = er.decide_engine("sheet", system={})
+    d = er.decide_engine("sheet", system={"default_engine": "legacy"})
+    assert d.engine == "legacy"
     assert er.apply_engine_decision(None, d) is None
     seed = {"topic_mode": "bottom_up"}
     out = er.apply_engine_decision(seed, d)

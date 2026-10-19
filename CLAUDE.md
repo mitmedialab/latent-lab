@@ -134,7 +134,10 @@ behavior:
   ONE place that decides a new dataset's engine — request `settings.engine`
   > user / tenant AI Settings `engine` > deployment default
   (`default_engine` in the admin AI Settings → `LATENTLAB_DEFAULT_ENGINE` →
-  `legacy`) — gated by the per-door parity table `DOOR_V2_SUPPORT`: the
+  the built-in `v2`; it was `legacy` until the parity phases below closed
+  the viewer gaps, `LATENTLAB_DEFAULT_ENGINE=legacy` restores that byte for
+  byte, and existing datasets keep the engine stored on their row) —
+  gated by the per-door parity table `DOOR_V2_SUPPORT`: the
   default moves `sheet` (CSV / Google Sheets / SDK), `tenant-push` and
   `generate`; `live-url` is explicit-only (the v2 sync is UTF-8-text-only
   and has no author lane); `folder`, `live-folder` and `mirror` have no v2
@@ -143,8 +146,10 @@ behavior:
   to strand a legacy row stamped v2). `upload_sheet` keys the Mirror door on
   its `notes` marker. Every door logs one `engine=… (decided by the … tier)`
   line. The env var is passed to the app-server services by every compose
-  file (compose enumerates environment explicitly). The ADR holds the door ×
-  feature parity audit and an "Implementation status" section. Viewer
+  file (compose enumerates environment explicitly, defaulting to `v2`). v2
+  needs a job worker: every Docker stack starts one (`LATENTLAB_JOB_WORKERS`
+  defaults to 1) and Electron forces one. The ADR holds the door × feature
+  parity audit and an "Implementation status" section. Viewer
   parity landed in phases on top of it: the search bar projects the query
   with the promoted layout's model (`serving_v2.project_query`), the home
   tile counts v2 items and reads progress from the job table

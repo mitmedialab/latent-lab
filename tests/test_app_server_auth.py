@@ -1851,10 +1851,12 @@ def test_sheet_door_decides_the_pair_before_the_row_exists(world, monkeypatch):
         # The user tier pins a coherent Cohere pair. The LEGACY door embeds
         # with the deployment pair regardless, and now records THAT pair on
         # the dataset instead of a pair its vectors will not come from.
+        # (The built-in default is v2 since ADR-078 phase P, so the legacy
+        # door is asked for explicitly.)
         _set_user_settings(
             world, "u1", {"embedding_provider": "cohere", "embedding_model": "embed-v4.0"}
         )
-        assert _upload("legacy-pair").status_code == 200
+        assert _upload("legacy-pair", settings={"engine": "legacy"}).status_code == 200
         st = _settings_of("legacy-pair")
         assert (st["embedding_provider"], st["embedding_model"]) == (
             "openai", "text-embedding-3-small",
