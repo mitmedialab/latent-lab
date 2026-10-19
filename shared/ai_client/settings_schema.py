@@ -232,6 +232,38 @@ class PipelineSettings(BaseModel):
             raise ValueError("timeline_field must be at most 255 characters")
         return s
 
+    # ---- Default colouring (ADR-079) ------------------------------
+    # The legend's "Color by" field the map opens on for EVERY viewer:
+    # "cluster", "group" (the dataset's own grouping column; "Platform"
+    # on Algorithmic Mirror) or the name of a metadata column. None /
+    # absent = the built-in default, which is "cluster" on every brand
+    # but Mirror (whose handoff opens on the platform colouring).
+    # Persisted only by the dataset OWNER through
+    # `PATCH /dataset/{id}/settings`; whatever the owner ends on is what
+    # the dataset opens with for everyone, and any viewer may still
+    # switch colourings from the legend for their session only. Like
+    # `timeline_field`, the name is NOT checked against the metadata
+    # table on write: a column that later disappears falls back to the
+    # built-in default at read time.
+    default_color_by: Optional[str] = None
+
+    @field_validator("default_color_by", mode="before")
+    @classmethod
+    def _normalize_default_color_by(cls, v):
+        if v is None:
+            return None
+        if not isinstance(v, str):
+            raise TypeError(
+                "default_color_by must be a string ('cluster', 'group' or a "
+                "metadata column name) or null"
+            )
+        s = v.strip()
+        if not s:
+            return None  # '' / whitespace = reset to the built-in default
+        if len(s) > 255:
+            raise ValueError("default_color_by must be at most 255 characters")
+        return s
+
     @field_validator("exclude_extensions", mode="before")
     @classmethod
     def _normalize_exclude_extensions(cls, v):

@@ -67,6 +67,9 @@ _SAFE_SETTINGS_KEYS = (
     "gdrive_export_native",
     "embedding_model",
     "embedding_dimensions",
+    # ADR-075 / ADR-079: the owner's viewing defaults (persisted only).
+    "timeline_field",
+    "default_color_by",
 )
 
 # Panels the agent may open via the open_panel view control. Keys are the

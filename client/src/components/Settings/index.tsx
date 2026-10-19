@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { FaGear } from "react-icons/fa6";
 import { FaCircleInfo } from "react-icons/fa6";
 import { Tooltip } from '@mui/material';
@@ -11,8 +11,15 @@ import { useThemeStore } from '@/stores/useThemeStore';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import { useDatasetUpdates } from '@/hooks/useDatasetUpdates';
 import { useKioskLockdown } from '@/hooks/useKioskLockdown';
+import { useIsDatasetOwner } from '@/hooks/useIsDatasetOwner';
 import { BASE_URL } from '@/constants';
+import {
+    BUILT_IN_COLOR_BY_FIELD,
+    buildDefaultColorByOptions,
+    ColorByMetadataField,
+} from '@/utils/colorBy';
 import ToolbarPanel, { toolbarPanelStyles } from '../ToolbarPanel';
+import DatasetDetails from './DatasetDetails';
 import styles from './Settings.module.css';
 
 interface SettingsProps {
@@ -20,14 +27,20 @@ interface SettingsProps {
     data: Array<Data>;
     setData: (data: Array<Data>) => void;
     colorSchemes: Record<string, (t: number) => string>;
+    // The legend's colour-by field list (ADR-079): what the owner may pick
+    // as the dataset's default colouring.
+    metadata?: ColorByMetadataField[];
 }
 
-const Settings = ({ dataset, data, setData, colorSchemes }: SettingsProps) => {
+const Settings = ({ dataset, data, setData, colorSchemes, metadata }: SettingsProps) => {
     // UI Panel store
     const { settingsSelected } = useUIPanelStore();
 
     // Kiosk visitors must not touch dataset-source or perf knobs.
     const kioskLocked = useKioskLockdown();
+
+    // ADR-079: only the owner persists dataset-wide viewing defaults.
+    const { isOwner } = useIsDatasetOwner(dataset);
 
     // Visualization Config store
     const {
@@ -56,6 +69,7 @@ const Settings = ({ dataset, data, setData, colorSchemes }: SettingsProps) => {
         toggleSnapToGrid,
         thumbnailFill,
         setThumbnailFill,
+        setColorByField,
     } = useVisualizationConfigStore();
 
     // Theme store
@@ -331,6 +345,45 @@ const Settings = ({ dataset, data, setData, colorSchemes }: SettingsProps) => {
         toggleThumbnailsVisible();
     };
 
+    // ADR-079: the Dataset Details card reads the record's (redacted,
+    // public) settings under the owner's live copy from GET /settings, so
+    // an owner's edits in this panel show up in the card at once and a
+    // non-owner (whose GET /settings is refused) still sees the record.
+    const detailSettings = useMemo<DatasetSettings>(
+        () => ({ ...(dataset.settings || {}), ...datasetSettings }),
+        [dataset.settings, datasetSettings]
+    );
+
+    // ADR-079: what the owner may set as the colouring everyone opens on.
+    const defaultColorByOptions = useMemo(
+        () => buildDefaultColorByOptions(metadata),
+        [metadata]
+    );
+    const savedDefaultColorBy =
+        (detailSettings.default_color_by ?? '').trim() || BUILT_IN_COLOR_BY_FIELD;
+    // A saved column the metadata list no longer carries is still shown,
+    // so the owner can see (and change) what is on the record.
+    const defaultColorByValue = defaultColorByOptions.some(
+        (o) => o.value === savedDefaultColorBy
+    )
+        ? savedDefaultColorBy
+        : '';
+    const handleDefaultColorByChange = useCallback(
+        (e: React.ChangeEvent<HTMLSelectElement>) => {
+            const value = e.target.value;
+            if (!value) return;
+            const option = defaultColorByOptions.find((o) => o.value === value);
+            // The built-in default is stored as null (= "unset"), so a
+            // later change of the built-in follows the deployment.
+            patchDatasetSettings({
+                default_color_by: value === BUILT_IN_COLOR_BY_FIELD ? null : value,
+            });
+            // The owner sees the effect right away, as their own choice.
+            setColorByField(value, option?.type ?? null);
+        },
+        [defaultColorByOptions, patchDatasetSettings, setColorByField]
+    );
+
     return (
         <ToolbarPanel
             isOpen={settingsSelected}
@@ -340,6 +393,12 @@ const Settings = ({ dataset, data, setData, colorSchemes }: SettingsProps) => {
 
             description="Customize visualization options including display mode, clustering method, color palette, and thumbnail visibility. Select a display mode and click Apply to update the view."
         >
+            {/* ADR-079: how this map was made — every processing choice,
+                read-only, collapsed until asked for. */}
+            <DatasetDetails dataset={dataset} settings={detailSettings} />
+
+            <div className={toolbarPanelStyles.divisor}></div>
+
             {/* A theme-locked brand (filescape, the light-only glass brand)
                 ships one theme; the switch would be a dead control. */}
             {!ACTIVE_BRAND.themeLocked && (
@@ -709,6 +768,53 @@ const Settings = ({ dataset, data, setData, colorSchemes }: SettingsProps) => {
                     ))}
                 </select>
             </div>
+
+            {/* ADR-079: the owner's dataset-wide default for the legend's
+                "Color by". Persisted; every viewer opens the map on it. */}
+            {!kioskLocked && isOwner && (
+                <>
+                    <div className={toolbarPanelStyles.divisor}></div>
+                    <div className={toolbarPanelStyles.sectionContainer}>
+                        <div className={toolbarPanelStyles.sectionTitle}>
+                            Default Colouring
+                            <Tooltip
+                                title={
+                                    <div style={{ padding: '8px', maxWidth: '280px' }}>
+                                        <p style={{ margin: '0 0 8px 0' }}>The legend&apos;s <strong>Color by</strong> field this dataset opens on, for everyone who views it. Viewers can still switch colourings from the legend for their own session.</p>
+                                        <p style={{ margin: '0' }}>Cluster is the built-in default. Metadata columns colour discretely or on a gradient depending on whether they are numeric.</p>
+                                    </div>
+                                }
+                                placement="bottom"
+                                arrow
+                            >
+                                <span style={{ marginLeft: '8px', cursor: 'help' }}>
+                                    <FaCircleInfo size={14} />
+                                </span>
+                            </Tooltip>
+                        </div>
+                        <select
+                            className={toolbarPanelStyles.dropdownSelector}
+                            aria-label="Default colouring"
+                            value={defaultColorByValue}
+                            onChange={handleDefaultColorByChange}
+                        >
+                            {defaultColorByValue === '' && (
+                                <option value="" disabled>
+                                    {savedDefaultColorBy} (column not in this dataset)
+                                </option>
+                            )}
+                            {defaultColorByOptions.map((o) => (
+                                <option key={o.value} value={o.value}>
+                                    {o.label}
+                                </option>
+                            ))}
+                        </select>
+                        <div className={styles.defaultColorNote}>
+                            Saved to this dataset — everyone opens the map coloured this way.
+                        </div>
+                    </div>
+                </>
+            )}
 
             {!kioskLocked && (
             <>

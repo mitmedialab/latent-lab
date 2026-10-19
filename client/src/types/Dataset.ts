@@ -31,6 +31,33 @@ export interface DatasetSettings {
     // = the built-in Object.date column. Persisted by the owner through
     // PATCH /dataset/{id}/settings; other viewers may switch session-only.
     timeline_field?: string | null;
+    // ADR-079: the legend colouring the map opens on for every viewer —
+    // 'cluster', 'group' or a metadata column. null/absent = the built-in
+    // default (cluster; platform on Mirror). Persisted by the dataset
+    // OWNER through PATCH /dataset/{id}/settings; other viewers may switch
+    // session-only from the legend.
+    default_color_by?: string | null;
+    // Stamped by the pipeline / the doors at creation (deployment
+    // snapshot), read back by the Settings panel's Dataset Details.
+    topic_mode?: string;
+    kmeans_k?: string;
+    hdbscan_min_cluster_size_pct?: number;
+    hdbscan_min_samples?: number;
+    topdown_sample_size?: number;
+    concept_seeding_enabled?: boolean;
+    concept_seeding_count?: number;
+    code_chunking_min_region_lines?: number;
+    gdrive_export_native?: boolean;
+    auto_promote?: boolean;
+    embedding_provider?: string;
+    embedding_model?: string;
+    embedding_dimensions?: number;
+    embedding_provided?: boolean;
+    chat_provider?: string;
+    chat_model?: string;
+    vision_provider?: string;
+    vision_embedding_model?: string;
+    vlm_model?: string;
     // Recorded by `make backfill-trajectory-alignment` so the sisters
     // Aligned view can label its axes with the reference population.
     trajectory_alignment?: {

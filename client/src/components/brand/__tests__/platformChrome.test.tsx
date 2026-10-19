@@ -39,11 +39,11 @@ describe('platform build: map chrome unchanged', () => {
         expect(ACTIVE_BRAND.slug).toBe('platform');
     });
 
-    it('colours by group by default and resets to it', () => {
-        expect(useVisualizationConfigStore.getState().colorByField).toBe('group');
-        useVisualizationConfigStore.getState().setColorByField('cluster', null);
+    it('colours by cluster by default and resets to it (ADR-079)', () => {
+        expect(useVisualizationConfigStore.getState().colorByField).toBe('cluster');
+        useVisualizationConfigStore.getState().setColorByField('group', null);
         useVisualizationConfigStore.getState().resetToDefaults();
-        expect(useVisualizationConfigStore.getState().colorByField).toBe('group');
+        expect(useVisualizationConfigStore.getState().colorByField).toBe('cluster');
     });
 
     it('top nav shows the full dataset name and "Items: N", no crumb', () => {

@@ -491,6 +491,46 @@ gains `timeline_field` / `timeline_field_kind`; `timeline_mode`
 `autoplay_supported`). Only the persisted field is visible to the
 agent.
 
+### Dataset Details and the owner-set default colouring (ADR-079)
+
+The map's Settings panel opens with **Dataset Details**
+(`components/Settings/DatasetDetails.tsx`, collapsed by default): a
+read-only card of every choice that mapped the dataset — Source (type,
+live-URL kind, engine, URL / ref, items, sync), Models (embedding pair or
+"Provided by the source", dimensions, chat / vision models), Topics &
+clusters (topic mode(s), clustering method(s), the HDBSCAN knobs only
+when HDBSCAN ran, k-means k, label sample, concept seeding), Images,
+Ingest (author chunking, article dating, excluded extensions, native
+Google export, new-file UMAP policy) and Viewing defaults (timeline
+field, colouring, layout promotion). The pure builder is
+`components/Settings/datasetDetails.ts`; an unstamped knob is not
+listed and the four headline choices say "Deployment default". The card
+layers the owner's live `GET /settings` copy over the record's redacted
+`dataset.settings`, so non-owners (whose `GET /settings` is refused)
+still see the record. The Mirror look is the `html[data-brand='mirror']`
+block in `Settings.module.css`.
+
+**Every map opens coloured by Cluster** (`BUILT_IN_COLOR_BY_FIELD` in
+`client/src/utils/colorBy.ts`; Mirror keeps `group` = platform, ADR-074)
+unless the owner set `dataset.settings.default_color_by` (`'cluster'`,
+`'group'` or a metadata column; null/'' = built-in; same normaliser and
+PATCH contract as `timeline_field`, 422 on a bad value, null MERGED).
+Owners set it in the panel's **Default Colouring** section (after Color
+Palette; hidden from non-owners and in kiosk mode): a pick is PATCHed
+(null when it equals the built-in) and applied to the owner's session
+at once. `useVisualizationConfigStore` carries `colorBySource`
+(`'default' | 'user'`) and `colorByDatasetId`: `setColorByField` marks a
+viewer choice, `applyDefaultColorBy(field, type, datasetId)` applies a
+dataset default only for a new dataset id or while no viewer choice was
+made, and the page resolves the record's setting against the metadata
+summary with `resolveDefaultColorBy` (a column default waits for the
+field list, then takes `is_numeric` → continuous; a missing column or a
+session-only `Cosine:` field falls back to the built-in). The legend's
+own dropdown never persists. Tests: `tests/test_default_color_by.py`,
+`client/src/utils/__tests__/colorBy.test.ts`,
+`stores/__tests__/useVisualizationConfigStore.colorBy.test.ts`,
+`components/Settings/__tests__/{datasetDetails,Settings.datasetDetails}.test.ts(x)`.
+
 ### Map loading pipeline (progressive streaming)
 
 Opening a dataset page blocks SSR only on the dataset record and
