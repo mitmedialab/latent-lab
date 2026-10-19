@@ -199,6 +199,15 @@ jobs:
           - { app: platform, expect: Latent Lab }
           - { app: mirror, expect: Algorithmic Mirror }
           - { app: filescape, expect: '>filescape<' }
+    env:
+      # The image tag and the container name are unique per run and
+      # attempt: the self-hosted runner slots share one Docker daemon, so a
+      # run-independent tag (`latentlab-client:mirror`) let another run's
+      # always() cleanup — a job cancelled by a newer push to ITS branch —
+      # remove the image this job had just loaded, between its build and
+      # its smoke step ("Unable to find image … locally").
+      IMAGE: latentlab-client:${{ matrix.app }}-${{ github.run_id }}-${{ github.run_attempt }}
+      CONTAINER: client-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.app }}
     steps:
       - uses: actions/checkout@v4
 
@@ -210,7 +219,7 @@ jobs:
           context: client
           push: false
           load: true
-          tags: latentlab-client:${{ matrix.app }}
+          tags: ${{ env.IMAGE }}
           build-args: |
             NEXT_PUBLIC_API_URL=${{ env.NEXT_PUBLIC_API_URL }}
             NEXT_PUBLIC_WEBSOCKET_URL=${{ env.NEXT_PUBLIC_WEBSOCKET_URL }}
@@ -220,15 +229,11 @@ jobs:
           cache-to: type=gha,mode=max,scope=client-${{ matrix.app }}
 
       - name: Run the container and read its landing
-        env:
-          # Unique per run so two jobs on one self-hosted runner never
-          # collide on the container name.
-          CONTAINER: client-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.app }}
         run: |
           set -euo pipefail
           docker run -d --name "$CONTAINER" \
             -e AUTH_SECRET=ci-smoke-secret -e AUTH_TRUST_HOST=true \
-            latentlab-client:${{ matrix.app }}
+            "$IMAGE"
           # Probe from a curl sidecar that shares the container's network
           # namespace: the runner host needs neither curl (the Lab's Debian
           # runners ship none) nor a published port, and nothing is exposed
@@ -260,8 +265,8 @@ jobs:
         # between jobs, so leftovers would accumulate run after run.
         if: always()
         run: |
-          docker rm -f "client-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.app }}" >/dev/null 2>&1 || true
-          docker image rm -f latentlab-client:${{ matrix.app }} >/dev/null 2>&1 || true
+          docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+          docker image rm -f "$IMAGE" >/dev/null 2>&1 || true
 
   # ---------------------------------------------------------------------
   # Docker: the backend images every stack deploys.

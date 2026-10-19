@@ -1607,8 +1607,11 @@ The packaged desktop app targets end users who may not have Docker installed. Ru
   containers, the image builds, the PyPI publish action). The jobs are
   written for a shared persistent machine: service containers and the
   client smoke-run take Docker-assigned host ports (read back from
-  `job.services.<name>.ports[...]` / `docker port`), container names carry
-  the run id, images are removed in an `always()` step, Python 3.10 comes
+  `job.services.<name>.ports[...]` / `docker port`), container names and
+  the client smoke-run's image tag carry the run id and attempt (the slots
+  share one Docker daemon, and a run-independent tag let another run's
+  `always()` cleanup remove the image this run had just loaded), images
+  are removed in an `always()` step, Python 3.10 comes
   from `astral-sh/setup-uv` + `uv venv --python 3.10 --seed` (setup-python
   has no interpreters for the Lab's Debian runners) into a job-local venv,
   and the "free disk space" `rm -rf` of GitHub's
