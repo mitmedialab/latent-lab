@@ -771,6 +771,23 @@ rather than floating over it, so tile text can never run under them.
 
 ### Home screen look, and deleting several datasets at once
 
+**On the Mirror build the home screen wears the Mirror landing** (ADR-074
+addendum): one block at the end of `Home.module.css` under
+`:global(html[data-brand='mirror'])` re-points the `--home-*` tokens onto
+the landing's `--am-*` set (Instrument Sans / JetBrains Mono / Instrument
+Serif, fog hairlines, violet accent, glass tiles, 10px radii), and
+`HomeApp` gates four branches on `ACTIVE_BRAND.slug === 'mirror'`: the
+landing's `Atmosphere` pinned behind the grid, the wordmark as the serif
+headline with its italic violet word, the upload tile's eyebrow from the
+per-brand `UPLOAD_EYEBROW` table (`youtube · tiktok · netflix`) with the
+landing's "Upload your data →" call to action, and the landing's base band
+(reads exports from · platform glyphs · non-affiliation line) fixed at the
+foot. Tile glows take the aurora palette. The about sheet on Mirror is its
+own story in the landing's words (`lib/brand/mirror/about.ts`: what it
+is, the five stages, the three exports, privacy, links, the TMDB notice +
+disclaimer). Platform and filescape render byte-identically;
+`HomeApp/__tests__/HomeApp.brandChrome.test.tsx` pins both.
+
 The home screen (`client/src/components/HomeApp`, `styles/Home.module.css`)
 speaks the platform landing's design language: hairline (1px) borders, 6px
 radii, Geist for text and Geist Mono for eyebrows and controls, deep
@@ -1100,10 +1117,12 @@ exposes:
 
 | app       | web                                                                  | electron                                     |
 |-----------|----------------------------------------------------------------------|----------------------------------------------|
-| platform  | sheet, folder, live-url, live-folder, mirror, generate, tenant-push  | sheet, folder, live-url, live-folder, mirror |
+| platform  | sheet, folder, live-url, live-folder, generate, tenant-push          | sheet, folder, live-url, live-folder         |
 | mirror    | mirror                                                               | mirror                                       |
 | filescape | *(none)*                                                             | folder, live-folder                          |
 
+The social-media door is the Mirror product's alone: Latent Lab never
+shows the Algorithmic Mirror tab, on either surface.
 `app_server/app_gating.py` enforces that at the HTTP boundary as a
 **route dependency** on every ingest endpoint (never a body check: the
 social-media merge endpoint calls `upload_sheet()` directly). `GET /v1/app`

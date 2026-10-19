@@ -80,15 +80,25 @@ def test_unknown_surface_falls_back_to_web(monkeypatch):
 # --- per-(app, surface) allowlists --------------------------------------
 
 
-def test_platform_web_opens_every_door():
-    assert set(allowed_upload_methods(get_app("platform"), SURFACE_WEB)) == set(ALL_UPLOAD_METHODS)
+def test_platform_web_opens_every_door_but_the_social_media_one():
+    methods = set(allowed_upload_methods(get_app("platform"), SURFACE_WEB))
+    assert methods == set(ALL_UPLOAD_METHODS) - {UPLOAD_MIRROR}
 
 
-def test_platform_electron_closes_generate_and_tenant_push():
+def test_platform_electron_closes_generate_tenant_push_and_the_social_media_door():
     methods = set(allowed_upload_methods(get_app("platform"), SURFACE_ELECTRON))
     assert UPLOAD_GENERATE not in methods
     assert UPLOAD_TENANT_PUSH not in methods
-    assert {UPLOAD_SHEET, UPLOAD_FOLDER, UPLOAD_LIVE_URL, UPLOAD_LIVE_FOLDER, UPLOAD_MIRROR} <= methods
+    assert UPLOAD_MIRROR not in methods
+    assert {UPLOAD_SHEET, UPLOAD_FOLDER, UPLOAD_LIVE_URL, UPLOAD_LIVE_FOLDER} == methods
+
+
+def test_the_social_media_door_is_the_mirror_products_alone():
+    # Latent Lab never shows the Algorithmic Mirror tab; that door opens
+    # only on the Mirror deployment.
+    for surface in (SURFACE_WEB, SURFACE_ELECTRON):
+        assert UPLOAD_MIRROR not in allowed_upload_methods(get_app("platform"), surface)
+        assert UPLOAD_MIRROR in allowed_upload_methods(get_app("mirror"), surface)
 
 
 def test_mirror_allows_only_the_social_media_door():

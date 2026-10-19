@@ -59,7 +59,7 @@ The surface exists because the same app opens different doors on each:
 
 | app       | web                                                   | electron                                   |
 |-----------|-------------------------------------------------------|--------------------------------------------|
-| platform  | sheet, folder, live-url, live-folder, mirror, generate, tenant-push | sheet, folder, live-url, live-folder, mirror |
+| platform  | sheet, folder, live-url, live-folder, generate, tenant-push | sheet, folder, live-url, live-folder         |
 | mirror    | mirror                                                | mirror                                     |
 | filescape | *(none)*                                              | folder, live-folder                        |
 
@@ -239,5 +239,49 @@ before — the engine is ground truth, nothing new is promised — but its
 Not done, on purpose: the handoff's per-platform time histogram, the
 generated cluster paragraph, subgroups, "zoom into this cluster",
 "why are these grouped together?", share, and the mobile bottom sheet —
-none has an engine behind it. The Mirror home screen (`/app`) still wears
-the platform's tile grid; it is outside the map view this addendum covers.
+none has an engine behind it.
+
+## Addendum (2026-10): the Mirror home screen and about sheet
+
+The home screen (`/app`) kept the platform's tile grid and its look, so a
+visitor arriving from the Mirror landing landed on a Latent Lab screen
+with a different name on it. The landing is the brand's source of truth,
+and the home screen now wears it — a restyle, not a redesign: the grid,
+the tiles and every control are the engine's own.
+
+- **Where the rules live.** One block at the end of
+  `styles/Home.module.css` under `:global(html[data-brand='mirror'])`
+  re-points the `--home-*` tokens every rule reads onto the landing's
+  `--am-*` set (Instrument Sans / JetBrains Mono / Instrument Serif, the
+  fog hairlines, the violet accent, the glass panel) and overrides only
+  what the token swap cannot express: 10px radii, a bare mono eyebrow
+  (the landing has no pill), the wordmark as the landing headline
+  (`Algorithmic <em>Mirror</em>`, serif, italic violet word), pill-shaped
+  search and sort, the landing's dashed-hairline action tiles. The brand
+  is dark only, so there is no light block.
+- **Brand-gated React branches** in `HomeApp` (`ACTIVE_BRAND.slug ===
+  'mirror'`, platform and filescape byte-identical): the landing's
+  `Atmosphere` (aurora, grain, vignette) pinned behind the grid at a
+  negative z-index with the container's own ground cleared; the serif
+  wordmark; the upload tile's eyebrow names the product's doors
+  (`youtube · tiktok · netflix`, from a per-brand table) and carries the
+  landing's call to action, "Upload your data →"; the landing's base band
+  (`reads exports from` + the neutral platform glyphs + the
+  non-affiliation line) fixed at the foot, with the grid padded so no tile
+  hides under it; completed tiles glow in the landing's aurora palette
+  (violet / cyan over deep indigo, translucent so the backdrop shows
+  through).
+- **The about sheet** (`InfoModal`) on Mirror tells the product's story
+  in the landing's and upload screen's own words — every string is data
+  in `lib/brand/mirror/about.ts`: the eyebrow, the headline with its
+  italic word, the lede, what it is (MIT Media Lab × Oxford Internet
+  Institute, built on Latent Lab), the five processing stages, the three
+  exports with where to request them and how long they take, the privacy
+  line (a map is private to the account; only an administrator can
+  publish one, ADR-077), links to the engine, the group and the partner,
+  and the notices the data sources require (the TMDB attribution from
+  `docs/third-party-terms.md`, the platform non-affiliation line). The
+  generic "This is <brand>, a project of…" paragraph stays for filescape.
+- Tests: `HomeApp/__tests__/HomeApp.brandChrome.test.tsx` (the registry
+  mocked with a switchable brand: Mirror chrome present, platform chrome
+  unchanged) and the Mirror case in `InfoModal/__tests__/InfoModal.test.tsx`.
