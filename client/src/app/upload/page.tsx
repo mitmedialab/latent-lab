@@ -43,14 +43,15 @@ async function checkGenerateAvailability(): Promise<{ available: boolean }> {
     }
 }
 
-// Every upload-tab value; used only when the server's allowlist can't be
-// fetched, so the page degrades to today's behaviour (the server still
-// gates every door regardless of what the client shows).
+// Every upload-tab value the platform opens; used only when the server's
+// allowlist can't be fetched, so the page degrades to the platform's own
+// tab set (the server still gates every door regardless of what the
+// client shows). The social-media door is the Mirror product's and never
+// a tab here.
 const ALL_UPLOAD_METHODS = [
     'sheet',
     'folder',
     'live-url',
-    'mirror',
     'live-folder',
     'generate',
 ];

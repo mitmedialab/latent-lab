@@ -1043,10 +1043,12 @@ exposes:
 
 | app       | web                                                                  | electron                                     |
 |-----------|----------------------------------------------------------------------|----------------------------------------------|
-| platform  | sheet, folder, live-url, live-folder, mirror, generate, tenant-push  | sheet, folder, live-url, live-folder, mirror |
+| platform  | sheet, folder, live-url, live-folder, generate, tenant-push          | sheet, folder, live-url, live-folder         |
 | mirror    | mirror                                                               | mirror                                       |
 | filescape | *(none)*                                                             | folder, live-folder                          |
 
+The social-media door is the Mirror product's alone: Latent Lab never
+shows the Algorithmic Mirror tab, on either surface.
 `app_server/app_gating.py` enforces that at the HTTP boundary as a
 **route dependency** on every ingest endpoint (never a body check: the
 social-media merge endpoint calls `upload_sheet()` directly). `GET /v1/app`

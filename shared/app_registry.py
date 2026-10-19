@@ -101,15 +101,18 @@ def _spec(
     )
 
 
-_PLATFORM_WEB = ALL_UPLOAD_METHODS
+# The social-media export door belongs to the Algorithmic Mirror product:
+# Latent Lab opens every other door and leaves that one to the Mirror
+# deployment (mirror.media.mit.edu), so its tab does not appear on the
+# platform's upload page.
+_PLATFORM_WEB = tuple(m for m in ALL_UPLOAD_METHODS if m != UPLOAD_MIRROR)
 # Electron is single-user and ships no generate-worker (ADR-073) and no
-# partner-push surface (ADR-053), so those two doors stay closed there.
+# partner-push surface (ADR-053), so those two doors stay closed there too.
 _PLATFORM_ELECTRON = (
     UPLOAD_SHEET,
     UPLOAD_FOLDER,
     UPLOAD_LIVE_URL,
     UPLOAD_LIVE_FOLDER,
-    UPLOAD_MIRROR,
 )
 
 _APPS: Dict[str, AppSpec] = {

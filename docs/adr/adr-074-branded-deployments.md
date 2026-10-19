@@ -59,7 +59,7 @@ The surface exists because the same app opens different doors on each:
 
 | app       | web                                                   | electron                                   |
 |-----------|-------------------------------------------------------|--------------------------------------------|
-| platform  | sheet, folder, live-url, live-folder, mirror, generate, tenant-push | sheet, folder, live-url, live-folder, mirror |
+| platform  | sheet, folder, live-url, live-folder, generate, tenant-push | sheet, folder, live-url, live-folder         |
 | mirror    | mirror                                                | mirror                                     |
 | filescape | *(none)*                                              | folder, live-folder                        |
 
