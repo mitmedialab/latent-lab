@@ -5,6 +5,7 @@ import { Fragment } from 'react';
 
 import { useBrand } from '@/lib/brand/BrandProvider';
 import type { BrandLink } from '@/lib/brand/registry';
+import { MIRROR_ABOUT } from '@/lib/brand/mirror/about';
 import { ABOUT_STORY } from '@/lib/brand/platform/about';
 import styles from './InfoModal.module.css';
 
@@ -116,10 +117,87 @@ function PlatformStory() {
     );
 }
 
+/**
+ * The Algorithmic Mirror about sheet, in the landing's voice: the serif
+ * headline with its italic violet word, the lede, what it is, the five
+ * processing stages, the three exports, the privacy line, and the notices
+ * the data sources require. Every string is data in
+ * `lib/brand/mirror/about.ts`, drawn from the landing and upload screens.
+ */
+function MirrorStory() {
+    const story = MIRROR_ABOUT;
+    return (
+        <>
+            <span className={`${styles.eyebrow} ${styles.mirrorEyebrow}`}>{story.eyebrow}</span>
+            <h2 className={`${styles.heading} ${styles.mirrorHeading}`}>
+                {story.heading.before}
+                <em>{story.heading.em}</em>
+                {story.heading.after}
+            </h2>
+            <p className={styles.lead}>{story.lead}</p>
+
+            <h3 className={styles.sectionHeading}>{story.what.heading}</h3>
+            {story.what.paragraphs.map((text) => (
+                <p key={text}>{text}</p>
+            ))}
+
+            <h3 className={styles.sectionHeading}>{story.how.heading}</h3>
+            <ol className={styles.stages}>
+                {story.how.stages.map((stage) => (
+                    <li key={stage.name}>
+                        <strong>{stage.name}.</strong> {stage.body}
+                    </li>
+                ))}
+            </ol>
+
+            <h3 className={styles.sectionHeading}>{story.reads.heading}</h3>
+            <ul className={styles.exports}>
+                {story.reads.exports.map((entry) => (
+                    <li key={entry.platform} className={styles.export}>
+                        <span className={styles.exportPlatform}>{entry.platform}</span>
+                        <span className={styles.exportFile}>{entry.file}</span>
+                        <span className={styles.exportHow}>{entry.how}</span>
+                        <span className={styles.exportWait}>{entry.wait}</span>
+                    </li>
+                ))}
+            </ul>
+            <p className={styles.exportsNote}>{story.reads.note}</p>
+
+            <h3 className={styles.sectionHeading}>Privacy</h3>
+            <p className={styles.privacyLead}>{story.privacy.heading}</p>
+            {story.privacy.paragraphs.map((text) => (
+                <p key={text}>{text}</p>
+            ))}
+
+            <h3 className={styles.sectionHeading}>Learn more</h3>
+            <ul className={styles.resources}>
+                {story.links.map((item) => (
+                    <li key={item.href} className={styles.resource}>
+                        <span className={styles.resourceKind}>{item.kind}</span>
+                        <Link
+                            className={styles.resourceTitle}
+                            href={item.href}
+                            target="_blank"
+                        >
+                            {item.title}
+                        </Link>
+                        <span className={styles.resourceMeta}>{item.meta}</span>
+                    </li>
+                ))}
+            </ul>
+
+            <p className={styles.notices}>
+                {story.tmdbNotice} {story.disclaimer}
+            </p>
+        </>
+    );
+}
+
 export default function InfoModal({ setInfoTriggerd }: InfoModalProps) {
     const { slug, displayName, about } = useBrand();
     const hasPeople = about.people.length > 0;
     const isPlatform = slug === 'platform';
+    const isMirror = slug === 'mirror';
 
     return (
         <div className={styles.infoBackground} onClick={() => setInfoTriggerd(false)}>
@@ -138,8 +216,11 @@ export default function InfoModal({ setInfoTriggerd }: InfoModalProps) {
                         <h2 className={styles.heading}>{ABOUT_STORY.heading}</h2>
                     </>
                 )}
+                {isMirror && <MirrorStory />}
                 {/* No sentence opens with the display name: filescape's is
-                    lower-case and must not be capitalised. */}
+                    lower-case and must not be capitalised. The Mirror sheet
+                    above says all of this in its own words. */}
+                {!isMirror && (
                 <p>
                     {hasPeople ? (
                         <>
@@ -162,8 +243,9 @@ export default function InfoModal({ setInfoTriggerd }: InfoModalProps) {
                     {about.builtOnEngine &&
                         ' It is built on the Latent Lab engine.'}
                 </p>
+                )}
                 {isPlatform && <PlatformStory />}
-                {about.projectUrl && (
+                {!isMirror && about.projectUrl && (
                     <p>
                         For more information, see the{' '}
                         <Link
@@ -175,10 +257,12 @@ export default function InfoModal({ setInfoTriggerd }: InfoModalProps) {
                         </Link>
                     </p>
                 )}
+                {!isMirror && (
                 <p>
                     To use this with your own data, click upload on the home
                     page!
                 </p>
+                )}
                 <div
                     onClick={() => setInfoTriggerd(false)}
                     className={styles.close}

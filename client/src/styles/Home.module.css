@@ -941,3 +941,330 @@
     font-size: 15px;
   }
 }
+
+/* =====================================================
+   Algorithmic Mirror (ADR-074): the home screen in the landing's voice.
+   The landing is the source of truth — its tokens (`--am-*`, from
+   styles/brands/mirror.css) are re-pointed onto the `--home-*` set the
+   rules above read, so the grid keeps its layout and takes the brand:
+   Instrument Sans for text, JetBrains Mono for eyebrows and readouts,
+   Instrument Serif for the wordmark (one italic violet word), the aurora
+   backdrop behind glass tiles, fog hairlines, pill controls, glows only on
+   status dots, and the landing's "reads exports from" band at the foot.
+   The brand is dark only (theme-locked), so there is no light block.
+   ===================================================== */
+
+:global(html[data-brand='mirror']) .container {
+  --home-sans: var(--am-sans);
+  --home-mono: var(--am-mono);
+  --home-bg: var(--am-bg);
+  --home-panel: rgba(255, 255, 255, 0.03);
+  --home-panel-hi: rgba(255, 255, 255, 0.06);
+  --home-line: var(--am-fog-1);
+  --home-line-hi: var(--am-fog-2);
+  --home-ink: var(--am-ink);
+  --home-ink2: var(--am-ink-dim);
+  --home-mute: var(--am-ink-faint);
+  --home-mute-dim: var(--am-ink-ghost);
+  --home-tile: var(--am-panel);
+  --home-accent: var(--am-violet);
+  --home-accent-line: oklch(0.72 0.14 300 / 0.45);
+  --home-amber: var(--am-amber);
+  --home-amber-line: oklch(0.83 0.1 80 / 0.45);
+  --home-red: oklch(0.7 0.19 20);
+  --home-red-line: oklch(0.7 0.19 20 / 0.5);
+  --home-ok: var(--am-cyan);
+  --home-glass: rgba(10, 8, 24, 0.72);
+  --home-check: var(--am-bg-deep);
+
+  /* The backdrop paints the ground; room at the foot for the band. */
+  background: transparent;
+  padding-bottom: 96px;
+  scrollbar-color: var(--am-fog-1) transparent;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The landing's aurora + grain + vignette, pinned behind the grid (a
+   negative z-index keeps it under the in-flow tiles). */
+.mirrorAtmosphere {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+:global(html[data-brand='mirror']) .container::-webkit-scrollbar-thumb {
+  background: var(--am-fog-1);
+}
+
+/* ---- Tiles: glass over the aurora, 10px radius, fog hairline ---- */
+
+:global(html[data-brand='mirror']) .tile {
+  border-radius: 10px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+:global(html[data-brand='mirror']) .tile:hover {
+  filter: none;
+  border-color: var(--am-fog-3);
+}
+
+:global(html[data-brand='mirror']) .pendingTile {
+  background:
+    radial-gradient(ellipse 70% 60% at 80% 15%, oklch(0.83 0.1 80 / 0.14) 0%, transparent 100%),
+    var(--am-panel);
+}
+
+:global(html[data-brand='mirror']) .errorTile {
+  background:
+    radial-gradient(ellipse 70% 60% at 80% 15%, oklch(0.7 0.19 20 / 0.14) 0%, transparent 100%),
+    var(--am-panel);
+}
+
+:global(html[data-brand='mirror']) .tileMetadata {
+  font-size: 11.5px;
+}
+
+:global(html[data-brand='mirror']) .tileId,
+:global(html[data-brand='mirror']) .liveSourceBadge {
+  font-size: 9.5px;
+  letter-spacing: 1px;
+}
+
+:global(html[data-brand='mirror']) .liveSourceBadge {
+  font-weight: 400;
+}
+
+:global(html[data-brand='mirror']) .renameInput {
+  border-radius: 999px;
+  padding: 5px 11px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* ---- Header tile ---- */
+
+:global(html[data-brand='mirror']) .header {
+  padding: 16px;
+  background:
+    radial-gradient(ellipse 70% 60% at 85% 10%, oklch(0.72 0.14 300 / 0.12) 0%, transparent 100%),
+    var(--am-panel);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+:global(html[data-brand='mirror']) .header:hover {
+  border-color: var(--am-fog-1);
+}
+
+/* The landing's eyebrow is bare mono text, tracked — no pill. */
+:global(html[data-brand='mirror']) .eyebrow {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 1.4px;
+  color: var(--am-ink-faint);
+}
+
+:global(html[data-brand='mirror']) .eyebrowDot {
+  background: var(--am-violet);
+  box-shadow: 0 0 8px var(--am-violet);
+}
+
+:global(html[data-brand='mirror']) .settingsGear {
+  color: var(--am-ink-dim);
+}
+
+:global(html[data-brand='mirror']) .settingsGear:hover {
+  color: var(--am-ink);
+}
+
+/* "Algorithmic Mirror" set as the landing's headline: Instrument Serif,
+   sentence case, the second word italic in violet. */
+:global(html[data-brand='mirror']) .headerBrandLine {
+  font-family: var(--am-serif);
+  font-size: 34px;
+  font-weight: 400;
+  letter-spacing: -0.5px;
+  line-height: 1.02;
+  text-transform: none;
+}
+
+:global(html[data-brand='mirror']) .headerBrandLine em {
+  font-style: italic;
+  color: var(--am-violet);
+}
+
+:global(html[data-brand='mirror']) .bulkButton,
+:global(html[data-brand='mirror']) .bulkSeparator {
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 1.2px;
+}
+
+/* Search and sort as the landing's pills. */
+:global(html[data-brand='mirror']) .searchBar,
+:global(html[data-brand='mirror']) .sortSelect {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+
+:global(html[data-brand='mirror']) .searchBar:focus,
+:global(html[data-brand='mirror']) .sortSelect:focus {
+  border-color: var(--am-fog-3);
+}
+
+:global(html[data-brand='mirror']) .sortSelect option {
+  background: var(--am-bg-deep);
+  color: var(--am-ink);
+}
+
+/* ---- Action tiles ---- */
+
+:global(html[data-brand='mirror']) .uploadTile {
+  border-color: var(--am-fog-2);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+:global(html[data-brand='mirror']) .uploadTile:hover {
+  border-color: var(--am-fog-3);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+:global(html[data-brand='mirror']) .actionEyebrow {
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 1.2px;
+}
+
+:global(html[data-brand='mirror']) .actionLabel {
+  font-size: 17px;
+  letter-spacing: 0;
+}
+
+/* The upload tile's label is the landing's call to action, with its arrow. */
+.actionCta {
+  align-items: center;
+  text-transform: none;
+}
+
+.actionCta svg {
+  flex-shrink: 0;
+  transition: transform 160ms ease;
+}
+
+.uploadTile:hover .actionCta svg {
+  transform: translateX(3px);
+}
+
+/* ---- The landing's base band, pinned at the foot ---- */
+
+.mirrorBand {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  min-height: 60px;
+  padding: 10px 32px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  border-top: 1px solid var(--am-fog-1);
+  background: rgba(14, 11, 32, 0.55);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  font-family: var(--am-sans);
+  color: var(--am-ink-dim);
+}
+
+.mirrorBandLeft {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.mirrorBandLabel {
+  font-family: var(--am-mono);
+  font-size: 9.5px;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--am-ink-ghost);
+}
+
+.mirrorPlatforms {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.mirrorPlatform {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--am-ink-dim);
+}
+
+.mirrorDisclaimer {
+  max-width: 520px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  text-align: right;
+  color: var(--am-ink-ghost);
+}
+
+/* ---- Overlays ---- */
+
+:global(html[data-brand='mirror']) .backendCheckOverlay {
+  background-color: rgba(10, 8, 24, 0.72);
+  backdrop-filter: blur(20px);
+}
+
+:global(html[data-brand='mirror']) .backendCheckSpinner {
+  border-color: var(--am-fog-1);
+  border-top-color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .backendCheckText {
+  font-family: var(--am-sans);
+  color: var(--am-ink-dim);
+}
+
+/* The global `button` rule fills buttons with ink on this brand, which
+   would hide ink text — so the pill's fill is cleared here. */
+:global(html[data-brand='mirror']) .overlayDismissButton {
+  background: transparent;
+  border: 1px solid var(--am-fog-2);
+  font-family: var(--am-sans);
+  font-size: 12.5px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) .overlayDismissButton:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--am-fog-3);
+}
+
+@media (max-width: 860px) {
+  .mirrorBand {
+    flex-wrap: wrap;
+    padding: 12px 20px;
+  }
+
+  .mirrorDisclaimer {
+    max-width: none;
+    text-align: left;
+  }
+}
