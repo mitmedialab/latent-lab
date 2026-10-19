@@ -1538,9 +1538,15 @@ def _build_capabilities_v2(session: Session, dataset_id: int, v2: Any) -> Dict[s
     omin = omax = None
     if dmin is None or dmax is None:
         omin, omax = v2.id_range()
-    # ADR-075 mapping resolves against the legacy metadata table only; a v2
-    # dataset's slider keeps the built-in date (or id) axis here.
-    timeline = _timeline_capabilities(None, None, dmin, dmax, omin, omax)
+    # ADR-075: the owner may have mapped the slider to a metadata column
+    # (resolved against item.metadata for v2 datasets).
+    timeline_field = _dataset_timeline_field(session, dataset_id)
+    resolved = (
+        resolve_timeline_capabilities(session, dataset_id, timeline_field)
+        if timeline_field
+        else None
+    )
+    timeline = _timeline_capabilities(timeline_field, resolved, dmin, dmax, omin, omax)
     meta = v2.metadata_fields()
     numeric_fields = [f["name"] for f in meta if f["type"] == "numeric"]
     topics = [
@@ -1551,8 +1557,8 @@ def _build_capabilities_v2(session: Session, dataset_id: int, v2: Any) -> Dict[s
         "has_dates": timeline["has_dates"],
         "timeline_mode": timeline["timeline_mode"],
         "date_range": timeline["date_range"],
-        "timeline_field": None,
-        "timeline_field_kind": None,
+        "timeline_field": timeline["timeline_field"],
+        "timeline_field_kind": timeline["timeline_field_kind"],
         "metadata_fields": meta,
         "color_by_options": ["group", "cluster", "cluster_topic"] + [f["name"] for f in meta],
         "size_by_options": ["none"] + numeric_fields,
@@ -1561,7 +1567,7 @@ def _build_capabilities_v2(session: Session, dataset_id: int, v2: Any) -> Dict[s
         "embedding_model": v2.embedding_model() or get_embedding_model(),
         "metadata_filters_supported": bool(meta),
         "autoplay_supported": timeline["autoplay_supported"],
-        "semantic_axes_supported": False,  # /manipulate reads legacy objects
+        "semantic_axes_supported": True,
         "engine": "v2",
     }
 

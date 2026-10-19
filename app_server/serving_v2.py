@@ -1027,3 +1027,304 @@ def get_progress(session: Session, dataset) -> dict:
         ),
     }
 
+
+# ─────────────────────────────────────────────────────────────────────
+# Phases H–J: Organized Grid, semantic axes / timeseries, overlays
+# ─────────────────────────────────────────────────────────────────────
+
+def _iter_item_vectors(session: Session, dataset_id: int, space_id: int, page: int = 2000):
+    """Yield ``(item, vector)`` for the dataset's active items that have a
+    vector in ``space_id``, keyset-paged by item id (never one statement
+    over the whole dataset — pg8000 has no server-side cursor)."""
+    last = 0
+    while True:
+        # Two entities, not (entity, list column): SQLAlchemy uniquifies rows
+        # that carry an ORM entity, and a bare vector column (a Python list)
+        # is unhashable.
+        rows = (
+            session.query(Item, ItemEmbedding)
+            .join(ItemEmbedding, ItemEmbedding.item_id == Item.id)
+            .filter(
+                Item.dataset_id == dataset_id,
+                Item.lifecycle == "active",
+                ItemEmbedding.space_id == space_id,
+                Item.id > last,
+            )
+            .order_by(Item.id)
+            .limit(page)
+            .all()
+        )
+        if not rows:
+            return
+        for item, emb in rows:
+            yield item, emb.vector
+        last = rows[-1][0].id
+
+
+def _embed_words(session: Session, dataset_id: int, words: list) -> list:
+    """Embed free text in the dataset's FROZEN space (the words must share
+    the items' space for cosine to mean anything)."""
+    space = _primary_space(session, dataset_id)
+    if space is None or not space.dims:
+        raise V2SearchNotReady(f"dataset {dataset_id} has no frozen primary embedding space")
+    from shared.ingest import steps
+
+    vectors = steps._embed_texts(space, list(words))
+    return space, [[float(v) for v in vec] for vec in vectors]
+
+
+def _group_of(item: Item, group_col: Optional[str]):
+    if group_col and item.item_metadata:
+        return item.item_metadata.get(group_col)
+    return None
+
+
+def semantic_axes(session: Session, dataset, word_x: str, word_y: str) -> list:
+    """Legacy /manipulate rows for a v2 dataset: each item placed at the
+    cosine similarities of its vector to the axis words (the same sign and
+    scale conventions as the legacy handler: y is negated, a lone x axis is
+    scaled by 100 and mirrored onto y, a lone y axis is mirrored onto x)."""
+    import numpy as np
+
+    words = [w for w in (word_x, word_y) if w]
+    if not words:
+        raise ValueError("Both words cannot be empty")
+    space, vectors = _embed_words(session, dataset.id, words)
+    axes = dict(zip(words, vectors))
+    ax = np.asarray(axes[word_x], dtype=float) if word_x else None
+    ay = np.asarray(axes[word_y], dtype=float) if word_y else None
+    if ax is not None:
+        ax = ax / (np.linalg.norm(ax) or 1.0)
+    if ay is not None:
+        ay = ay / (np.linalg.norm(ay) or 1.0)
+    group_col = _group_column(session, dataset.id)
+    rows = []
+    for item, vector in _iter_item_vectors(session, dataset.id, space.id):
+        v = np.asarray(vector, dtype=float)
+        v = v / (np.linalg.norm(v) or 1.0)
+        if ax is not None and ay is not None:
+            x, y = float(v @ ax), -float(v @ ay)
+        elif ax is not None:
+            x = float(v @ ax) * 100
+            y = -x
+        else:
+            y = -float(v @ ay)
+            x = -y
+        rows.append({
+            "object_id": to_wire_id(item.id),
+            "x": x,
+            "y": y,
+            "title": item.title,
+            "group": _group_of(item, group_col),
+            "date": item.event_date,
+        })
+    return rows
+
+
+def timeseries(session: Session, dataset, term: str, time_window: str) -> list:
+    """Legacy /timeseries rows for a v2 dataset: x = year (or fractional
+    year by month), y = -cosine(item, term); undated items are skipped."""
+    import numpy as np
+
+    space, (term_vec,) = _embed_words(session, dataset.id, [term])
+    t = np.asarray(term_vec, dtype=float)
+    t = t / (np.linalg.norm(t) or 1.0)
+    group_col = _group_column(session, dataset.id)
+    rows = []
+    for item, vector in _iter_item_vectors(session, dataset.id, space.id):
+        if item.event_date is None:
+            continue
+        v = np.asarray(vector, dtype=float)
+        v = v / (np.linalg.norm(v) or 1.0)
+        d = item.event_date
+        time_group = str(d.year) if time_window == "years" else d.year + (d.month - 1) / 12
+        rows.append({
+            "object_id": to_wire_id(item.id),
+            "x": time_group,
+            "y": -float(v @ t),
+            "title": item.title,
+            "group": _group_of(item, group_col),
+            "date": d,
+            "dataset_id": item.dataset_id,
+        })
+    return rows
+
+
+class OverlaySkipped(RuntimeError):
+    """A comparative overlay that cannot be placed in the base layout."""
+
+
+def _project_vectors(projection: Projection, vectors: list) -> list:
+    from shared.analysis import projection as _proj
+
+    if projection.method == "pca" and projection.model_blob:
+        return _proj._pca_transform(projection.model_blob, vectors)
+    if projection.method == "umap" and projection.model_ref:
+        reducer = _proj._load_umap_model(projection.model_ref)
+        return [[float(x), float(y)] for x, y in reducer.transform(vectors)]
+    raise OverlaySkipped(f"projection {projection.id} ({projection.method}) has no usable model")
+
+
+def overlay_rows(session: Session, base_dataset, addl_dataset) -> list:
+    """Legacy /data rows for a comparative overlay on a v2 BASE dataset: the
+    overlay's vectors — a v2 dataset's item embeddings or a legacy dataset's
+    object embeddings — placed with the base's promoted projection model,
+    which is only meaningful when both were embedded in the same space
+    (same provider, model and dims; otherwise ``OverlaySkipped``). Rows
+    carry the overlay's own ids (wire ids for v2 items, object ids for
+    legacy objects) and ``dataset_id``, so the client colours them as that
+    dataset; a v2 overlay also brings its own cluster fields."""
+    base_space = _primary_space(session, base_dataset.id)
+    projection = _promoted_projection(session, base_dataset.id)
+    if base_space is None or not base_space.dims or projection is None:
+        raise OverlaySkipped(f"base dataset {base_dataset.id} has no frozen space or promoted layout")
+
+    if is_v2_dataset(addl_dataset):
+        space = _primary_space(session, addl_dataset.id)
+        if space is None or not space.dims:
+            raise OverlaySkipped(f"overlay dataset {addl_dataset.id} has no frozen space")
+        if (space.provider, space.model, int(space.dims)) != (
+            base_space.provider, base_space.model, int(base_space.dims)
+        ):
+            raise OverlaySkipped(
+                f"overlay dataset {addl_dataset.id} was embedded with "
+                f"{space.provider}/{space.model} ({space.dims}d); the base uses "
+                f"{base_space.provider}/{base_space.model} ({base_space.dims}d)"
+            )
+        group_col = _group_column(session, addl_dataset.id)
+        items, vectors = [], []
+        for item, vector in _iter_item_vectors(session, addl_dataset.id, space.id):
+            items.append(item)
+            vectors.append([float(v) for v in vector])
+        if not items:
+            return []
+        coords = _project_vectors(projection, vectors)
+        clusters = cluster_assignments(session, addl_dataset.id, [it.id for it in items])
+        return [
+            _point_row(item, xy[0], xy[1], group_col, clusters.get(item.id))
+            for item, xy in zip(items, coords)
+        ]
+
+    # Legacy overlay: object embeddings must match the base space's dims.
+    from shared.database.database import Object
+
+    settings = getattr(addl_dataset, "settings", None) or {}
+    model = settings.get("embedding_model")
+    if model and base_space.model and model != base_space.model:
+        raise OverlaySkipped(
+            f"overlay dataset {addl_dataset.id} was embedded with {model}; the base "
+            f"uses {base_space.model}"
+        )
+    rows_out = []
+    last = 0
+    while True:
+        page = (
+            session.query(Object.id, Object.title, Object.group, Object.date, Object.embedding)
+            .filter(Object.dataset_id == addl_dataset.id, Object.id > last)
+            .order_by(Object.id)
+            .limit(2000)
+            .all()
+        )
+        if not page:
+            break
+        last = page[-1][0]
+        keep = [r for r in page if r[4] and len(r[4]) == int(base_space.dims)]
+        if len(keep) != len(page):
+            raise OverlaySkipped(
+                f"overlay dataset {addl_dataset.id} has {base_space.dims}d-incompatible embeddings"
+            )
+        coords = _project_vectors(projection, [[float(v) for v in r[4]] for r in keep])
+        for (oid, title, group, date, _), xy in zip(keep, coords):
+            rows_out.append({
+                "id": oid, "x": float(xy[0]), "y": float(xy[1]), "title": title,
+                "group": group, "date": date.isoformat() if date else None,
+                "cluster_topic": None, "cluster": None, "hdbscan_cluster": None,
+                "kmeans_cluster_topic": None, "hdbscan_cluster_topic": None,
+                "sisters": None, "sister_points": [], "centroid_point": None,
+                "dataset_id": addl_dataset.id, "object_id": oid, "reducer_id": None,
+            })
+    return rows_out
+
+
+def grid_topic_assignment(
+    session: Session,
+    dataset,
+    branching_factor: int,
+    leaves_depth: int,
+    removed_topics: set,
+    added_topics: dict,
+) -> tuple:
+    """The Organized Grid's ``(assignment, hierarchy)`` for a v2 dataset
+    (legacy: ``TopicTreeHierarchy`` over the topic table + an embedding
+    argmax over every object). The tree is the same construction over the
+    cluster topic set's leaves (ranked; node embeddings are comparable
+    within one producer), and items are assigned by MEMBERSHIP: each item's
+    cluster, mapped to the nearest tree leaf when its own node was folded
+    out of the ``branching_factor``-wide tree. User-added topics appear in
+    the hierarchy but collect no members (their text has no embedding in
+    the producer's space). Ids on the wire are wire ids."""
+    import numpy as np
+
+    from shared.database.utils import TopicTreeHierarchy, TopicTreeNode
+
+    topic_set = cluster_topic_set(session, dataset.id)
+    if topic_set is None:
+        return {}, {}
+    leaves = [
+        n for n in _cluster_nodes(session, topic_set)
+        if n.level == 0 and n.embedding is not None and n.canonical_text
+    ]
+    if not leaves:
+        return {}, {}
+
+    class _Hierarchy(TopicTreeHierarchy):
+        def getNewTopicNode(self, topic_text):  # no embedding in this space
+            return TopicTreeNode(text=topic_text, embedding=None)
+
+    hierarchy = _Hierarchy(dataset.id)
+    hierarchy.root_node.children = [
+        TopicTreeNode(n.id, n.canonical_text, [float(v) for v in n.embedding]) for n in leaves
+    ]
+    hierarchy.build_hierarchy_helper(hierarchy.root_node, branching_factor, leaves_depth)
+    hierarchy.add_topics(added_topics or {})
+    hierarchy.remove_topics(set(removed_topics or ()))
+    hierarchy_dict = hierarchy.get_topic_hierarchy_dict(leaves_depth)
+    # A small set (fewer clusters than the branching factor) has no nodes at
+    # the requested depth; use the deepest level that has any, so a two-
+    # cluster map still gets its two grids.
+    tree_leaves: list = []
+    for depth in range(leaves_depth, 0, -1):
+        tree_leaves = [n for n in hierarchy.get_nodes_at_depth(depth) if n.embedding is not None]
+        if tree_leaves:
+            break
+    if not tree_leaves:
+        return {}, hierarchy_dict
+
+    leaf_texts = [n.topic_text for n in tree_leaves]
+    L = np.asarray([n.embedding for n in tree_leaves], dtype=float)
+    L = L / (np.linalg.norm(L, axis=1, keepdims=True) + 1e-12)
+    # Every cluster node → the tree leaf it lands in (itself when kept).
+    target_of: dict = {}
+    for n in leaves:
+        if n.canonical_text in leaf_texts:
+            target_of[n.canonical_text] = n.canonical_text
+            continue
+        v = np.asarray(n.embedding, dtype=float)
+        v = v / (np.linalg.norm(v) + 1e-12)
+        target_of[n.canonical_text] = leaf_texts[int(np.argmax(L @ v))]
+
+    item_ids = [
+        i for (i,) in session.query(Item.id)
+        .filter(Item.dataset_id == dataset.id, Item.lifecycle == "active")
+        .order_by(Item.id)
+        .all()
+    ]
+    assignment: dict = {}
+    for item_id, (_, label) in cluster_assignments(session, dataset.id, item_ids).items():
+        target = target_of.get(label)
+        if target is not None:
+            assignment.setdefault(target, []).append(to_wire_id(item_id))
+    for ids in assignment.values():
+        ids.sort()
+    return assignment, hierarchy_dict
+

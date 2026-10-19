@@ -650,7 +650,7 @@ def test_agent_map_tools_read_v2_clusters(world, ds):
         assert caps["cluster_methods"] == ["kmeans", "hdbscan"]
         assert len(caps["topics"]) == 2 and {t["cluster_id"] for t in caps["topics"]} == {0, 1}
         assert caps["embedding_model"] == "fake-embed-model"
-        assert caps["semantic_axes_supported"] is False
+        assert caps["semantic_axes_supported"] is True
 
         desc = _json.loads(call("describe_map"))
         assert desc["region_count"] == 2 and desc["item_count"] == 6
@@ -943,3 +943,189 @@ def test_thumbnails_job_is_a_noop_without_images_and_never_fails(world, ds, monk
         monkeypatch.setattr(thumbs_mod, "_image_items", lambda session, did: [(1, "https://img.example/x.png")])
         out = thumbs_mod.thumbnails_v2(s, {"dataset_id": ds["id"], "dataset_slug": ds["slug"]})
         assert out["error"] == "storage down" and out["thumbnails"] == 0
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Phase G: the owner's timeline field resolves against v2 item metadata
+# ─────────────────────────────────────────────────────────────────────
+
+def test_timeline_field_resolves_against_v2_metadata(world, ds):
+    import json as _json
+
+    import timeline_field
+    from shared.database.database import Dataset
+
+    with world["S"]() as s:
+        resolved = timeline_field.resolve_timeline_capabilities(s, ds["id"], "Team")
+        assert resolved is not None
+        assert resolved["field"] == "Team" and resolved["mode"] == "numeric"
+        assert resolved["kind"] == "number" and resolved["min"] == 1.0 and resolved["max"] == 9.0
+        assert timeline_field.resolve_timeline_capabilities(s, ds["id"], "Nope") is None
+        # Owner maps the slider to it (what PATCH /dataset/{id}/settings stores).
+        row = s.get(Dataset, ds["id"])
+        row.settings = {**(row.settings or {}), "timeline_field": "Team"}
+        s.commit()
+    try:
+        session, call, _, _ = _tools(world, ds)
+        try:
+            caps = _json.loads(call("get_ui_capabilities"))
+        finally:
+            session.close()
+        assert caps["timeline_field"] == "Team" and caps["timeline_field_kind"] == "number"
+        assert caps["timeline_mode"] == "numeric" and caps["autoplay_supported"] is True
+        assert caps["date_range"] == {"min": 1, "max": 9}
+    finally:
+        with world["S"]() as s:
+            row = s.get(Dataset, ds["id"])
+            settings = dict(row.settings or {})
+            settings.pop("timeline_field", None)
+            row.settings = settings
+            s.commit()
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Phases H–J: Organized Grid, semantic axes / timeseries, overlays
+# ─────────────────────────────────────────────────────────────────────
+
+def test_grid_topic_assignment_from_membership(world, ds):
+    c = world["client"]
+    rows = _rows(world, ds)
+    labels = sorted({row["cluster_topic"] for row in rows})
+    body = {
+        "dataset_ids": [ds["id"]], "target_dataset_id": ds["id"], "branching_factor": 8,
+        "leaves_depth": 2, "removed_topics": [], "added_topics": {},
+    }
+    r = c.post(f"/dataset/{ds['id']}/grid-topic-assignment", json=body, headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    assignment, hierarchy = r.json()
+    assert hierarchy == {labels[0]: {}, labels[1]: {}} or hierarchy == {labels[1]: {}, labels[0]: {}}
+    assert sorted(assignment) == labels
+    assert sorted(sum(assignment.values(), [])) == sorted(row["id"] for row in rows)
+    for row in rows:
+        assert row["id"] in assignment[row["cluster_topic"]]
+
+    # Removing a topic folds its items into the nearest remaining leaf;
+    # a user-added topic appears in the tree but collects nothing.
+    body["removed_topics"] = [labels[0]]
+    body["added_topics"] = {"my own topic": {}}
+    assignment, hierarchy = c.post(
+        f"/dataset/{ds['id']}/grid-topic-assignment", json=body, headers=_h(world, "u1")
+    ).json()
+    assert set(hierarchy) == {labels[1], "my own topic"}
+    assert list(assignment) == [labels[1]] and len(assignment[labels[1]]) == len(rows)
+    assert c.post(f"/dataset/{ds['id']}/grid-topic-assignment", json=body).status_code == 401
+
+
+def test_semantic_axes_and_timeseries(world, ds):
+    import datetime as _dt
+
+    from shared.database.v2.models import Item
+
+    c = world["client"]
+    rows = _rows(world, ds)
+    r = c.post(
+        f"/manipulate/{ds['id']}?word_for_x_axis=rocket&word_for_y_axis=kitchen",
+        headers=_h(world, "u1"),
+    )
+    assert r.status_code == 200, r.text
+    axes = {row["object_id"]: row for row in r.json()}
+    assert set(axes) == {row["id"] for row in rows}
+    orbit = next(row for row in rows if row["title"] == "Orbit")
+    bread = next(row for row in rows if row["title"] == "Bread")
+    assert axes[orbit["id"]]["x"] > axes[bread["id"]]["x"]
+    assert axes[bread["id"]]["y"] < axes[orbit["id"]]["y"]  # y is negated similarity
+    only_x = c.post(f"/manipulate/{ds['id']}?word_for_x_axis=rocket", headers=_h(world, "u1")).json()
+    assert all(abs(row["y"] + row["x"]) < 1e-9 for row in only_x)
+    assert c.post(f"/manipulate/{ds['id']}", headers=_h(world, "u1")).status_code == 400
+    assert c.post(f"/manipulate/{ds['id']}?word_for_x_axis=rocket").status_code == 401
+
+    # Timeseries needs dates: none yet → []; date two items → two points.
+    assert c.get(f"/timeseries/{ds['id']}?y_axis=rocket", headers=_h(world, "u1")).json() == []
+    assert c.get(f"/timeseries/{ds['id']}?y_axis=rocket&time_window=weeks", headers=_h(world, "u1")).status_code == 400
+    with world["S"]() as s:
+        s.query(Item).filter(Item.id == orbit["id"] - 10**12).update({"event_date": _dt.datetime(2020, 3, 1)})
+        s.query(Item).filter(Item.id == bread["id"] - 10**12).update({"event_date": _dt.datetime(2021, 7, 1)})
+        s.commit()
+    try:
+        years = c.get(f"/timeseries/{ds['id']}?y_axis=rocket&time_window=years", headers=_h(world, "u1")).json()
+        by_id = {row["object_id"]: row for row in years}
+        assert set(by_id) == {orbit["id"], bread["id"]}
+        assert by_id[orbit["id"]]["x"] == "2020" and by_id[bread["id"]]["x"] == "2021"
+        assert by_id[orbit["id"]]["y"] < by_id[bread["id"]]["y"]  # more rocket → lower (negated)
+        assert by_id[orbit["id"]]["dataset_id"] == ds["id"]
+        months = c.get(f"/timeseries/{ds['id']}?y_axis=rocket&time_window=months", headers=_h(world, "u1")).json()
+        assert {row["x"] for row in months} == {2020 + 2 / 12, 2021 + 6 / 12}
+    finally:
+        with world["S"]() as s:
+            s.query(Item).filter(Item.id.in_([orbit["id"] - 10**12, bread["id"] - 10**12])).update(
+                {"event_date": None}, synchronize_session=False
+            )
+            s.commit()
+
+
+def test_overlays_are_placed_with_the_base_layout(world, ds, mp):
+    """A second v2 dataset in the same frozen space, and a legacy dataset
+    with same-dims embeddings, overlay onto the base map; a legacy dataset
+    from another model is skipped loudly; ACL applies to the overlay."""
+    from shared.analysis import topics_top_down
+    from shared.database.database import Dataset, Object
+    from shared.ingest import drain_queue_sync, steps
+
+    mp.setattr(steps, "_embed_texts", _fake_embed)
+    mp.setattr(topics_top_down, "_llm_label_cluster", _fake_label)
+    c = world["client"]
+    body = {
+        "name": "v2 overlay", "slug": "v2-overlay", "description": "d", "public": False,
+        "topics": [], "csv_string": CSV,
+        "field_map": {"title": "Title", "text": "Description", "link": "Link"},
+        "settings": {"engine": "v2", "topic_mode": "top_down"},
+    }
+    assert c.post("/upload/sheet", json=body, headers=_h(world, "u1")).status_code == 200
+    drain_queue_sync(world["S"])
+    with world["S"]() as s:
+        overlay_id = s.query(Dataset.id).filter(Dataset.slug == "v2-overlay").scalar()
+        legacy = Dataset(
+            name="legacy-overlay", slug="legacy-overlay", description="d",
+            owner_id=str(world["u1"]["id"]), owner_email=world["u1"]["email"], public=False,
+            data_type="csv", status="complete", settings={"embedding_model": "fake-embed-model"},
+        )
+        other_model = Dataset(
+            name="other-model", slug="other-model", description="d",
+            owner_id=str(world["u1"]["id"]), owner_email=world["u1"]["email"], public=False,
+            data_type="csv", status="complete", settings={"embedding_model": "some-other-model"},
+        )
+        s.add_all([legacy, other_model])
+        s.flush()
+        s.add_all([
+            Object(dataset_id=legacy.id, title="Legacy rocket", text="rockets", embedding=[3.0, 0.0, 0.1]),
+            Object(dataset_id=legacy.id, title="Legacy bread", text="bread", embedding=[0.0, 3.0, 0.2]),
+            Object(dataset_id=other_model.id, title="Other", text="x", embedding=[1.0, 1.0, 1.0]),
+        ])
+        s.commit()
+        legacy_id, other_id = legacy.id, other_model.id
+
+    base_rows = _rows(world, ds)
+    r = c.get(f"/dataset/{ds['id']}/data?addl={overlay_id}&addl={legacy_id}&addl={other_id}", headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    rows = r.json()
+    by_dataset = {}
+    for row in rows:
+        by_dataset.setdefault(row["dataset_id"], []).append(row)
+    assert len(by_dataset[ds["id"]]) == len(base_rows)
+    assert len(by_dataset[overlay_id]) == 6 and len(by_dataset[legacy_id]) == 2
+    assert other_id not in by_dataset  # another model: skipped, never mis-plotted
+    v2_overlay = by_dataset[overlay_id]
+    assert all(row["id"] >= 10**12 and row["cluster_topic"] for row in v2_overlay)
+    legacy_rows = {row["title"]: row for row in by_dataset[legacy_id]}
+    assert all(row["id"] < 10**12 for row in legacy_rows.values())
+    # Same text, same space → the overlay's rocket row lands on the base's space cluster.
+    space_pts = [row for row in base_rows if row["title"] in ("Orbit", "Lander", "Probe", "Comet")]
+    kitchen_pts = [row for row in base_rows if row["title"] not in ("Orbit", "Lander", "Probe", "Comet")]
+
+    def _dist(a, b):
+        return ((a["x"] - b["x"]) ** 2 + (a["y"] - b["y"]) ** 2) ** 0.5
+
+    lr = legacy_rows["Legacy rocket"]
+    assert min(_dist(lr, p) for p in space_pts) < min(_dist(lr, p) for p in kitchen_pts)
+    # A private overlay the caller cannot read is refused.
+    assert c.get(f"/dataset/{ds['id']}/data?addl={overlay_id}", headers=_h(world, "u2")).status_code in (401, 403)

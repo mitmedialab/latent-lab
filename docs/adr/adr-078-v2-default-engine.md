@@ -61,7 +61,7 @@ viewer loses until the serving gaps close.
 | Google Sheets | `GET /upload/sheet/preview` (`app_server/main.py`, `def get_sheet_preview`) fetches the sheet; the client then posts the rows through `POST /upload/sheet` | Same as CSV | Same as CSV | Follows the default (same door). |
 | Folder upload | `POST /upload/folder`, `POST /upload/folder_path` (`app_server/main.py`, `async def upload_folder`, `def upload_folder_path`) | **No.** Files land in object storage under `data/{slug}/content/`; the legacy step 2 (`get_data_from_folder`, `processing_server/utils/data.py:1207-1290`) downloads and parses them (OCR parser, PyMuPDF, direct text). v2 has no binary/parser lane (ADR-071 "Not yet"). | Everything (no lane). | **Legacy** (`V2_NONE`); an explicit `settings.engine="v2"` is now a 422 *before* the multi-minute upload; a user-tier pin is normalised to `legacy` on the row. |
 | Local live folder | `POST /create-live-dataset` (`app_server/main.py`, `async def create_live_dataset`) — `data_type="live_folder"`, no `source_type` | **No.** Watched by the legacy `LiveSourceWatcher` only. (The v2 `folder` *source type* exists, but it is a different door — `POST /create-live-url-dataset` with `source_type="folder"` and the `LATENTLAB_LOCAL_FOLDER_ROOTS` allowlist, ADR-071.) | Everything (no lane). | **Legacy** (`V2_NONE`). |
-| Live URL: git | `POST /create-live-url-dataset` (`app_server/main.py`, `async def create_live_url_dataset`) → v2 branch creates the `source` row and enqueues `source_sync`; the worker runs `processing_server/ingest_v2.py` | **Yes** (ADR-070). All four change legs; at-least-once tokens; webhook re-arm; event-feed → WS bridge (`processing_server/main.py:1182-1200`). | **Binary / non-UTF-8 / > 2 MiB files are skipped** ("skipped until the binary lane lands", `processing_server/ingest_v2.py:33-35,64-83`): PDFs, DOCX, images in a repo vanish, where legacy sends them to the parser. **Frontmatter dates (ADR-064) and mtime dates are not applied** — no `event_date` at all (`ingest_v2.py:97-102` builds the delivery with `title=os.path.basename`, no date), so the timeline is empty. **Author-level chunking (ADR-058) has no v2 lane** (the sync delivers whole files; `shared/migration_v2.py:110-112` refuses such datasets for the same reason). | **Explicit only** (`V2_EXPLICIT`): the default never moves it; an explicit request or AI Settings pin still routes v2 exactly as before, except that `code_chunking_method="author"` + `engine="v2"` is now a 422 instead of a silent whole-file ingest. |
+| Live URL: git | `POST /create-live-url-dataset` (`app_server/main.py`, `async def create_live_url_dataset`) → v2 branch creates the `source` row and enqueues `source_sync`; the worker runs `processing_server/ingest_v2.py` | **Yes** (ADR-070). All four change legs; at-least-once tokens; webhook re-arm; event-feed → WS bridge (`processing_server/main.py:1182-1200`). | **Binary / non-UTF-8 / > 2 MiB files are skipped** ("skipped until the binary lane lands", `processing_server/ingest_v2.py:33-35,64-83`): PDFs, DOCX, images in a repo vanish, where legacy sends them to the parser. **Frontmatter dates (ADR-064) and mtime dates were not applied** at audit time (no `event_date`; closed by phase F). **Author-level chunking (ADR-058) has no v2 lane** (the sync delivers whole files; `shared/migration_v2.py:110-112` refuses such datasets for the same reason). | **Explicit only** (`V2_EXPLICIT`): the default never moves it; an explicit request or AI Settings pin still routes v2 exactly as before, except that `code_chunking_method="author"` + `engine="v2"` is now a 422 instead of a silent whole-file ingest. |
 | Live URL: gdrive | same endpoint, `source_type="gdrive"`; `fetch_changes_v2` in `processing_server/live_sources/google_drive_adapter.py:205` | **Yes** (ADR-071): token-mismatch → full-state recovery, rename retraction. | Same text-only limitation (`ingest_v2._materialize_delivery` is shared): exported Docs/Sheets text works, native PDFs / images / Office files are skipped. No dates. | Explicit only. |
 | Live URL: folder source | same endpoint, `source_type="folder"`; `processing_server/live_sources/folder_adapter.py` | **Yes** (ADR-071), read-only watch under the allowlist. | Same text-only limitation; no mtime dates. | Explicit only. |
 | Tenant push | `app_server/api/v1/tenants/router.py:285-372` (`_ensure_push_dataset`) + `fetch_changes_v2` in `processing_server/live_sources/push_adapter.py:194` | **Yes** (ADR-071): provided-vector lane, at-least-once batch replay, dims-mismatch quarantine, `group` → `field_map.group`. | Nothing the legacy push lane did better; v2 is the stronger lane here (legacy loses a batch on a crash between the move and the commit). | **Follows the default** (`V2_DEFAULT`); `LATENTLAB_V2_PUSH_DATASETS=1` keeps forcing v2. |
@@ -129,7 +129,7 @@ v2 counterpart.
 - **Ingest parity** holds for the CSV / Google Sheets door (text-bearing
   rows), the push door and Generate. It does **not** hold for folder
   uploads, local live folders and the Mirror merge (no lane), nor for live
-  URL sources (text-only, undated, no author lane).
+  URL sources (text-only, no author lane).
 - **Viewer parity holds for no door.** On every v2 dataset the search bar
   404s, the chat agent answers from nothing, cluster colouring and labels
   are absent, thumbnails / concepts / grid / overlays / convergence /
@@ -256,12 +256,10 @@ v2 counterpart.
    loses on v2 is listed in (2).
 2. **Whether the remaining legacy-only features gate the flip**, each
    engine-wide and independent of this ADR: concept projections and
-   synthetic ideas (need a v2 variant-projection story), the Organized
-   Grid assignment (`grid-topic-assignment` reads legacy topics — the P5
-   topic tree is the natural replacement), comparative overlays and the
-   Convergence Lens (cross-dataset projection into one layout), semantic
-   axes / timeseries, and the ADR-075 timeline-field mapping (resolves
-   against the legacy metadata table; `item.metadata` could serve it).
+   synthetic ideas (need a v2 variant-projection story), the Convergence
+   Lens (needs a shared layout for two datasets; overlays now have one on
+   a v2 base, so this is the next natural step), and v2 overlays on a
+   legacy base.
 3. **Whether live URL sources should follow the default once the binary
    lane and frontmatter dates land**, or stay explicit-only until the
    author lane exists too (the `DOOR_V2_SUPPORT` row is the switch).
@@ -326,12 +324,40 @@ tests in `tests/test_v2_viewer_parity.py`:
   not on the path). Incremental: stored tiles are never re-downloaded.
   Known gap shared with legacy: `DELETE /dataset/{id}` does not remove
   the `thumbnails/{slug}/` prefix from object storage.
-- **Still legacy-only** — concept projections, synthetic ideas, Organized
-  Grid assignment (`grid-topic-assignment`), comparative overlays
-  (`addl`), the Convergence Lens, semantic axes / timeseries, the ADR-075
-  timeline-field mapping (it resolves against the legacy metadata
-  table); the live URL binary lane, frontmatter dates and the author
-  lane; the Mirror enrichment stages as v2 job kinds. The parity table
-  in `DOOR_V2_SUPPORT` is unchanged by phases A–E: the CSV / push doors
-  follow the default, the rest still need their ingest-side lanes.
+- **Phase F — dates on live URL items (done).** `ingest_v2` dates every
+  synced file like the legacy folder ingest does (ADR-064): the YAML
+  frontmatter date for text formats, honouring `date_frontmatter_key`
+  (unset = auto, `off` = mtime), else the file's mtime — so a v2 git /
+  Drive / folder dataset has a populated timeline. The live-URL parity
+  reason in `DOOR_V2_SUPPORT` now names only the binary lane and the
+  author lane.
+- **Phase G — the ADR-075 timeline field on v2 (done).**
+  `timeline_field.resolve_timeline_capabilities` classifies
+  `item.metadata[field]` when a dataset has no legacy metadata table, and
+  the agent's v2 capabilities honour the owner's `settings.timeline_field`.
+- **Phase H — Organized Grid (done).** `grid-topic-assignment` on a v2
+  target builds the same `TopicTreeHierarchy` over the cluster topic set's
+  leaves and assigns items by MEMBERSHIP (folded-out clusters map to the
+  nearest kept leaf; a set smaller than the branching factor uses the
+  deepest non-empty level); user-added topics appear in the tree but
+  collect no members; `/lapjv` was already engine-agnostic.
+- **Phase I — semantic axes and timeseries (done).** `/manipulate/{id}` and
+  `/timeseries/{id}` embed the axis words in the dataset's FROZEN space
+  and score keyset-paged item vectors (same sign and scale conventions as
+  legacy); the agent's `set_semantic_axes` is enabled on v2 again.
+- **Phase J — comparative overlays on a v2 base (done).**
+  `GET /dataset/{id}/data?addl=` places an overlay's vectors — a v2
+  dataset's item embeddings (same provider / model / dims required) or a
+  legacy dataset's object embeddings (same model and dims) — with the
+  base's promoted projection model; a mismatch is skipped with a warning,
+  never mis-plotted. Computed per request (no materialised overlay rows
+  yet). A LEGACY base still skips v2 overlays.
+- **Still legacy-only** — concept projections and synthetic ideas (they
+  build on legacy variant reducers), the Convergence Lens (422 on v2; the
+  agent's `find_convergence` declines), v2 overlays on a legacy base; the
+  live URL binary / parser lane and the author lane; the Mirror
+  enrichment stages as v2 job kinds. `DOOR_V2_SUPPORT` is unchanged by
+  phases A–J: the CSV / push doors follow the default, live URL sources
+  stay explicit-only until the binary lane lands, and the doors without a
+  lane stay on legacy.
 

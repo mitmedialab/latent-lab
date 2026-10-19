@@ -205,14 +205,16 @@ def resolve_timeline_capabilities(
                 autoload_with=session.bind,
             )
         except NoSuchTableError:
-            # No metadata table (a v2-engine dataset, or one still
-            # processing): nothing to map, and not worth a warning on
-            # every capabilities build.
-            log.debug(
-                "timeline_field: dataset %s has no metadata table; %r unresolved",
-                dataset_id, field_name,
-            )
-            return None
+            # No metadata table: a v2-engine dataset keeps its columns in
+            # item.metadata (ADR-078) — classify those; a legacy dataset
+            # still processing has nothing to map.
+            resolved = _resolve_v2(session, dataset_id, name)
+            if resolved is None:
+                log.debug(
+                    "timeline_field: dataset %s has no metadata table; %r unresolved",
+                    dataset_id, field_name,
+                )
+            return resolved
         if name not in table.columns:
             return None
         col = table.columns[name]
@@ -228,3 +230,32 @@ def resolve_timeline_capabilities(
         return None
     result["field"] = name
     return result
+
+
+def _resolve_v2(session: Any, dataset_id: int, name: str) -> Optional[Dict[str, Any]]:
+    """``classify_raw_column`` over ``item.metadata[name]`` of the dataset's
+    active v2 items (None when there are none, or on any failure)."""
+    try:
+        from sqlalchemy import select
+
+        from shared.database.v2.models import Item
+
+        col = Item.item_metadata[name].astext
+        rows = session.execute(
+            select(col).where(
+                Item.dataset_id == int(dataset_id),
+                Item.lifecycle == "active",
+                col.isnot(None),
+            )
+        ).fetchall()
+    except Exception as exc:  # noqa: BLE001 — never break the caller
+        log.debug("timeline_field: v2 lookup for dataset %s failed: %s", dataset_id, exc)
+        return None
+    if not rows:
+        return None
+    result = classify_raw_column(row[0] for row in rows)
+    if result is None:
+        return None
+    result["field"] = name
+    return result
+

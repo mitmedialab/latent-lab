@@ -1107,12 +1107,25 @@ def get_dataset_data(
                 status_code=404,
                 detail=f"Reducer {reducer_id} not found for dataset {id}",
             )
-        if addl:
-            logger.warning(
-                f"dataset {id} is v2-engine; addl overlays {addl} skipped "
-                "(unsupported until Phase 5)"
-            )
-        return serving_v2.get_data(session, dataset)
+        rows = serving_v2.get_data(session, dataset)
+        for addl_dataset_id in addl or []:
+            addl_dataset = dataset_table.get_record_by_id(session, addl_dataset_id)
+            if addl_dataset is None:
+                raise HTTPException(status_code=404, detail=f"Dataset {addl_dataset_id} not found")
+            if not addl_dataset.public:
+                if not current_user or str(current_user.id) != addl_dataset.owner_id:
+                    raise HTTPException(
+                        status_code=401,
+                        detail="Unauthorized access to additional dataset",
+                    )
+            # Overlays are placed with the base's promoted projection model
+            # (phase J); an overlay from another embedding space is skipped
+            # loudly, never mis-plotted.
+            try:
+                rows += serving_v2.overlay_rows(session, dataset, addl_dataset)
+            except serving_v2.OverlaySkipped as exc:
+                logger.warning(f"dataset {id}: overlay {addl_dataset_id} skipped: {exc}")
+        return rows
 
     if reducer_id is not None:
         # Variant reducer (concept projection). Confirm it belongs to this dataset.
@@ -3644,9 +3657,18 @@ def get_embeddings(
     current_user = Depends(get_current_user),
     session: Session = Depends(get_database),
 ):
-    require_dataset_read_access(
-        DatasetTable().get_record_by_id(session, dataset_id), current_user
-    )
+    dataset_row = DatasetTable().get_record_by_id(session, dataset_id)
+    require_dataset_read_access(dataset_row, current_user)
+
+    import serving_v2
+
+    if serving_v2.is_v2_dataset(dataset_row):
+        if not word_for_x_axis and not word_for_y_axis:
+            raise HTTPException(status_code=400, detail="Both words cannot be empty")
+        try:
+            return serving_v2.semantic_axes(session, dataset_row, word_for_x_axis, word_for_y_axis)
+        except serving_v2.V2SearchNotReady as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
 
     # Get the table having all the objects
     object_table = ObjectTable()
@@ -5003,14 +5025,21 @@ def timeseries_embedding(
     current_user = Depends(get_current_user),
     session: Session = Depends(get_database)
 ):
-    require_dataset_read_access(
-        DatasetTable().get_record_by_id(session, dataset_id), current_user
-    )
+    dataset_row = DatasetTable().get_record_by_id(session, dataset_id)
+    require_dataset_read_access(dataset_row, current_user)
     if time_window not in ["years", "months"]:
         raise HTTPException(
             status_code=400,
             detail="Invalid time_window value. Must be 'years' or 'months'."
         )
+
+    import serving_v2
+
+    if serving_v2.is_v2_dataset(dataset_row):
+        try:
+            return serving_v2.timeseries(session, dataset_row, y_axis, time_window)
+        except serving_v2.V2SearchNotReady as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
 
     object_table = ObjectTable()
 
@@ -5255,6 +5284,19 @@ def get_grid_topic_assignment(
     leaves_depth = data.leaves_depth
     removed_topics = set(data.removed_topics)
     added_topics = data.added_topics
+
+    # v2 target: the tree comes from the cluster topic set and items are
+    # assigned by membership (ADR-078 phase H). Overlaid datasets are not
+    # part of a v2 grid (no shared layout to assign them into).
+    import serving_v2
+
+    target = dataset_table.get_record_by_id(session, target_dataset_id)
+    if serving_v2.is_v2_dataset(target):
+        assignment, hierarchy = serving_v2.grid_topic_assignment(
+            session, target, branching_factor, leaves_depth, removed_topics, added_topics
+        )
+        sort_topic_hierarchy(hierarchy, assignment)
+        return (assignment, hierarchy)
 
     # build the topic hierarchy and then remove and add certain topics
     topic_hierarchy = TopicTreeHierarchy(target_dataset_id)

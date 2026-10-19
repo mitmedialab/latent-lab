@@ -16,6 +16,7 @@ idempotency, instead of silently lost work.
 
 import asyncio
 import logging
+import datetime
 import os
 from typing import List, Optional, Tuple
 
@@ -60,7 +61,47 @@ def _relative_native_id(adapter, identifier: str) -> str:
     return identifier
 
 
-def _materialize_delivery(adapter, identifier: str) -> Optional[ItemDelivery]:
+# Text formats whose YAML frontmatter is scanned for a date (ADR-064; the
+# same set the legacy folder ingest scans). Everything else dates by mtime.
+_FRONTMATTER_TEXT_EXTENSIONS = {".md", ".markdown", ".mdx", ".txt", ".rst", ".html", ".htm"}
+_FRONTMATTER_HEAD_CHARS = 8192
+
+
+def date_keys_for(settings: Optional[dict]) -> list:
+    """The frontmatter date keys a dataset's ``date_frontmatter_key`` setting
+    selects (ADR-064: unset = auto; "off" disables). Empty when the
+    processing server's frontmatter helper is not importable."""
+    try:
+        from utils.frontmatter import resolve_date_keys
+    except Exception:
+        return []
+    return resolve_date_keys((settings or {}).get("date_frontmatter_key"))
+
+
+def _event_date_for(identifier: str, native_id: str, text: str, date_keys: list):
+    """ADR-064 dating for a synced file: a frontmatter date when the file is
+    a text format and one of ``date_keys`` carries a parseable value, else
+    the file's mtime (what the legacy folder ingest records) — so a v2 live
+    dataset's timeline is populated like a legacy one's."""
+    ext = os.path.splitext(native_id)[1].lower()
+    if date_keys and ext in _FRONTMATTER_TEXT_EXTENSIONS:
+        try:
+            from utils.frontmatter import frontmatter_date_string
+
+            iso = frontmatter_date_string(text[:_FRONTMATTER_HEAD_CHARS], date_keys)
+            if iso:
+                return datetime.datetime.fromisoformat(iso)
+        except Exception as e:  # dating never fails a sync
+            logger.debug(f"v2 sync: frontmatter date for {native_id} skipped: {e}")
+    try:
+        return datetime.datetime.fromtimestamp(os.path.getmtime(identifier))
+    except OSError:
+        return None
+
+
+def _materialize_delivery(
+    adapter, identifier: str, date_keys: Optional[list] = None
+) -> Optional[ItemDelivery]:
     """Read one changed file into a delivery. Returns None for binary /
     oversized / unreadable files (logged, never silent)."""
     native_id = _relative_native_id(adapter, identifier)
@@ -101,11 +142,12 @@ def _materialize_delivery(adapter, identifier: str) -> Optional[ItemDelivery]:
         text=text,
         title=os.path.basename(native_id),
         link=link,
+        event_date=_event_date_for(identifier, native_id, text, date_keys or []),
     )
 
 
 def changes_to_batch(
-    adapter, change_set
+    adapter, change_set, date_keys: Optional[list] = None
 ) -> Tuple[List[ItemDelivery], List[str]]:
     """Translate a LiveSourceChangeSet into (deliveries, retractions).
 
@@ -138,7 +180,7 @@ def changes_to_batch(
         retractions.append(_relative_native_id(adapter, identifier))
 
     for identifier in changed:
-        d = _materialize_delivery(adapter, identifier)
+        d = _materialize_delivery(adapter, identifier, date_keys)
         if d is None:
             # Unmaterializable change → retract so we never serve the old
             # content as if current (no-op if it was never ingested).
@@ -325,7 +367,9 @@ def sync_dataset_to_v2(session, dataset, adapter=None) -> dict:
         )
         chunk_params = {"strategy": "whole"}
     else:
-        deliveries, retractions = changes_to_batch(adapter, change_set)
+        deliveries, retractions = changes_to_batch(
+            adapter, change_set, date_keys_for(dataset.settings)
+        )
 
     # A full-state change set (initial sync / unknown base SHA) enumerates
     # the source's entire current tree — reconcile as a snapshot so items

@@ -136,8 +136,8 @@ behavior:
   (`default_engine` in the admin AI Settings → `LATENTLAB_DEFAULT_ENGINE` →
   `legacy`) — gated by the per-door parity table `DOOR_V2_SUPPORT`: the
   default moves `sheet` (CSV / Google Sheets / SDK), `tenant-push` and
-  `generate`; `live-url` is explicit-only (the v2 sync is UTF-8-text-only,
-  undated, no author lane); `folder`, `live-folder` and `mirror` have no v2
+  `generate`; `live-url` is explicit-only (the v2 sync is UTF-8-text-only
+  and has no author lane); `folder`, `live-folder` and `mirror` have no v2
   lane, stay on legacy with the reason logged, and answer an explicit `v2`
   with a 422 (a user-tier pin is normalised to `legacy` on the row — it used
   to strand a legacy row stamped v2). `upload_sheet` keys the Mirror door on
@@ -158,10 +158,17 @@ behavior:
   (CSV-backed v2 only) with `topics_assign` joining later items to the
   nearest top-down cluster; `thumbnails_v2` stores wire-id-keyed tiles and
   atlases through the processing server's thumbnail toolkit (seam
-  `_backend()`; `skipped` elsewhere; never a failed job). Still
-  legacy-only: concepts, synthetic ideas, Organized Grid assignment,
-  `addl` overlays, convergence, semantic axes, the ADR-075 timeline-field
-  mapping. Tests: `tests/test_default_engine.py`,
+  `_backend()`; `skipped` elsewhere; never a failed job); v2 live items
+  are dated from frontmatter or mtime (`ingest_v2._event_date_for`); the
+  ADR-075 timeline field resolves against `item.metadata`; the Organized
+  Grid assigns v2 items by cluster membership
+  (`serving_v2.grid_topic_assignment`); `/manipulate` and `/timeseries`
+  score keyset-paged item vectors against words embedded in the frozen
+  space; `addl` overlays on a v2 base are placed with the base's
+  projection model (`serving_v2.overlay_rows`, same space required,
+  mismatch skipped loudly). Still legacy-only: concepts, synthetic ideas,
+  the Convergence Lens, v2 overlays on a legacy base. Tests:
+  `tests/test_default_engine.py`,
   `tests/test_default_engine_doors.py`, `tests/test_v2_viewer_parity.py`.
 - **Live bridge + serving (ADR-070)**: v2 live git datasets sync via
   `source_sync` jobs (`processing_server/ingest_v2.py`) — all four change

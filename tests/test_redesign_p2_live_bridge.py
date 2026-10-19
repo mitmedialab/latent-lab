@@ -407,3 +407,38 @@ def ingest_v2_enqueue(session, dataset_id):
     import ingest_v2
 
     return ingest_v2.enqueue_source_sync(session, dataset_id)
+
+
+def test_synced_files_are_dated_from_frontmatter_or_mtime(S, world, fake_embedder):
+    """ADR-078 phase F: a v2 live dataset's items carry an event_date like
+    legacy folder items — the YAML frontmatter date for text files that
+    have one (ADR-064, on by default), the file's mtime otherwise — so the
+    timeline is populated instead of empty."""
+    import datetime as _dt
+
+    from shared.database.v2.models import Item
+
+    origin = world["origin"]
+    (origin / "post.md").write_text(
+        "---\ntitle: A dated post\ndate: 2021-05-04\n---\n\nBody of the dated post."
+    )
+    _git(origin, "add", ".")
+    _git(origin, "commit", "-m", "dated post")
+    result = _sync(S, world)
+    assert result["created"] == 3
+    with S() as s:
+        items = {
+            i.native_id: i
+            for i in s.query(Item).filter(Item.dataset_id == world["dataset_id"]).all()
+        }
+    assert items["post.md"].event_date.date() == _dt.date(2021, 5, 4)
+    # No frontmatter → mtime (today's checkout), never None.
+    assert items["readme.md"].event_date is not None
+    assert items["readme.md"].event_date.date() >= _dt.date(2021, 5, 4)
+
+    # "off" forces mtime even where frontmatter exists.
+    import ingest_v2
+
+    assert ingest_v2.date_keys_for({"date_frontmatter_key": "off"}) == []
+    assert "date" in ingest_v2.date_keys_for({})
+

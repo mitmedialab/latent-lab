@@ -81,8 +81,7 @@ DOOR_V2_SUPPORT: dict = {
     UPLOAD_LIVE_URL: (
         V2_EXPLICIT,
         "the v2 live sync ingests UTF-8 text files only (binary, PDF and "
-        "oversized files are skipped), ignores frontmatter dates and "
-        "author-level chunking, and titles items by file name",
+        "oversized files are skipped) and has no author-level chunking lane",
     ),
     UPLOAD_FOLDER: (
         V2_NONE,
