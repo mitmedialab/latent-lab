@@ -320,7 +320,7 @@ async def _llm_label_cluster(sample_texts, item_type, cluster_size, existing_lab
 
 async def extract_topics_topdown(
     dataset_id, cluster_info, item_type=None, sample_size=10,
-    prior_labels=None,
+    prior_labels=None, sample_fn=None,
 ):
     """
     For each cluster, sample N items nearest centroid, ask LLM for topic label.
@@ -336,6 +336,9 @@ async def extract_topics_topdown(
         sample_size: items to sample per cluster for LLM
         prior_labels: optional set of labels from parent/sibling levels to
             avoid semantic duplication across the full hierarchy
+        sample_fn: optional ``(member_ids, centroid_embedding, n) -> {id:
+            {title, text, image, group}}`` replacing the legacy object-table
+            sampler (the v2 engine samples its items in memory)
 
     Returns:
         {topic_label: {cluster_id, member_ids, centroid_embedding, size}}
@@ -352,10 +355,13 @@ async def extract_topics_topdown(
 
     for cluster_id, info in sorted(cluster_info.items()):
         # Sample nearest items to centroid
-        nearest_ids = _get_nearest_to_centroid(
-            dataset_id, info["member_ids"], info["centroid_embedding"], n=sample_size
-        )
-        sample_texts = _get_object_texts(nearest_ids)
+        if sample_fn is not None:
+            sample_texts = sample_fn(info["member_ids"], info["centroid_embedding"], sample_size)
+        else:
+            nearest_ids = _get_nearest_to_centroid(
+                dataset_id, info["member_ids"], info["centroid_embedding"], n=sample_size
+            )
+            sample_texts = _get_object_texts(nearest_ids)
 
         if not sample_texts:
             logger.warning(f"Cluster {cluster_id}: no text found for samples, skipping")

@@ -73,9 +73,8 @@ viewer loses until the serving gaps close.
 ### B. What a viewer loses on a v2 dataset (serving-layer coverage, as audited)
 
 > This table is the audit as of the knob's design. Phases A–E (see
-> *Implementation status*) have since closed the rows marked in bold here
-> except concepts, synthetic ideas, the Organized Grid assignment,
-> overlays, convergence and semantic axes.
+> *Implementation status*) have since closed every row marked in bold
+> here; the table is kept as the record of what the audit found.
 
 Every endpoint the dataset page calls (`client/src` inventory), against
 `app_server/serving_v2.py` and the v2 branches in `app_server/main.py`
@@ -94,11 +93,11 @@ answers from the unguarded endpoints instead of empty ones.
 | **Cluster colouring / HDBSCAN legend** | `GET /dataset/{id}/cluster-labels` (fires on load: default clustering view is `hdbscan`) | **Silently `[]`** — reads `ClusterLabel`, which v2 never writes; `/data` rows carry `cluster: None`. The map opens coloured by `group`, so a CSV without a group column is a single-colour map with no cluster legend. | `main.py`, `def get_cluster_labels`; `serving_v2._point_row` |
 | **Chat / Q&A agent** | `POST /dataset/{id}/qa-agent-stream`, `/qa-agent`, `/qa-search` | **Answers from an empty corpus.** No engine guard; every current-dataset tool (`list_documents`, `search_documents`, `read_document`, `keyword_search`, `count_documents`, field tools, `describe_map`, `find_topics`, `get_ui_capabilities`, citations) reads `Object` / `metadata-table-{id}` / `ClusterLabel`. Only the cross-dataset system tools are v2-aware. | `app_server/agentic_qa.py:2116-2128, 2151, 2221-2246, 2683, 3549-3572` (legacy); `:3000-3338` (v2-aware) |
 | **Thumbnails / atlas / "Show thumbnails"** | `GET /dataset/{slug}/atlas`, `/atlas/{file}`, `/thumbnail/{file}`, `POST /dataset/{slug}/generate-thumbnails` | Atlas `{"atlases": [], "metadata": {}}`; files 404; manual generation 500s (no `converted_data.csv` on v2). | `main.py`, `def get_dataset_atlas_data`, `def manually_generate_thumbnails` |
-| **Concept projections / latent manipulation** | `GET/POST /dataset/{id}/concepts*`, `GET /dataset/{id}/data?reducer_id=` (the `/concepts` list fires on load in the default display mode) | Lists empty; `POST` is accepted (201) and the processing-server job then fails (loads legacy embeddings, needs the legacy reducer). | `main.py`, `def create_concept`; `processing_server/concept_projection_job.py:164-184, 432-438, 512-520` |
-| **Synthetic ideas** | `POST /dataset/{id}/generate` | Spends the chat + image calls, then 404 "No reducers associated". | `main.py`, `def generate_data` |
+| **Concept projections / latent manipulation** | `GET/POST /dataset/{id}/concepts*`, `GET /dataset/{id}/data?reducer_id=` (the `/concepts` list fires on load in the default display mode) | Lists empty; `POST` is accepted (201) and the processing-server job then fails (loads legacy embeddings, needs the legacy reducer). *Closed by phase N.* | `main.py`, `def create_concept`; `processing_server/concept_projection_job.py:164-184, 432-438, 512-520` |
+| **Synthetic ideas** | `POST /dataset/{id}/generate` | Spends the chat + image calls, then 404 "No reducers associated". *Closed by phase O.* | `main.py`, `def generate_data` |
 | **Organized Grid** | `POST /dataset/{id}/grid-topic-assignment`, `/lapjv` | Assignment `({}, {})` (reads `Topic` / `ReducedTopic` / `Object.embedding`); lapjv itself is pure math and fine. | `main.py`, `def get_grid_topic_assignment`; `shared/database/utils.py:27-41, 255-261` |
-| **Comparative overlays** | `GET /dataset/{id}/data?addl=` | Overlays skipped with a warning when either side is v2. | `main.py:1063-1074, 1115, 1789` |
-| **Convergence Lens** | `GET /dataset/{id}/convergence` | 422 when either dataset is v2. | `main.py:1283-1290` |
+| **Comparative overlays** | `GET /dataset/{id}/data?addl=` | Overlays skipped with a warning when either side is v2. *Closed by phases J and L.* | `main.py:1063-1074, 1115, 1789` |
+| **Convergence Lens** | `GET /dataset/{id}/convergence` | 422 when either dataset is v2. *Closed by phase M.* | `main.py:1283-1290` |
 | Semantic axes / timeseries | `POST /manipulate/{id}`, `GET /timeseries/{id}` | Empty (legacy `Object` only). | `main.py:3477-3480, 4781-4788` |
 | Summary panel | `POST /dataset/{id}/summarize` | LLM called with empty context (`get_text_by_ids` with wire ids). | `main.py:3418-3440` |
 | List view embeddings | `GET /dataset/{id}/object-embeddings` | `[]`. | `main.py:2686-2692` |
@@ -300,8 +299,8 @@ tests in `tests/test_v2_viewer_parity.py`:
   Every current-dataset tool — list / search / read / keyword / count /
   field values / rank, capabilities, describe_map, find_topics,
   highlight_topic, focus_object, metadata filters — answers from v2;
-  citations and topic chips resolve wire ids; `find_convergence`
-  declines on v2 with a message instead of computing over nothing.
+  citations and topic chips resolve wire ids (`find_convergence` runs on
+  v2 since phase M).
 - **Phase D — `/append` (done).** `POST /dataset/{id}/append` on a CSV-backed
   v2 dataset translates the canonical-keyed items back through the
   source's field map and pushes them as a DELTA batch (`upsert_batch`,
@@ -351,13 +350,49 @@ tests in `tests/test_v2_viewer_parity.py`:
   legacy dataset's object embeddings (same model and dims) — with the
   base's promoted projection model; a mismatch is skipped with a warning,
   never mis-plotted. Computed per request (no materialised overlay rows
-  yet). A LEGACY base still skips v2 overlays.
-- **Still legacy-only** — concept projections and synthetic ideas (they
-  build on legacy variant reducers), the Convergence Lens (422 on v2; the
-  agent's `find_convergence` declines), v2 overlays on a legacy base; the
-  live URL binary / parser lane and the author lane; the Mirror
-  enrichment stages as v2 job kinds. `DOOR_V2_SUPPORT` is unchanged by
-  phases A–J: the CSV / push doors follow the default, live URL sources
-  stay explicit-only until the binary lane lands, and the doors without a
-  lane stay on legacy.
+  yet).
+- **Phase K — the topic producer follows the legacy precedence (done).**
+  `shared.ingest.engine.resolve_topic_modes`: the dataset's
+  `topic_methods` / `topic_mode`, else the admin AI Settings, else
+  `TOPIC_MODE`, else top-down (the v2 scheduler used to default to the
+  per-row bottom-up producer and ignore the AI Settings). Both producers
+  run when both are selected. `tests/test_topic_mode_resolution.py`.
+- **Phase L — v2 overlays on a LEGACY base (done).** Both `/data` routes
+  transform a v2 overlay's item vectors with the base's reducer model
+  (`serving_v2.legacy_overlay_rows`; same-model required, a model that
+  refuses the vectors is skipped loudly); rows carry wire ids, the
+  overlay's cluster fields and the base's `reducer_id`. With phase J every
+  engine pairing overlays in either direction.
+- **Phase M — the Convergence Lens across engines (done).**
+  `convergence.load_pair_points` supplies both sides' points in A's layout
+  whatever engine each is on (a v2 A's layout is its promoted projection;
+  B is placed exactly as the overlay draws it); `embedding_model_of`
+  reads a v2 side's frozen space; the metadata helpers weight a v2 side
+  from `item.metadata`; the artifact key carries a per-side content stamp
+  (count, highest id, highest version) so a live v2 side invalidates its
+  own cache; the endpoint's 422 guard and the agent's decline are gone
+  (`find_convergence` uses the promoted projection as the shared space).
+- **Phase N — concept projections / latent manipulation on v2 (done).**
+  `shared/analysis/concepts_v2.py` is the lane both servers share: the
+  job (`processing_server/jobs/concept_projection_job.py`, engine-aware
+  via `settings.engine`) loads item vectors by wire id, embeds the
+  description in the FROZEN space (no deployment-model check), aligns
+  k=0 to the promoted layout, stores each variant as a `projection` row of
+  method `concept_variant` / state `variant` (invisible to refit,
+  promotion and retention) keyed to the legacy `Reducer` row that remains
+  the client-facing variant id, and labels clusters from v2 item texts
+  (`extract_topics_topdown(sample_fn=…)`) into `cluster_label` with wire
+  member ids. `POST /concepts` checks the frozen space instead of the
+  deployment model; `/data?reducer_id=` serves the variant with its
+  labels' assignment; `/cluster-labels?reducer_id=` reads the same rows;
+  `/similarities` scores item vectors; delete removes the projections.
+  The client's slider is unchanged.
+- **Phase O — synthetic ideas on v2 (done).** `POST /dataset/{id}/generate`
+  embeds the idea in the frozen space and places it with the promoted
+  projection model.
+- **Still legacy-only** — the live URL binary / parser lane and the
+  author lane; the Mirror enrichment stages as v2 job kinds; the folder
+  and local live-folder doors. `DOOR_V2_SUPPORT` is unchanged by phases
+  A–O: live URL sources stay explicit-only until the binary lane lands,
+  and the doors without a lane stay on legacy.
 

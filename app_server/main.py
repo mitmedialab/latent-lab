@@ -1077,6 +1077,45 @@ def get_dataset_by_slug(
 
 
 # FastAPI endpoint retrieves reduced data points for a dataset
+def _v2_base_overlay_rows(session, dataset, addl, current_user) -> list:
+    """Comparative overlays on a v2 BASE: each overlay (v2 or legacy) is
+    placed with the base's promoted projection model (phase J); one from
+    another embedding space is skipped loudly, never mis-plotted. ACL on
+    every overlay is the same public-or-owner gate as the base."""
+    import serving_v2
+
+    dataset_table = DatasetTable()
+    rows: list = []
+    for addl_dataset_id in addl or []:
+        addl_dataset = dataset_table.get_record_by_id(session, addl_dataset_id)
+        if addl_dataset is None:
+            raise HTTPException(status_code=404, detail=f"Dataset {addl_dataset_id} not found")
+        if not addl_dataset.public:
+            if not current_user or str(current_user.id) != addl_dataset.owner_id:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Unauthorized access to additional dataset",
+                )
+        try:
+            rows += serving_v2.overlay_rows(session, dataset, addl_dataset)
+        except serving_v2.OverlaySkipped as exc:
+            logger.warning(f"dataset {dataset.id}: overlay {addl_dataset_id} skipped: {exc}")
+    return rows
+
+
+def _legacy_base_v2_overlay_rows(session, dataset, reducer, addl_dataset) -> list:
+    """A v2 overlay on a LEGACY base (phase L): the overlay's item vectors
+    transformed by the base's reducer model; skipped loudly when the
+    overlay was embedded elsewhere or the model refuses the vectors."""
+    import serving_v2
+
+    try:
+        return serving_v2.legacy_overlay_rows(session, dataset, reducer, addl_dataset)
+    except serving_v2.OverlaySkipped as exc:
+        logger.warning(f"dataset {dataset.id}: v2 overlay {addl_dataset.id} skipped: {exc}")
+        return []
+
+
 @app.get("/dataset/{id}/data")
 def get_dataset_data(
     id: int,
@@ -1103,29 +1142,17 @@ def get_dataset_data(
 
     if serving_v2.is_v2_dataset(dataset):
         if reducer_id is not None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Reducer {reducer_id} not found for dataset {id}",
-            )
+            # A concept-projection variant (latent manipulation slider):
+            # the variant projection's points with its own cluster labels.
+            rows = serving_v2.variant_rows(session, dataset, reducer_id)
+            if rows is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Reducer {reducer_id} not found for dataset {id}",
+                )
+            return rows
         rows = serving_v2.get_data(session, dataset)
-        for addl_dataset_id in addl or []:
-            addl_dataset = dataset_table.get_record_by_id(session, addl_dataset_id)
-            if addl_dataset is None:
-                raise HTTPException(status_code=404, detail=f"Dataset {addl_dataset_id} not found")
-            if not addl_dataset.public:
-                if not current_user or str(current_user.id) != addl_dataset.owner_id:
-                    raise HTTPException(
-                        status_code=401,
-                        detail="Unauthorized access to additional dataset",
-                    )
-            # Overlays are placed with the base's promoted projection model
-            # (phase J); an overlay from another embedding space is skipped
-            # loudly, never mis-plotted.
-            try:
-                rows += serving_v2.overlay_rows(session, dataset, addl_dataset)
-            except serving_v2.OverlaySkipped as exc:
-                logger.warning(f"dataset {id}: overlay {addl_dataset_id} skipped: {exc}")
-        return rows
+        return rows + _v2_base_overlay_rows(session, dataset, addl, current_user)
 
     if reducer_id is not None:
         # Variant reducer (concept projection). Confirm it belongs to this dataset.
@@ -1143,7 +1170,8 @@ def get_dataset_data(
     else:
         reducer = dataset_table.get_primary_reducer(session, dataset)
     all_reduced_objects = dataset_table.get_all_reduced_objects(session, dataset, reducer)
-    
+    v2_overlay_rows: list = []
+
     # Debug: Check if sisters field is accessible on the first object
     if all_reduced_objects and len(all_reduced_objects) > 0:
         first_obj = all_reduced_objects[0]
@@ -1167,11 +1195,10 @@ def get_dataset_data(
                     )
 
             if serving_v2.is_v2_dataset(addl_dataset):
-                # A v2 dataset has no legacy objects to project into this
-                # reducer — load_from_reducer would blow up. Skip loudly.
-                logger.warning(
-                    f"addl dataset {addl_dataset_id} is v2-engine; overlay "
-                    "skipped (unsupported until Phase 5)"
+                # A v2 overlay has no legacy objects to materialize; its
+                # item vectors go through this reducer's model instead.
+                v2_overlay_rows += _legacy_base_v2_overlay_rows(
+                    session, dataset, reducer, addl_dataset
                 )
                 continue
 
@@ -1226,8 +1253,8 @@ def get_dataset_data(
             "reducer_id": obj.reducer_id,
         }
     
-    result = [reduced_object_to_dict(obj) for obj in all_reduced_objects]
-    
+    result = [reduced_object_to_dict(obj) for obj in all_reduced_objects] + v2_overlay_rows
+
     # Debug: Log sample to verify sisters field is being retrieved
     if result and len(result) > 0:
         sample = result[0]
@@ -1336,18 +1363,22 @@ def get_dataset_convergence(
 
     import serving_v2
 
-    if serving_v2.is_v2_dataset(dataset) or serving_v2.is_v2_dataset(addl_dataset):
-        raise HTTPException(
-            status_code=422,
-            detail="Convergence Lens is not yet supported for v2-engine "
-                   "datasets (no shared legacy reducer space to overlay).",
-        )
-
-    primary_reducer = dataset_table.get_primary_reducer(session, dataset)
-    if primary_reducer is None:
-        raise HTTPException(
-            status_code=404, detail="No primary reducer found for this dataset."
-        )
+    if serving_v2.is_v2_dataset(dataset):
+        # A v2 primary's layout is its promoted projection; the overlay
+        # (v2 or legacy) is placed with that projection's model, exactly as
+        # the comparative overlay draws it.
+        primary_reducer = serving_v2._promoted_projection(session, dataset.id)
+        if primary_reducer is None:
+            raise HTTPException(
+                status_code=404,
+                detail="This dataset has no promoted layout yet (still processing?).",
+            )
+    else:
+        primary_reducer = dataset_table.get_primary_reducer(session, dataset)
+        if primary_reducer is None:
+            raise HTTPException(
+                status_code=404, detail="No primary reducer found for this dataset."
+            )
 
     try:
         # Explicit weight specs win per side; a preset fills the rest and
@@ -1862,12 +1893,10 @@ def get_dataset_data_by_slug(
     import serving_v2
 
     if serving_v2.is_v2_dataset(dataset):
+        rows = serving_v2.get_data(session, dataset, limit=limit, offset=offset or 0)
         if addl:
-            logger.warning(
-                f"dataset slug={slug} is v2-engine; addl overlays {addl} "
-                "skipped (unsupported until Phase 5)"
-            )
-        return serving_v2.get_data(session, dataset, limit=limit, offset=offset or 0)
+            rows += _v2_base_overlay_rows(session, dataset, addl, current_user)
+        return rows
 
     reducer = dataset_table.get_primary_reducer(session, dataset)
 
@@ -1939,6 +1968,7 @@ def get_dataset_data_by_slug(
         return compact_json_response(payload)
 
     all_reduced_objects = dataset_table.get_all_reduced_objects(session, dataset, reducer)
+    v2_overlay_rows: list = []
 
     if addl:
         for addl_dataset_id in addl:
@@ -1946,11 +1976,10 @@ def get_dataset_data_by_slug(
             require_dataset_read_access(addl_dataset, current_user)
 
             if serving_v2.is_v2_dataset(addl_dataset):
-                # A v2 dataset has no legacy objects to project into this
-                # reducer — load_from_reducer would blow up. Skip loudly.
-                logger.warning(
-                    f"addl dataset {addl_dataset_id} is v2-engine; overlay "
-                    "skipped (unsupported until Phase 5)"
+                # A v2 overlay has no legacy objects to materialize; its
+                # item vectors go through this reducer's model instead.
+                v2_overlay_rows += _legacy_base_v2_overlay_rows(
+                    session, dataset, reducer, addl_dataset
                 )
                 continue
 
@@ -1963,13 +1992,13 @@ def get_dataset_data_by_slug(
                 session, addl_dataset, reducer
             )
 
+    result = [reduced_object_to_dict(obj) for obj in all_reduced_objects] + v2_overlay_rows
+
     start = offset or 0
     if limit is not None:
-        all_reduced_objects = all_reduced_objects[start : start + limit]
+        result = result[start : start + limit]
     elif start:
-        all_reduced_objects = all_reduced_objects[start:]
-
-    result = [reduced_object_to_dict(obj) for obj in all_reduced_objects]
+        result = result[start:]
 
     return result
 
@@ -2406,11 +2435,11 @@ def get_cluster_labels(
     require_dataset_read_access(dataset, current_user)
     import serving_v2
 
-    if serving_v2.is_v2_dataset(dataset):
-        # v2 clusters are the topic set's membership (ADR-072); no variant
-        # reducers exist, so a reducer_id scope has nothing to answer.
-        if reducer_id is not None:
-            return []
+    if serving_v2.is_v2_dataset(dataset) and reducer_id is None:
+        # v2 clusters are the topic set's membership (ADR-072). A
+        # reducer_id scope names a concept-projection variant, whose labels
+        # live in cluster_label (wire member ids) like the legacy ones —
+        # served by the query below.
         labels = serving_v2.get_cluster_labels(session, dataset, method=method)
         if level is not None:
             labels = [l for l in labels if l["hierarchy_level"] == level]
@@ -2517,10 +2546,24 @@ def create_concept(
     if not name or not description:
         raise HTTPException(status_code=400, detail="name and description are required")
 
-    # Strict model-match enforcement (spec §"Strict Model-Match Enforcement").
+    import serving_v2
+
     snapshot_model = ((dataset.settings or {}).get("embedding_model") or "").strip()
-    current_model = (get_embedding_model() or "").strip()
-    if snapshot_model and current_model and snapshot_model != current_model:
+    if serving_v2.is_v2_dataset(dataset):
+        # A v2 dataset embeds the concept description in its FROZEN space
+        # (the job never calls the deployment's current model), so the only
+        # precondition is that the space exists.
+        space = serving_v2._primary_space(session, dataset.id)
+        if space is None or not space.dims:
+            raise HTTPException(
+                status_code=409,
+                detail="This dataset has no frozen embedding space yet; wait for processing to finish.",
+            )
+        current_model = (space.model or "").strip()
+    else:
+        current_model = (get_embedding_model() or "").strip()
+    # Strict model-match enforcement (spec §"Strict Model-Match Enforcement").
+    if not serving_v2.is_v2_dataset(dataset) and snapshot_model and current_model and snapshot_model != current_model:
         raise HTTPException(
             status_code=409,
             detail=(
@@ -2604,6 +2647,10 @@ def delete_concept(
     # Now wipe the variant reducers + their reduced_objects + cluster_labels.
     if variant_reducer_ids:
         from shared.database import ClusterLabel
+        from shared.analysis import concepts_v2
+
+        # A v2 dataset's variants are projection rows (phase N).
+        concepts_v2.delete_variant_projections(session, id, variant_reducer_ids)
         session.query(ClusterLabel).filter(
             ClusterLabel.reducer_id.in_(variant_reducer_ids)
         ).delete(synchronize_session=False)
@@ -2752,12 +2799,24 @@ def get_concept_similarities(
         )
     direction_unit = direction_arr / dnorm
 
-    # Pull (id, embedding) for every object; compute cosine sim to direction.
-    rows = (
-        session.query(Object.id, Object.embedding)
-        .filter(Object.dataset_id == id)
-        .all()
-    )
+    import serving_v2
+
+    if serving_v2.is_v2_dataset(dataset):
+        # v2: item vectors from the frozen primary space, keyed by wire id.
+        space = serving_v2._primary_space(session, id)
+        if space is None:
+            return []
+        rows = [
+            (serving_v2.to_wire_id(item.id), vector)
+            for item, vector in serving_v2._iter_item_vectors(session, id, space.id)
+        ]
+    else:
+        # Pull (id, embedding) for every object; compute cosine sim to direction.
+        rows = (
+            session.query(Object.id, Object.embedding)
+            .filter(Object.dataset_id == id)
+            .all()
+        )
 
     out = []
     for oid, emb in rows:
@@ -4024,11 +4083,33 @@ def generate_data(
             detail=f"Failed to generate idea: {str(e)}"
         )
 
-    embedding_response = get_embedding_response(
-        input=idea_text_json["description"],
-        model=get_embedding_model(),
-        task_type="RETRIEVAL_QUERY",
-    )
+    import serving_v2
+
+    dataset = DatasetTable().get_record_by_id(session, id)
+    v2_dataset = dataset is not None and serving_v2.is_v2_dataset(dataset)
+    if v2_dataset:
+        # v2: the idea is embedded in the dataset's FROZEN space and placed
+        # with the promoted projection model — the same leg the search bar
+        # and the comparative overlays use.
+        projection = serving_v2._promoted_projection(session, id)
+        if projection is None:
+            raise HTTPException(
+                status_code=409,
+                detail="This dataset has no promoted layout yet; wait for processing to finish.",
+            )
+        try:
+            _space, vectors = serving_v2._embed_words(session, id, [idea_text_json["description"]])
+            xy_embeddings = serving_v2._project_vectors(projection, vectors)
+        except serving_v2.V2SearchNotReady as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+        except serving_v2.OverlaySkipped as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+    else:
+        embedding_response = get_embedding_response(
+            input=idea_text_json["description"],
+            model=get_embedding_model(),
+            task_type="RETRIEVAL_QUERY",
+        )
 
     messages = [
         {
@@ -4064,14 +4145,15 @@ def generate_data(
         logger.info("No image generation provider configured, using fallback placeholder")
         image_response = "https://placehold.co/1024x1024"
 
-    reducer_id = get_primary_reducer_id_for_dataset(id, session)
+    if not v2_dataset:
+        reducer_id = get_primary_reducer_id_for_dataset(id, session)
 
-    logger.debug(f"reducer_id: {reducer_id}")
+        logger.debug(f"reducer_id: {reducer_id}")
 
-    reducer = get_reducer(reducer_id)
-    xy_embeddings = reducer.transform([embedding_response])
-    idea_text_json["x"] = xy_embeddings.tolist()[0][0]
-    idea_text_json["y"] = xy_embeddings.tolist()[0][1]
+        reducer = get_reducer(reducer_id)
+        xy_embeddings = reducer.transform([embedding_response]).tolist()
+    idea_text_json["x"] = float(xy_embeddings[0][0])
+    idea_text_json["y"] = float(xy_embeddings[0][1])
     idea_text_json["heroImageUrl"] = image_response
 
     return idea_text_json

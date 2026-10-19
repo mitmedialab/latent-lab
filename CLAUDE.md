@@ -164,12 +164,24 @@ behavior:
   Grid assigns v2 items by cluster membership
   (`serving_v2.grid_topic_assignment`); `/manipulate` and `/timeseries`
   score keyset-paged item vectors against words embedded in the frozen
-  space; `addl` overlays on a v2 base are placed with the base's
-  projection model (`serving_v2.overlay_rows`, same space required,
-  mismatch skipped loudly). Still legacy-only: concepts, synthetic ideas,
-  the Convergence Lens, v2 overlays on a legacy base. Tests:
-  `tests/test_default_engine.py`,
-  `tests/test_default_engine_doors.py`, `tests/test_v2_viewer_parity.py`.
+  space; `addl` overlays are placed in either direction — a v2 base
+  places v2 or legacy overlays with its projection model
+  (`serving_v2.overlay_rows`), a legacy base transforms a v2 overlay's
+  item vectors with its reducer model (`serving_v2.legacy_overlay_rows`);
+  same space required, mismatch skipped loudly; the Convergence Lens and
+  the agent's `find_convergence` run on any engine pairing
+  (`convergence.load_pair_points`; the artifact key carries a v2 content
+  stamp); concept projections run on v2 through
+  `shared/analysis/concepts_v2.py` (item vectors by wire id, description
+  embedded in the FROZEN space, variants as `concept_variant` projection
+  rows keyed to the legacy `Reducer` id the client sees, labels in
+  `cluster_label` with wire member ids, served by `/data?reducer_id=` and
+  `/cluster-labels?reducer_id=`); synthetic ideas are embedded in the
+  frozen space and placed with the promoted projection. The v2 topic
+  producer follows the legacy precedence (dataset > AI Settings >
+  `TOPIC_MODE` > top-down; `resolve_topic_modes`). Tests:
+  `tests/test_default_engine.py`, `tests/test_default_engine_doors.py`,
+  `tests/test_v2_viewer_parity.py`, `tests/test_topic_mode_resolution.py`.
 - **Live bridge + serving (ADR-070)**: v2 live git datasets sync via
   `source_sync` jobs (`processing_server/ingest_v2.py`) — all four change
   legs consumed incl. modified; sync token persists AFTER the batch commits

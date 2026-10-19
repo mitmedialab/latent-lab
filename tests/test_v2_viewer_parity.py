@@ -20,6 +20,11 @@ dataset built by the real queue (fake embedder, fake cluster labeller).
 - ``GET /dataset/{id}/content/{wire_id}`` redirects to the item link or
   serves a ``file://`` link from disk.
 
+Later phases (C–O) add the chat agent's tools, `/append`, thumbnails,
+the timeline field, the Organized Grid, semantic axes, comparative
+overlays in every engine pairing, the Convergence Lens across engines,
+synthetic ideas and the concept-projection slider on v2.
+
 ACL is checked on every new branch. Same harness as test_app_server_auth
 (own scratch database). Skips without TEST_DATABASE_URL.
 """
@@ -28,6 +33,7 @@ from __future__ import annotations
 
 import datetime
 import importlib
+import importlib.util
 import os
 import sys
 import types
@@ -685,21 +691,6 @@ def test_agent_map_tools_read_v2_clusters(world, ds):
         session.close()
 
 
-def test_agent_convergence_declines_on_v2(world, ds):
-    import agentic_qa
-    from shared.ai_client.tools import ToolCall
-
-    session = world["S"]()
-    try:
-        _, dispatch, _, _ = agentic_qa.build_qa_tools(
-            ds["id"], session, displayed_dataset_ids=[ds["id"], ds["id"] + 1000]
-        )
-        out = dispatch(ToolCall(id="c", name="find_convergence", input={})).content
-        assert "not available for datasets on the v2 engine" in out
-    finally:
-        session.close()
-
-
 def test_agent_turn_resolves_v2_citations_and_topic_refs(world, ds, monkeypatch):
     """A full turn with the model replaced: the scripted answer cites a v2
     item it retrieved and a topic; both resolve to titles / members, and the
@@ -1129,3 +1120,455 @@ def test_overlays_are_placed_with_the_base_layout(world, ds, mp):
     assert min(_dist(lr, p) for p in space_pts) < min(_dist(lr, p) for p in kitchen_pts)
     # A private overlay the caller cannot read is refused.
     assert c.get(f"/dataset/{ds['id']}/data?addl={overlay_id}", headers=_h(world, "u2")).status_code in (401, 403)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Phases L–O: a v2 overlay on a LEGACY base, the Convergence Lens across
+# engines, synthetic ideas and concept projections on v2.
+# ─────────────────────────────────────────────────────────────────────
+
+
+class _FakeLegacyReducer:
+    """Picklable stand-in for a legacy UMAP model over the fake 3-d space:
+    x = 10·space words, y = 10·kitchen words (so a rocket text lands far
+    from a bread text); refuses any other dimensionality like UMAP would."""
+
+    def transform(self, vectors):
+        import numpy as np
+
+        arr = np.asarray(vectors, dtype=float)
+        if arr.ndim != 2 or arr.shape[1] != 3:
+            raise ValueError("dims mismatch")
+        return np.stack([arr[:, 0] * 10.0, arr[:, 1] * 10.0], axis=1)
+
+
+@pytest.fixture(scope="module")
+def blobs(mp):
+    """In-memory object storage (reducer pickles, convergence artifacts)."""
+    from shared.storage import operations as ops
+
+    store: dict = {}
+    mp.setattr(ops, "file_exists", lambda name: name in store)
+    mp.setattr(ops, "get_file", lambda name: store.get(name))
+
+    def _upload(content, name, content_type=None, metadata=None, folder_path=None):
+        store[name] = content.encode() if isinstance(content, str) else content
+        return True
+
+    mp.setattr(ops, "upload_file", _upload)
+    return store
+
+
+LEGACY_ROWS = [
+    ("Legacy rocket", "rockets and satellites in orbit around the planet"),
+    ("Legacy moon", "moon rocket engines and mars probes in space"),
+    ("Legacy bread", "baking bread in the kitchen oven"),
+    ("Legacy soup", "kitchen soup and stock simmering"),
+]
+
+
+def _make_legacy_dataset(world, blobs, slug, model_name="fake-embed-model"):
+    """A complete LEGACY dataset in the fake embedding space: objects, a
+    primary reducer whose model is pickled in storage, and reduced objects
+    laid out by that model."""
+    import pickle
+
+    from shared.database.database import Dataset, Object, Reducer, ReducedObject
+
+    model = _FakeLegacyReducer()
+    with world["S"]() as s:
+        ds_row = Dataset(
+            name=slug, slug=slug, description="legacy projects",
+            owner_id=str(world["u1"]["id"]), owner_email=world["u1"]["email"], public=False,
+            data_type="csv", status="complete", settings={"embedding_model": model_name},
+        )
+        s.add(ds_row)
+        s.flush()
+        reducer = Reducer(datasets=[ds_row])
+        s.add(reducer)
+        s.flush()
+        for title, text in LEGACY_ROWS:
+            emb = _fake_embed(None, [text])[0]
+            obj = Object(dataset_id=ds_row.id, title=title, text=text, embedding=emb)
+            s.add(obj)
+            s.flush()
+            x, y = model.transform([emb])[0]
+            s.add(ReducedObject(
+                x=float(x), y=float(y), title=title, group=None, date=None,
+                reducer_id=reducer.id, object_id=obj.id, dataset_id=ds_row.id,
+                cluster_topic=None, kmeans_cluster=None, hdbscan_cluster=None,
+                sisters=None, sister_points=[], centroid_point=None,
+            ))
+        s.commit()
+        blobs[f"reducers/reducer_{reducer.id}.pkl"] = pickle.dumps(model)
+        return {"id": ds_row.id, "slug": slug, "reducer_id": reducer.id}
+
+
+@pytest.fixture(scope="module")
+def legacy(world, blobs):
+    return _make_legacy_dataset(world, blobs, "legacy-base")
+
+
+def _upload_v2(world, mp, slug, csv=CSV):
+    from shared.analysis import topics_top_down
+    from shared.database.database import Dataset
+    from shared.ingest import drain_queue_sync, steps
+
+    mp.setattr(steps, "_embed_texts", _fake_embed)
+    mp.setattr(topics_top_down, "_llm_label_cluster", _fake_label)
+    body = {
+        "name": slug, "slug": slug, "description": "projects", "public": False,
+        "topics": [], "csv_string": csv,
+        "field_map": {"title": "Title", "text": "Description", "link": "Link"},
+        "settings": {"engine": "v2", "topic_mode": "top_down"},
+    }
+    r = world["client"].post("/upload/sheet", json=body, headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    drain_queue_sync(world["S"])
+    with world["S"]() as s:
+        row = s.query(Dataset).filter(Dataset.slug == slug).one()
+        assert row.status == "complete", row.status
+        return row.id
+
+
+def _dist(a, b):
+    return ((a["x"] - b["x"]) ** 2 + (a["y"] - b["y"]) ** 2) ** 0.5
+
+
+def test_v2_overlay_on_a_legacy_base(world, ds, legacy, mp):
+    """Phase L: a v2 dataset overlays a LEGACY map — its item vectors go
+    through the base's reducer model; rows carry wire ids, the overlay's
+    dataset id, its cluster fields and the base reducer id, on both /data
+    routes; another embedding model is skipped loudly; ACL applies."""
+    from shared.database.database import Dataset
+
+    c = world["client"]
+    for url in (
+        f"/dataset/{legacy['id']}/data?addl={ds['id']}",
+        f"/dataset/slug/{legacy['slug']}/data?addl={ds['id']}",
+    ):
+        r = c.get(url, headers=_h(world, "u1"))
+        assert r.status_code == 200, r.text
+        rows = r.json()
+        base = [row for row in rows if row["dataset_id"] == legacy["id"]]
+        over = [row for row in rows if row["dataset_id"] == ds["id"]]
+        assert len(base) == len(LEGACY_ROWS) and len(over) == len(_rows(world, ds))
+        assert all(row["id"] >= 10**12 and row["object_id"] == row["id"] for row in over)
+        assert all(row["reducer_id"] == legacy["reducer_id"] and row["cluster_topic"] for row in over)
+        orbit = next(row for row in over if row["title"] == "Orbit")
+        bread = next(row for row in over if row["title"] == "Bread")
+        legacy_rocket = next(row for row in base if row["title"] == "Legacy rocket")
+        legacy_bread = next(row for row in base if row["title"] == "Legacy bread")
+        assert _dist(orbit, legacy_rocket) < _dist(orbit, legacy_bread)
+        assert _dist(bread, legacy_bread) < _dist(bread, legacy_rocket)
+    # Pagination on the slug route counts the overlay rows too.
+    page = c.get(
+        f"/dataset/slug/{legacy['slug']}/data?addl={ds['id']}&offset={len(LEGACY_ROWS)}&limit=2",
+        headers=_h(world, "u1"),
+    ).json()
+    assert len(page) == 2 and all(row["dataset_id"] == ds["id"] for row in page)
+
+    # A legacy base embedded with another model never gets a v2 overlay.
+    with world["S"]() as s:
+        s.query(Dataset).filter(Dataset.id == legacy["id"]).update(
+            {"settings": {"embedding_model": "some-other-model"}}
+        )
+        s.commit()
+    try:
+        rows = c.get(f"/dataset/{legacy['id']}/data?addl={ds['id']}", headers=_h(world, "u1")).json()
+        assert {row["dataset_id"] for row in rows} == {legacy["id"]}
+    finally:
+        with world["S"]() as s:
+            s.query(Dataset).filter(Dataset.id == legacy["id"]).update(
+                {"settings": {"embedding_model": "fake-embed-model"}}
+            )
+            s.commit()
+    # A stranger cannot read the private overlay.
+    assert c.get(f"/dataset/{legacy['id']}/data?addl={ds['id']}", headers=_h(world, "u2")).status_code in (401, 403)
+
+
+def test_convergence_lens_across_engines(world, ds, legacy, mp, blobs):
+    """Phase M: GET /dataset/{id}/convergence on v2+v2, v2+legacy and
+    legacy+v2 pairs — the field is computed over the same placements the
+    comparative overlay draws, regions cite each side's own ids, the
+    artifact is cached under a key that versions the v2 side, numeric
+    item metadata weights a v2 side, and a cross-model pair is a 422."""
+    c = world["client"]
+    h = _h(world, "u1")
+    v2b = _upload_v2(world, mp, "v2-conv")
+    q = {"grid": 32, "include_labels": "false"}
+
+    def _get(primary, addl, **extra):
+        return c.get(f"/dataset/{primary}/convergence", params={"addl": addl, **q, **extra}, headers=h)
+
+    # v2 primary, v2 overlay
+    r = _get(ds["id"], v2b)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["primary_id"] == ds["id"] and body["secondary_id"] == v2b
+    assert body["mode"] == "convergence" and len(body["grid"]["values"]) == 32 * 32
+    assert body["regions"], "same text in the same space must converge somewhere"
+    region = body["regions"][0]
+    assert all(i["object_id"] >= 10**12 for i in region["items_a"] + region["items_b"])
+    titles_a = {i["title"] for i in region["items_a"]}
+    assert titles_a and titles_a <= {row["title"] for row in _rows(world, ds)}
+    # Cached: the artifact key carries the v2 content stamps; force rewrites it.
+    keys = [k for k in blobs if k.startswith(f"convergence/{ds['id']}_{v2b}_")]
+    assert len(keys) == 1 and "_a" in keys[0] and "-b" in keys[0]
+    blobs[keys[0]] = b'{"cached": true}'
+    assert _get(ds["id"], v2b).json() == {"cached": True}
+    assert _get(ds["id"], v2b, force="true").json()["primary_id"] == ds["id"]
+
+    # v2 primary, legacy overlay (placed with the promoted projection model)
+    r = _get(ds["id"], legacy["id"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["regions"]
+    assert all(i["object_id"] >= 10**12 for i in body["regions"][0]["items_a"])
+    assert all(i["object_id"] < 10**12 for i in body["regions"][0]["items_b"])
+
+    # legacy primary, v2 overlay (transformed with the legacy reducer model)
+    r = _get(legacy["id"], ds["id"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["regions"]
+    assert all(i["object_id"] < 10**12 for i in body["regions"][0]["items_a"])
+    assert all(i["object_id"] >= 10**12 for i in body["regions"][0]["items_b"])
+    for mode in ("density", "gap"):
+        assert _get(legacy["id"], ds["id"], mode=mode).status_code == 200
+
+    # A v2 side is weighted by its numeric item metadata ("Team").
+    r = _get(ds["id"], v2b, weight_a='{"field": "Team", "transform": "linear", "kernel": {"type": "none"}}')
+    assert r.status_code == 200, r.text
+    r = _get(ds["id"], v2b, weight_a='{"field": "Title", "transform": "linear", "kernel": {"type": "none"}}')
+    assert r.status_code == 422 and "Team" in r.json()["detail"]
+
+    # Another embedding model: refused, with the density hint.
+    other = _make_legacy_dataset(world, blobs, "legacy-other-model", model_name="some-other-model")
+    r = _get(ds["id"], other["id"])
+    assert r.status_code == 422 and "density" in r.json()["detail"]
+    assert _get(ds["id"], other["id"], mode="density").status_code in (200, 422)
+    # ACL on the overlay.
+    assert _get(ds["id"], v2b).status_code == 200
+    assert c.get(f"/dataset/{ds['id']}/convergence", params={"addl": v2b, **q}, headers=_h(world, "u2")).status_code == 401
+
+
+def test_agent_convergence_runs_on_v2(world, ds, mp, blobs, monkeypatch):
+    """The chat agent's find_convergence on a v2 primary with a v2 overlay
+    displayed returns ranked regions (no longer the v2 decline)."""
+    import agentic_qa
+    import convergence as convergence_mod
+    from shared.ai_client.tools import ToolCall
+    from shared.database.database import Dataset
+
+    monkeypatch.setattr(
+        convergence_mod, "default_label_fn",
+        lambda mode, a, b, ta, tb, sa=None, sb=None: ("Space hardware", "Both talk rockets."),
+    )
+    with world["S"]() as s:
+        v2b = s.query(Dataset.id).filter(Dataset.slug == "v2-conv").scalar()
+    session = world["S"]()
+    try:
+        _, dispatch, cited, ui_actions = agentic_qa.build_qa_tools(
+            ds["id"], session, displayed_dataset_ids=[ds["id"], v2b]
+        )
+        out = dispatch(ToolCall(id="c", name="find_convergence", input={})).content
+        assert "not available" not in out
+        assert "Space hardware" in out and "id 1000000" in out
+        assert all(i >= 10**12 for i in cited) and cited
+        assert any(a["type"] == "show_convergence" for a in ui_actions)
+    finally:
+        session.close()
+
+
+def test_synthetic_idea_is_placed_in_the_v2_layout(world, ds, monkeypatch):
+    """Phase O: POST /dataset/{id}/generate embeds the idea in the frozen
+    space and places it with the promoted projection — a rocket idea lands
+    among the space rows."""
+    main = world["main"]
+    monkeypatch.setattr(
+        main, "get_chat_completion_response",
+        lambda **kw: '{"title": "Rocket garden", "description": "rockets and satellites orbit the moon and mars"}',
+    )
+    monkeypatch.setattr(main, "get_chat_model", lambda: "fake-chat")
+    monkeypatch.setattr(main, "is_image_generation_available", lambda: False)
+    r = world["client"].post(f"/dataset/{ds['id']}/generate", json={"prompt": "a new idea"}, headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    idea = r.json()
+    assert idea["title"] == "Rocket garden" and idea["heroImageUrl"].startswith("https://")
+    base = _rows(world, ds)
+    space = [row for row in base if row["title"] in ("Orbit", "Lander", "Probe")]
+    kitchen = [row for row in base if row["title"] in ("Bread", "Soup", "Cake")]
+    assert min(_dist(idea, p) for p in space) < min(_dist(idea, p) for p in kitchen)
+
+
+class _FakeAlignedUMAP:
+    """umap.AlignedUMAP stand-in: each slice's first two dims, so the k=0
+    slice is the (space, kitchen) plane the fake embedder spans."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    def fit_transform(self, slices, relations=None):
+        import numpy as np
+
+        return [np.asarray(s, dtype=float)[:, :2] for s in slices]
+
+
+def _fake_subclusters(points_2d, embeddings_hd, object_ids, settings=None, min_subcluster_size=20):
+    """Two clusters: space rows (more space words) and kitchen rows."""
+    import numpy as np
+
+    out = {}
+    for cid, mask in ((0, embeddings_hd[:, 0] > embeddings_hd[:, 1]), (1, embeddings_hd[:, 0] <= embeddings_hd[:, 1])):
+        members = [oid for oid, m in zip(object_ids, mask) if m]
+        if not members:
+            continue
+        out[cid] = {
+            "centroid_embedding": embeddings_hd[mask].mean(axis=0).tolist(),
+            "centroid_2d": np.asarray(points_2d)[mask].mean(axis=0).tolist(),
+            "member_ids": members,
+            "size": len(members),
+        }
+    return out
+
+
+def _import_concept_job():
+    """Import the processing server's concept job beside the app under test.
+    Both servers own a top-level ``utils`` package, so the namespace is
+    swapped for the import and restored afterwards (the job keeps its own
+    module references)."""
+    import types
+
+    def _is_helper(m):
+        return m == "utils" or m.startswith("utils.")
+
+    saved_path = list(sys.path)
+    saved = {m: sys.modules[m] for m in list(sys.modules) if _is_helper(m)}
+    for m in saved:
+        del sys.modules[m]
+    sys.path.insert(0, os.path.join(REPO, "processing_server"))
+    injected_umap = False
+    if importlib.util.find_spec("umap") is None:
+        fake = types.ModuleType("umap")
+        fake.AlignedUMAP = _FakeAlignedUMAP
+        sys.modules["umap"] = fake
+        injected_umap = True
+    try:
+        job = importlib.import_module("jobs.concept_projection_job")
+        topdown = importlib.import_module("utils.topics_topdown")
+    finally:
+        sys.path[:] = saved_path
+        for m in [m for m in list(sys.modules) if _is_helper(m)]:
+            del sys.modules[m]
+        sys.modules.update(saved)
+        if injected_umap:
+            del sys.modules["umap"]
+    return job, topdown
+
+
+def test_concept_projection_slider_on_v2(world, ds, mp, monkeypatch):
+    """Phase N: a concept on a v2 dataset is created against the frozen
+    space, the job builds every k-variant from item vectors (description
+    embedded in that space, k=0 aligned to the promoted layout, variants
+    stored as projections, clusters labelled from v2 item texts), and the
+    slider's endpoints serve them: variants, /data?reducer_id=,
+    /cluster-labels?reducer_id=, similarities; delete removes it all."""
+    import asyncio
+    import types
+
+    from shared.database.database import ClusterLabel, Reducer
+    from shared.database.v2.models import Projection, ProjectionPoint
+
+    c = world["client"]
+    h = _h(world, "u1")
+    body = {"name": "space hardware", "description": "rockets, satellites and probes in orbit"}
+    assert c.post(f"/dataset/{ds['id']}/concepts", json=body).status_code == 401
+    assert c.post(f"/dataset/{ds['id']}/concepts", json=body, headers=_h(world, "u2")).status_code == 403
+    r = c.post(f"/dataset/{ds['id']}/concepts", json=body, headers=h)
+    assert r.status_code == 201, r.text
+    concept = r.json()
+    assert concept["status"] == "pending" and concept["embedding_model"] == "fake-embed-model"
+    cid = concept["id"]
+
+    job, topdown = _import_concept_job()
+    fake_umap = types.ModuleType("umap")
+    fake_umap.AlignedUMAP = _FakeAlignedUMAP
+    monkeypatch.setattr(job, "umap", fake_umap)
+    monkeypatch.setattr(job, "run_hdbscan_subclustering", _fake_subclusters)
+    seen_samples = []
+
+    async def _label(sample_texts, item_type, cluster_size, existing_labels=None):
+        seen_samples.append(sample_texts)
+        return "cluster:" + "+".join(sorted(t["title"] for t in sample_texts.values()))
+
+    monkeypatch.setattr(topdown, "_llm_label_cluster", _label)
+    progress = []
+
+    async def _notify(message):
+        progress.append(message)
+
+    assert asyncio.run(job.run_concept_projection_job(cid, notify=_notify)) is True
+
+    p = c.get(f"/dataset/{ds['id']}/concepts/{cid}/progress", headers=h).json()
+    assert p["status"] == "ready", p
+    assert p["variant_count"] == 4
+    assert any('"step": "FINALIZING"' in m for m in progress)
+    # The labeller sampled v2 items (titles and chunk text), by wire id.
+    assert seen_samples and all(k >= 10**12 for s in seen_samples for k in s)
+    assert any("rockets" in t["text"].lower() for s in seen_samples for t in s.values())
+
+    variants = c.get(f"/dataset/{ds['id']}/concepts/{cid}/variants", headers=h).json()
+    assert [v["k"] for v in variants] == [-1.0, 0.0, 2.0, 5.0]
+    base = {row["id"]: row for row in _rows(world, ds)}
+    # The fake sub-clusterer splits space rows from kitchen rows — the same
+    # split the base layout's cluster labels make — so each variant's
+    # labels name exactly those two groups' titles.
+    groups: dict = {}
+    for row in base.values():
+        groups.setdefault(row["cluster_topic"], set()).add(row["title"])
+    expected_labels = {"cluster:" + "+".join(sorted(titles)) for titles in groups.values()}
+    assert len(expected_labels) == 2
+    by_k = {}
+    for v in variants:
+        rid = v["reducer_id"]
+        rows = c.get(f"/dataset/{ds['id']}/data?reducer_id={rid}", headers=h).json()
+        assert len(rows) == len(base) and all(row["id"] >= 10**12 and row["reducer_id"] == rid for row in rows)
+        assert set(base) == {row["id"] for row in rows}
+        labels = c.get(f"/dataset/{ds['id']}/cluster-labels?method=hdbscan&reducer_id={rid}", headers=h).json()
+        assert len(labels) == 2 and {l["label"] for l in labels} == expected_labels
+        for label in labels:
+            assert all(m >= 10**12 for m in label["member_object_ids"])
+            assert {row["id"] for row in rows if row["cluster_topic"] == label["label"]} == set(label["member_object_ids"])
+            assert {row["hdbscan_cluster"] for row in rows if row["cluster_topic"] == label["label"]} == {label["cluster_id"]}
+        by_k[v["k"]] = {row["id"]: row for row in rows}
+    # k=0 is Procrustes-aligned to the promoted layout (the fake embedder's
+    # third dimension is noise the 2-d slice drops, so the fit is close, not
+    # exact); amplification along the concept moves points.
+    k0, k5 = by_k[0.0], by_k[5.0]
+    xs = [row["x"] for row in base.values()]
+    ys = [row["y"] for row in base.values()]
+    spread = max(max(xs) - min(xs), max(ys) - min(ys))
+    assert max(_dist(k0[i], base[i]) for i in base) < 0.1 * spread
+    assert max(_dist(k5[i], k0[i]) for i in base) > 0.1 * spread
+    # The default (no reducer) view is untouched, and a foreign reducer id is a 404.
+    assert {row["id"] for row in _rows(world, ds)} == set(base)
+    assert c.get(f"/dataset/{ds['id']}/data?reducer_id=999999", headers=h).status_code == 404
+    assert c.get(f"/dataset/{ds['id']}/cluster-labels?reducer_id=999999", headers=h).json() == []
+
+    sims = c.get(f"/dataset/{ds['id']}/concepts/{cid}/similarities", headers=h).json()
+    assert len(sims) == len(base) and all(-1.0 <= s["similarity"] <= 1.0 and s["object_id"] >= 10**12 for s in sims)
+    sim_by_title = {base[s["object_id"]]["title"]: s["similarity"] for s in sims}
+    assert sim_by_title["Orbit"] > sim_by_title["Bread"]
+
+    reducer_ids = [v["reducer_id"] for v in variants]
+    assert c.delete(f"/dataset/{ds['id']}/concepts/{cid}", headers=_h(world, "u2")).status_code == 403
+    r = c.delete(f"/dataset/{ds['id']}/concepts/{cid}", headers=h)
+    assert r.status_code == 200 and r.json()["deleted_variants"] == 4
+    with world["S"]() as s:
+        assert s.query(Projection).filter(Projection.method == "concept_variant", Projection.dataset_id == ds["id"]).count() == 0
+        assert s.query(ClusterLabel).filter(ClusterLabel.reducer_id.in_(reducer_ids)).count() == 0
+        assert s.query(Reducer).filter(Reducer.id.in_(reducer_ids)).count() == 0
+        promoted = s.query(Projection).filter(Projection.dataset_id == ds["id"], Projection.state == "promoted").one()
+        assert s.query(ProjectionPoint).filter(ProjectionPoint.projection_id == promoted.id).count() == len(base)
+    assert c.get(f"/dataset/{ds['id']}/concepts", headers=h).json() == []

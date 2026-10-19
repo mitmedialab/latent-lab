@@ -5,7 +5,7 @@ native imports stubbed exactly like test_app_server_auth.py.
 
 Covers: the owner/public/anon auth matrix on BOTH datasets, 422 on
 embedding-model mismatch (with the density-mode hint), 422 on addl == id,
-422 for v2-engine datasets, 404s, the object-storage cache hit
+the v2 guard rails (no frozen space 422, no layout 404), 404s, the object-storage cache hit
 short-circuit, force=true recompute, LLM region labels, and the
 displayed_dataset_ids auth gate on the QA endpoints.
 
@@ -418,11 +418,24 @@ def test_model_mismatch_density_still_works(world):
     assert r.json()["mode"] == "density"
 
 
-def test_v2_dataset_422(world):
+def test_v2_dataset_not_embedded_yet_422_and_no_layout_404(world, monkeypatch):
+    """A v2 side is placed with the other side's layout model (ADR-078
+    phase M; the Postgres-backed pairs are in test_v2_viewer_parity). This
+    SQLite world has no v2 tables, so pin the two guard rails: a v2 overlay
+    with no frozen space cannot be placed (422, never a mis-plotted field)
+    and a v2 primary with no promoted layout is a 404."""
+    import serving_v2
+
+    monkeypatch.setattr(serving_v2, "_primary_space", lambda session, dataset_id: None)
+    monkeypatch.setattr(serving_v2, "_promoted_projection", lambda session, dataset_id: None)
+    monkeypatch.setattr(serving_v2, "content_stamp", lambda session, dataset_id: "0-0-0")
     _as(world, None)
     r = _get(world, world["pub"], world["v2"])
-    assert r.status_code == 422
-    assert "v2" in r.json()["detail"]
+    assert r.status_code == 422, r.text
+    assert "cannot be placed" in r.json()["detail"]
+    r = _get(world, world["v2"], world["pub"])
+    assert r.status_code == 404, r.text
+    assert "no promoted layout" in r.json()["detail"]
 
 
 def test_no_primary_reducer_404(world):

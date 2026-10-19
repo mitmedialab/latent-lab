@@ -1328,3 +1328,145 @@ def grid_topic_assignment(
         ids.sort()
     return assignment, hierarchy_dict
 
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Phase L/M/N bridges: a v2 overlay on a LEGACY base layout, concept
+# projection variants, and chunked vector loads for the Convergence Lens.
+# ─────────────────────────────────────────────────────────────────────
+
+
+def load_legacy_reducer(reducer_id: int):
+    """The pickled UMAP model behind a legacy ``Reducer`` row (object
+    storage ``reducers/reducer_{id}.pkl``), or None when it is missing."""
+    import pickle
+
+    from shared.storage.operations import get_file
+
+    blob = get_file(f"reducers/reducer_{reducer_id}.pkl")
+    if blob is None:
+        return None
+    return pickle.loads(blob)
+
+
+def legacy_overlay_rows(session: Session, base_dataset, reducer, addl_dataset, model=None) -> list:
+    """Legacy /data rows for a v2 OVERLAY on a legacy BASE: the overlay's
+    item vectors transformed by the base's reducer model — meaningful only
+    when the overlay was embedded with the base's model (``OverlaySkipped``
+    otherwise; a dims mismatch the reducer rejects is skipped the same
+    way, never mis-plotted). Rows carry wire ids, the overlay's
+    ``dataset_id``, its cluster fields and ``reducer_id`` of the base."""
+    space = _primary_space(session, addl_dataset.id)
+    if space is None or not space.dims:
+        raise OverlaySkipped(f"overlay dataset {addl_dataset.id} has no frozen space")
+    base_settings = getattr(base_dataset, "settings", None) or {}
+    base_model = base_settings.get("embedding_model")
+    if base_model and space.model and base_model != space.model:
+        raise OverlaySkipped(
+            f"overlay dataset {addl_dataset.id} was embedded with {space.model}; "
+            f"the base uses {base_model}"
+        )
+    if model is None:
+        model = load_legacy_reducer(reducer.id)
+    if model is None:
+        raise OverlaySkipped(f"base dataset {base_dataset.id} has no reducer model for reducer {reducer.id}")
+    group_col = _group_column(session, addl_dataset.id)
+    items, vectors = [], []
+    for item, vector in _iter_item_vectors(session, addl_dataset.id, space.id):
+        items.append(item)
+        vectors.append([float(v) for v in vector])
+    if not items:
+        return []
+    try:
+        coords = model.transform(vectors)
+    except Exception as exc:  # dims mismatch, degenerate model
+        raise OverlaySkipped(
+            f"overlay dataset {addl_dataset.id} ({space.dims}d) cannot be placed with "
+            f"reducer {reducer.id}: {exc}"
+        )
+    clusters = cluster_assignments(session, addl_dataset.id, [it.id for it in items])
+    rows = []
+    for item, xy in zip(items, coords):
+        row = _point_row(item, float(xy[0]), float(xy[1]), group_col, clusters.get(item.id))
+        row["reducer_id"] = reducer.id
+        rows.append(row)
+    return rows
+
+
+def item_vectors_by_wire_id(session: Session, dataset_id: int, wire_ids: list) -> dict:
+    """``{wire_id: [floats]}`` from the primary space, IN-list paged (the
+    Convergence Lens asks for every point of a dataset at once)."""
+    space = _primary_space(session, dataset_id)
+    if space is None:
+        return {}
+    item_ids = [from_wire_id(w) for w in wire_ids if is_v2_wire_id(w)]
+    out: dict = {}
+    for start in range(0, len(item_ids), 2000):
+        rows = (
+            session.query(ItemEmbedding.item_id, ItemEmbedding.vector)
+            .filter(
+                ItemEmbedding.space_id == space.id,
+                ItemEmbedding.item_id.in_(item_ids[start:start + 2000]),
+            )
+            .all()
+        )
+        for item_id, vector in rows:
+            if vector is not None:
+                out[to_wire_id(item_id)] = [float(v) for v in vector]
+    return out
+
+
+def content_stamp(session: Session, dataset_id: int) -> str:
+    """A cheap version stamp of a v2 dataset's active items (count, highest
+    id, highest version) — what a live v2 dataset changes between syncs,
+    so cached artifacts keyed on it go stale exactly when the points do."""
+    from sqlalchemy import func
+
+    count, max_id, max_version = (
+        session.query(func.count(Item.id), func.max(Item.id), func.max(Item.version))
+        .filter(Item.dataset_id == dataset_id, Item.lifecycle == "active")
+        .first()
+    )
+    return f"{count or 0}-{max_id or 0}-{max_version or 0}"
+
+
+def variant_rows(session: Session, dataset, reducer_id: int) -> Optional[list]:
+    """Legacy /data rows for a concept-projection VARIANT of a v2 dataset
+    (``/data?reducer_id=``): the variant projection's points with the
+    cluster fields the variant's own ``cluster_label`` rows assign (wire
+    member ids). None when the reducer is not a variant of this dataset."""
+    from shared.analysis import concepts_v2
+    from shared.database.database import ClusterLabel
+
+    projection = concepts_v2.variant_projection(session, dataset.id, reducer_id)
+    if projection is None:
+        return None
+    points = concepts_v2.variant_points(session, projection.id)
+    if not points:
+        return []
+    group_col = _group_column(session, dataset.id)
+    assignment: dict = {}
+    labels = (
+        session.query(ClusterLabel)
+        .filter(ClusterLabel.dataset_id == dataset.id, ClusterLabel.reducer_id == reducer_id)
+        .all()
+    )
+    for label in labels:
+        for wid in label.member_object_ids or []:
+            assignment[int(wid)] = (int(label.cluster_id), label.label)
+    rows = []
+    item_ids = list(points)
+    for start in range(0, len(item_ids), 2000):
+        items = (
+            session.query(Item)
+            .filter(Item.id.in_(item_ids[start:start + 2000]), Item.lifecycle == "active")
+            .order_by(Item.id)
+            .all()
+        )
+        for item in items:
+            x, y = points[item.id]
+            cluster = assignment.get(to_wire_id(item.id), (-1, None))
+            row = _point_row(item, x, y, group_col, cluster)
+            row["reducer_id"] = reducer_id
+            rows.append(row)
+    return rows

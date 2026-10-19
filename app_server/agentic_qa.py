@@ -2988,12 +2988,6 @@ def build_qa_tools(
                 "currently supports exactly two. Ask the user to keep a "
                 "single comparative overlay and try again."
             )
-        if v2 is not None or _v2_docs(session, overlays[0]) is not None:
-            return (
-                "Convergence analysis is not available for datasets on the v2 "
-                "engine yet (it needs a shared legacy reducer space). Describe "
-                "the overlap qualitatively from search results instead."
-            )
         # Lazy imports: convergence pulls scipy, which the lightweight test
         # stubs (and the chat-only mode) never need at module import time.
         import convergence as convergence_mod
@@ -3005,10 +2999,17 @@ def build_qa_tools(
             dataset_b = dataset_table.get_record_by_id(session, overlays[0])
             if dataset_a is None or dataset_b is None:
                 return "Error: one of the displayed datasets no longer exists."
-            reducer = dataset_table.get_primary_reducer(session, dataset_a)
+            if v2 is not None:
+                # A v2 primary's shared 2D space is its promoted projection;
+                # the overlay (either engine) is placed with its model.
+                import serving_v2
+
+                reducer = serving_v2._promoted_projection(session, dataset_id)
+            else:
+                reducer = dataset_table.get_primary_reducer(session, dataset_a)
             if reducer is None:
                 return (
-                    "Error: the primary dataset has no reducer yet (still "
+                    "Error: the primary dataset has no layout yet (still "
                     "processing?), so no shared 2D space exists to compare in."
                 )
             # Addendum A4: weight_by maps onto the opportunity preset, per
