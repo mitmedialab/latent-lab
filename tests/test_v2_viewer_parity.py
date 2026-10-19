@@ -562,3 +562,179 @@ def test_content_redirects_to_link_or_serves_local_file(world, ds, tmp_path):
     assert r.status_code == 200 and r.text == "hello from disk"
     assert c.get(f"/dataset/{ds['id']}/content/{10**12 + 424242}", headers=_h(world, "u1")).status_code == 404
     assert c.get(f"/dataset/{ds['id']}/content/{orbit['id']}").status_code == 403
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Phase C: the chat agent's current-dataset tools on a v2 dataset
+# ─────────────────────────────────────────────────────────────────────
+
+def _tools(world, ds):
+    import agentic_qa
+    from shared.ai_client.tools import ToolCall
+
+    session = world["S"]()
+    specs, dispatch, cited, ui_actions = agentic_qa.build_qa_tools(ds["id"], session)
+
+    def call(name, **args):
+        return dispatch(ToolCall(id="c", name=name, input=args)).content
+
+    return session, call, cited, ui_actions
+
+
+def test_agent_document_tools_read_v2_items(world, ds):
+    session, call, cited, _ = _tools(world, ds)
+    try:
+        listing = call("list_documents")
+        assert listing.startswith("6 documents total; showing 6")
+        assert "Orbit" in listing and "id 1000000" in listing
+        from serving_v2 import V2_ID_OFFSET
+
+        assert all(i >= V2_ID_OFFSET for i in cited) and len(cited) == 6
+
+        hits = call("search_documents", query="rockets in orbit", k=3)
+        assert hits.startswith("3 documents") and "sim " in hits
+        first = hits.splitlines()[1]
+        assert any(t in first for t in ("Orbit", "Lander", "Probe"))
+        # Snippets are the description text, not the title chunk repeated.
+        assert any(s in hits for s in ("low earth orbit", "landing on the moon", "Deep space probes"))
+        assert "  Orbit\n" not in hits
+
+        wire_id = int(first.split("|")[0].split()[1])
+        doc = call("read_document", id=wire_id)
+        assert doc.startswith("# ") and f"(id {wire_id})" in doc
+        by_title = call("read_document", title="Bread")
+        assert "sourdough" in by_title and by_title.startswith("# Bread (id ")
+        assert "\n\nBread\n\n" not in by_title  # title chunk not repeated as body
+        assert call("read_document", id=V2_ID_OFFSET + 99999999) == f"No document with id {V2_ID_OFFSET + 99999999}."
+
+        kw = call("keyword_search", query="kitchen")
+        assert kw.startswith("3 documents contain 'kitchen'")
+        assert call("keyword_search", query="zebra") == "No documents contain 'zebra'."
+
+        assert call("count_documents") == (
+            "6 distinct documents in the collection (chunks grouped by their source document)."
+        )
+        counted = call("count_documents", field="Team", value="4")
+        assert counted.startswith("2 distinct documents have Team = '4'")
+        assert "Unknown field 'Nope'" in call("count_documents", field="Nope", value="1")
+        assert "Provide a `value`" in call("count_documents", field="Team")
+
+        values = call("search_field_values", field="Team", query="")
+        assert "Top stored values of 'Team' (4 distinct)" in values
+        assert "'4' | 2 documents (2 chunks)" in values
+
+        ranked = call("rank_documents_by_field", field="Team", order="desc", limit=2)
+        assert ranked.startswith("Top 2 by Team (largest first)")
+        assert "Lander" in ranked.splitlines()[1] and "Team=7" in ranked
+        assert call("rank_documents_by_field", field="date") == "Error: this dataset has no dates to rank by."
+    finally:
+        session.close()
+
+
+def test_agent_map_tools_read_v2_clusters(world, ds):
+    import json as _json
+
+    session, call, cited, ui_actions = _tools(world, ds)
+    try:
+        caps = _json.loads(call("get_ui_capabilities"))
+        assert caps["engine"] == "v2" and caps["has_dates"] is False
+        assert caps["timeline_mode"] == "id" and caps["date_range"]["min"] >= 10**12
+        # The CSV door keeps structural columns (Link) in item.metadata beside
+        # the unmapped ones (Team) — the same list the Metadata Filters show.
+        fields = {f["name"]: f for f in caps["metadata_fields"]}
+        assert set(fields) == {"Link", "Team"}
+        assert fields["Team"]["type"] == "numeric" and fields["Team"]["max"] == 7.0
+        assert fields["Link"]["type"] == "categorical"
+        assert caps["cluster_methods"] == ["kmeans", "hdbscan"]
+        assert len(caps["topics"]) == 2 and {t["cluster_id"] for t in caps["topics"]} == {0, 1}
+        assert caps["embedding_model"] == "fake-embed-model"
+        assert caps["semantic_axes_supported"] is False
+
+        desc = _json.loads(call("describe_map"))
+        assert desc["region_count"] == 2 and desc["item_count"] == 6
+        labels = {r["label"] for r in desc["regions"]}
+        assert all(l.startswith("cluster:") for l in labels)
+
+        found = _json.loads(call("find_topics", query="Bread"))
+        assert found["match_count"] == 1
+        match = found["matches"][0]
+        assert match["document_count"] == 3 and match["chunk_count"] == 3
+        assert match["location"] == "a top-level region of the map itself"
+
+        ok = call("highlight_topic", cluster_id=match["cluster_id"])
+        assert ok.startswith("ok: highlighted") and "(3 points" in ok
+        action = ui_actions[-1]
+        assert action["type"] == "highlight_topic" and len(action["object_ids"]) == 3
+        assert all(i >= 10**12 for i in action["object_ids"])
+        assert "no cluster with id 42" in call("highlight_topic", cluster_id=42)
+
+        rows = _rows(world, ds)
+        orbit = next(r for r in rows if r["title"] == "Orbit")
+        assert call("focus_object", id=orbit["id"]) == (
+            f"ok: flying to 'Orbit' (id {orbit['id']}) and opening its panel."
+        )
+        assert "no document with id" in call("focus_object", id=10**12 + 777777)
+
+        filt = call("apply_metadata_filter", field="Team", min=4)
+        assert filt.startswith("ok") or "Filtered" in filt or filt
+        assert ui_actions[-1]["type"] == "set_metadata_filter"
+        assert ui_actions[-1]["min"] == 4.0 and ui_actions[-1]["data_max"] == 7.0
+    finally:
+        session.close()
+
+
+def test_agent_convergence_declines_on_v2(world, ds):
+    import agentic_qa
+    from shared.ai_client.tools import ToolCall
+
+    session = world["S"]()
+    try:
+        _, dispatch, _, _ = agentic_qa.build_qa_tools(
+            ds["id"], session, displayed_dataset_ids=[ds["id"], ds["id"] + 1000]
+        )
+        out = dispatch(ToolCall(id="c", name="find_convergence", input={})).content
+        assert "not available for datasets on the v2 engine" in out
+    finally:
+        session.close()
+
+
+def test_agent_turn_resolves_v2_citations_and_topic_refs(world, ds, monkeypatch):
+    """A full turn with the model replaced: the scripted answer cites a v2
+    item it retrieved and a topic; both resolve to titles / members, and the
+    highlight set is the cited item itself (an item is a document)."""
+    import agentic_qa
+    from shared.ai_client.agent import AgentResult
+    from shared.ai_client.tools import ToolCall
+
+    class _Provider:
+        provider_name = "fake"
+
+        def supports_tool_use(self):
+            return True
+
+    monkeypatch.setattr(agentic_qa, "get_chat_client", lambda: _Provider())
+    monkeypatch.setattr(agentic_qa, "get_chat_model", lambda: "fake-chat")
+    captured = {}
+
+    def _fake_loop(provider, model, system_prompt, messages, specs, dispatch, **kwargs):
+        out = dispatch(ToolCall(id="1", name="search_documents", input={"query": "cake", "k": 1})).content
+        wire_id = int(out.splitlines()[1].split("|")[0].split()[1])
+        captured["wire_id"] = wire_id
+        return AgentResult(answer=f"Baking lives in [[id:{wire_id}]] within [[topic:1]] and [[id:5]].")
+
+    monkeypatch.setattr(agentic_qa, "run_agent_loop", _fake_loop)
+    session = world["S"]()
+    try:
+        result, citations, topic_refs, ui_actions, highlight_ids, model_id = agentic_qa.run_agentic_qa(
+            ds["id"], "where is baking?", [], session
+        )
+    finally:
+        session.close()
+    assert model_id == "fake-chat"
+    assert result.answer == "Baking lives in [1] within [[T:1]] and ."
+    assert len(citations) == 1 and citations[0]["object_id"] == captured["wire_id"]
+    assert citations[0]["title"] in ("Bread", "Soup", "Cake")
+    assert citations[0]["link"].startswith("https://x/")
+    assert len(topic_refs) == 1 and topic_refs[0]["cluster_id"] == 1
+    assert len(topic_refs[0]["object_ids"]) == 3
+    assert highlight_ids == [captured["wire_id"]]

@@ -12,6 +12,7 @@ import json
 import math
 import os
 import threading
+import weakref
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
@@ -403,6 +404,42 @@ def _is_v2(dataset: Any) -> bool:
     so this module never imports serving_v2 (and its v2 schema deps) at
     import time — handlers lazy-import serving_v2 only on the v2 branches."""
     return ((getattr(dataset, "settings", None) or {}).get("engine")) == "v2"
+
+
+# One V2Docs per (session, dataset) for the life of the session: the
+# module-level helpers below are called many times per turn with
+# (session, dataset_id) and the store caches its field and label lookups.
+_V2_DOCS_CACHE: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
+def _v2_docs(session: Optional[Session], dataset_id: int):
+    """The v2 document store for a v2-engine dataset (``qa_v2.V2Docs``), or
+    None for a legacy dataset — and None whenever the lookup is impossible
+    (the lightweight unit tests pass ``session=None`` and stub the ORM), so
+    every legacy code path below stays exactly as it was."""
+    if session is None:
+        return None
+    try:
+        per_session = _V2_DOCS_CACHE.setdefault(session, {})
+    except TypeError:
+        per_session = {}
+    if dataset_id in per_session:
+        return per_session[dataset_id]
+    docs = None
+    try:
+        # session.get: an identity-map hit when the endpoint already loaded
+        # the row, and absent on the unit tests' scripted fake sessions (so
+        # their query sequences are never consumed by this lookup).
+        row = session.get(Dataset, dataset_id)
+        if row is not None and _is_v2(row):
+            import qa_v2
+
+            docs = qa_v2.V2Docs(session, row)
+    except Exception as exc:  # stubbed ORM / no v2 schema: legacy path
+        logger.debug(f"agentic_qa: v2 lookup for dataset {dataset_id} skipped: {exc}")
+        docs = None
+    per_session[dataset_id] = docs
+    return docs
 
 
 def _dataset_summary(dataset: Any, user: Any, current_dataset_id: Optional[int] = None) -> Dict[str, Any]:
@@ -1126,6 +1163,9 @@ def _distinct_document_count(session: Session, dataset_id: int) -> int:
     """Count distinct documents in a dataset. Chunks are grouped by sister-group
     id (one per source document); legacy rows with NULL sisters fall back to
     distinct title so they are still counted once each."""
+    v2 = _v2_docs(session, dataset_id)
+    if v2 is not None:
+        return v2.document_count()
     distinct_sisters = (
         session.query(func.count(func.distinct(Object.sisters)))
         .filter(Object.dataset_id == dataset_id, Object.sisters.isnot(None))
@@ -1151,6 +1191,8 @@ def _distinct_document_count_for_ids(
     ids = list(object_ids or [])
     if not ids:
         return 0
+    if _v2_docs(session, dataset_id) is not None:
+        return len(set(ids))  # a v2 item IS a document
     keys: Set[str] = set()
     for i in range(0, len(ids), 10000):
         rows = (
@@ -1178,6 +1220,8 @@ def _expand_to_document_chunks(
     per-document; only the highlight set fans out."""
     if not object_ids:
         return []
+    if _v2_docs(session, dataset_id) is not None:
+        return sorted(set(object_ids))  # items are documents: nothing to fan out
     anchors = (
         session.query(Object.id, Object.sisters, Object.title)
         .filter(Object.dataset_id == dataset_id, Object.id.in_(list(object_ids)))
@@ -1211,6 +1255,9 @@ def _metadata_fields(session: Session, dataset_id: int) -> List[Dict[str, Any]]:
     get_metadata_fields_for_dataset (app_server/main.py) to avoid importing
     main.py from here (circular)."""
     fields: List[Dict[str, Any]] = []
+    v2 = _v2_docs(session, dataset_id)
+    if v2 is not None:
+        return v2.metadata_fields()
     try:
         table = Table(
             f"metadata-table-{dataset_id}", MetaData(), autoload_with=session.bind
@@ -1261,6 +1308,9 @@ def _distinct_field_values(
     """The FULL distinct stored values of one metadata column (bounded by
     _FULL_FIELD_VALUES_CAP), for validation and value lookup. Returns None if
     the table/column can't be read."""
+    v2 = _v2_docs(session, dataset_id)
+    if v2 is not None:
+        return v2.distinct_field_values(field)
     try:
         table = Table(
             f"metadata-table-{dataset_id}", MetaData(), autoload_with=session.bind
@@ -1286,6 +1336,9 @@ def _distinct_field_values(
 def _get_topic_labels(session: Session, dataset_id: int) -> List[ClusterLabel]:
     """Top-level (hierarchy_level 0, primary reducer) cluster labels, preferring
     hdbscan. These are the named regions the user sees on the map."""
+    v2 = _v2_docs(session, dataset_id)
+    if v2 is not None:
+        return v2.topic_labels()
     rows = (
         session.query(ClusterLabel)
         .filter(
@@ -1308,6 +1361,9 @@ def _get_hierarchy_labels(session: Session, dataset_id: int) -> List[ClusterLabe
     nested sub-topics at every depth). `_get_topic_labels` is the level-0
     slice of this; the map (see `useClusterLabels`) fetches all levels the
     same way, so the two now agree on which labels exist."""
+    v2 = _v2_docs(session, dataset_id)
+    if v2 is not None:
+        return v2.hierarchy_labels()
     rows = (
         session.query(ClusterLabel)
         .filter(
@@ -1410,6 +1466,9 @@ def _timeline_bound(value: Any, caps: Dict[str, Any]) -> Any:
 
 def _build_capabilities(session: Session, dataset_id: int) -> Dict[str, Any]:
     """Describe this dataset's UI affordances for the agent (read-only)."""
+    v2 = _v2_docs(session, dataset_id)
+    if v2 is not None:
+        return _build_capabilities_v2(session, dataset_id, v2)
     dmin, dmax = (
         session.query(func.min(Object.date), func.max(Object.date))
         .filter(Object.dataset_id == dataset_id, Object.date.isnot(None))
@@ -1467,6 +1526,43 @@ def _build_capabilities(session: Session, dataset_id: int) -> Dict[str, Any]:
         "metadata_filters_supported": bool(meta),
         "autoplay_supported": timeline["autoplay_supported"],
         "semantic_axes_supported": True,
+    }
+
+
+def _build_capabilities_v2(session: Session, dataset_id: int, v2: Any) -> Dict[str, Any]:
+    """The capabilities payload for a v2-engine dataset: dates from
+    ``item.event_date`` (the slider's built-in field; the id fallback uses
+    wire ids), metadata from ``item.metadata``, clusters from the cluster
+    topic set, the embedding model from the frozen space."""
+    dmin, dmax = v2.date_range() or (None, None)
+    omin = omax = None
+    if dmin is None or dmax is None:
+        omin, omax = v2.id_range()
+    # ADR-075 mapping resolves against the legacy metadata table only; a v2
+    # dataset's slider keeps the built-in date (or id) axis here.
+    timeline = _timeline_capabilities(None, None, dmin, dmax, omin, omax)
+    meta = v2.metadata_fields()
+    numeric_fields = [f["name"] for f in meta if f["type"] == "numeric"]
+    topics = [
+        {"cluster_id": r.cluster_id, "label": r.label, "member_count": r.member_count or 0}
+        for r in v2.topic_labels()
+    ]
+    return {
+        "has_dates": timeline["has_dates"],
+        "timeline_mode": timeline["timeline_mode"],
+        "date_range": timeline["date_range"],
+        "timeline_field": None,
+        "timeline_field_kind": None,
+        "metadata_fields": meta,
+        "color_by_options": ["group", "cluster", "cluster_topic"] + [f["name"] for f in meta],
+        "size_by_options": ["none"] + numeric_fields,
+        "cluster_methods": v2.cluster_methods(),
+        "topics": topics,
+        "embedding_model": v2.embedding_model() or get_embedding_model(),
+        "metadata_filters_supported": bool(meta),
+        "autoplay_supported": timeline["autoplay_supported"],
+        "semantic_axes_supported": False,  # /manipulate reads legacy objects
+        "engine": "v2",
     }
 
 
@@ -2104,6 +2200,8 @@ def build_qa_tools(
     ui_actions: List[Dict[str, Any]] = []
     caps_cache: Dict[str, Any] = {}
     _lock = threading.Lock()
+    # v2-engine dataset → its document store; None keeps every legacy path.
+    v2 = _v2_docs(session, dataset_id)
 
     def _caps() -> Dict[str, Any]:
         if not caps_cache:
@@ -2113,6 +2211,19 @@ def build_qa_tools(
     def list_documents(args: Dict[str, Any]) -> str:
         limit = min(int(args.get("limit", LIST_LIMIT)), 500)
         offset = max(int(args.get("offset", 0)), 0)
+        if v2 is not None:
+            total, rows = v2.list_documents(limit, offset)
+        else:
+            total, rows = _legacy_list_documents(limit, offset)
+        lines = []
+        for oid, title in rows:
+            with _lock:
+                cited.add(oid)
+            lines.append(f"id {oid}: {title}")
+        header = f"{total} documents total; showing {len(lines)} (offset {offset})."
+        return header + "\n" + "\n".join(lines)
+
+    def _legacy_list_documents(limit: int, offset: int):
         total = (
             session.query(func.count(func.distinct(Object.title)))
             .filter(Object.dataset_id == dataset_id)
@@ -2132,17 +2243,24 @@ def build_qa_tools(
         # titles). `cited` is only the validation whitelist — the highlighted
         # set is still the subset the model actually writes [[id:N]] for, so
         # this does not over-highlight the map.
-        lines = []
-        for title, oid in rows:
-            with _lock:
-                cited.add(oid)
-            lines.append(f"id {oid}: {title}")
-        header = f"{total} documents total; showing {len(lines)} (offset {offset})."
-        return header + "\n" + "\n".join(lines)
+        return total, [(oid, title) for title, oid in rows]
 
     def _semantic_retrieval(query: str, k: int) -> str:
         """Shared semantic-retrieval core for search_documents (silent) and
         run_semantic_search (also animates the map)."""
+        if v2 is not None:
+            # pgvector ANN in the dataset's frozen space; one row per item
+            # (an item is a document, so no chunk collapsing is needed).
+            hits = v2.semantic_retrieval(query, k)
+            out = []
+            for oid, title, sim, snippet in hits:
+                with _lock:
+                    cited.add(oid)
+                snippet = (snippet or "")[:SNIPPET_CHARS].replace("\n", " ")
+                out.append(f"id {oid} | {title} | sim {sim:.3f}\n  {snippet}")
+            if not out:
+                return "No results."
+            return f"{len(out)} documents (one row per document):\n" + "\n".join(out)
         q_emb = np.array(
             get_embedding_response(
                 input=query, model=get_embedding_model(), task_type="RETRIEVAL_QUERY"
@@ -2216,6 +2334,22 @@ def build_qa_tools(
         title = args.get("title")
         if obj_id is None and not title:
             return None  # signalled below as error
+        if v2 is not None:
+            try:
+                found = v2.read_document(int(obj_id) if obj_id is not None else None, title)
+            except (TypeError, ValueError):
+                return f"No document with id {obj_id}."
+            if found is None:
+                return (
+                    f"No document with id {obj_id}." if obj_id is not None
+                    else f"No document titled {title!r}."
+                )
+            cite_id, doc_title, text = found
+            with _lock:
+                cited.add(cite_id)
+            truncated = len(text) > MAX_READ_CHARS
+            note = "\n\n[truncated]" if truncated else ""
+            return f"# {doc_title} (id {cite_id})\n\n{text[:MAX_READ_CHARS]}{note}"
         anchor: Optional[Object] = None
         if obj_id is not None:
             anchor = (
@@ -2359,21 +2493,31 @@ def build_qa_tools(
         note = f" Ignored unknown values: {ignored}." if ignored else ""
         return f"ok: {directive['rationale']}{note}"
 
-    def search_field_values(args: Dict[str, Any]) -> str:
-        field = (args.get("field") or "").strip()
-        query = (args.get("query") or "").strip()
+    def _field_rows(field: str):
+        """(rows, error): the (object_id, value) rows of one metadata field,
+        or an error string for the model (no fields / unknown field / unreadable)."""
+        if v2 is not None:
+            names = v2.field_names()
+            if not names:
+                return None, "This dataset has no metadata fields."
+            if field not in names:
+                return None, f"Unknown field '{field}'. Available fields: {names}."
+            rows = v2.field_rows(field)
+            if rows is None:
+                return None, f"Error: could not read field '{field}'."
+            return rows, None
         try:
             table = Table(
                 f"metadata-table-{dataset_id}", MetaData(), autoload_with=session.bind
             )
         except Exception:
-            return "This dataset has no metadata fields."
+            return None, "This dataset has no metadata fields."
         cols = [
             c.name for c in table.columns
             if c.name not in ("object_id", "dataset_id", "sisters")
         ]
         if field not in cols:
-            return f"Unknown field '{field}'. Available fields: {sorted(cols)}."
+            return None, f"Unknown field '{field}'. Available fields: {sorted(cols)}."
         try:
             rows = (
                 session.query(table.c["object_id"], table.c[field])
@@ -2381,7 +2525,15 @@ def build_qa_tools(
                 .all()
             )
         except Exception:
-            return f"Error: could not read field '{field}'."
+            return None, f"Error: could not read field '{field}'."
+        return rows, None
+
+    def search_field_values(args: Dict[str, Any]) -> str:
+        field = (args.get("field") or "").strip()
+        query = (args.get("query") or "").strip()
+        rows, error = _field_rows(field)
+        if error:
+            return error
         matches, total_values = _group_and_match_field_values(rows, query)
         if not matches:
             return (
@@ -2456,21 +2608,27 @@ def build_qa_tools(
             oid = int(args["id"])
         except (KeyError, TypeError, ValueError):
             return "Error: integer `id` is required."
-        obj = (
-            session.query(Object.id, Object.title)
-            .filter(Object.id == oid, Object.dataset_id == dataset_id)
-            .first()
-        )
-        if obj is None:
-            return f"Error: no document with id {oid} in this dataset."
+        if v2 is not None:
+            title = v2.exists(oid)
+            if title is None:
+                return f"Error: no document with id {oid} in this dataset."
+        else:
+            obj = (
+                session.query(Object.id, Object.title)
+                .filter(Object.id == oid, Object.dataset_id == dataset_id)
+                .first()
+            )
+            if obj is None:
+                return f"Error: no document with id {oid} in this dataset."
+            title = obj.title
         with _lock:
             cited.add(oid)
             ui_actions.append({
                 "type": "focus_object",
                 "object_id": oid,
-                "rationale": f"Focused the map on '{obj.title}'.",
+                "rationale": f"Focused the map on '{title}'.",
             })
-        return f"ok: flying to '{obj.title}' (id {oid}) and opening its panel."
+        return f"ok: flying to '{title}' (id {oid}) and opening its panel."
 
     def play_timeline(args: Dict[str, Any]) -> str:
         caps = _caps()
@@ -2563,24 +2721,27 @@ def build_qa_tools(
         if field in ("date", "time", "_date"):
             if not caps.get("has_dates"):
                 return "Error: this dataset has no dates to rank by."
-            rows = (
-                session.query(Object.id, Object.title, Object.date, Object.sisters)
-                .filter(Object.dataset_id == dataset_id, Object.date.isnot(None))
-                .all()
-            )
-            rows_sorted = sorted(rows, key=lambda r: r[2], reverse=reverse)
-            # Dedupe to one row per document (best-ranked chunk wins) so a
-            # multi-chunk paper isn't returned several times as if distinct.
-            seen_keys: Set[str] = set()
             ranked: List[Tuple[int, Optional[str], Any]] = []
-            for oid, title, d, sisters in rows_sorted:
-                key = _doc_key(sisters, title)
-                if key in seen_keys:
-                    continue
-                seen_keys.add(key)
-                ranked.append((oid, title, d))
-                if len(ranked) >= limit:
-                    break
+            if v2 is not None:
+                ranked = list(v2.dated_documents(reverse, limit))
+            else:
+                rows = (
+                    session.query(Object.id, Object.title, Object.date, Object.sisters)
+                    .filter(Object.dataset_id == dataset_id, Object.date.isnot(None))
+                    .all()
+                )
+                rows_sorted = sorted(rows, key=lambda r: r[2], reverse=reverse)
+                # Dedupe to one row per document (best-ranked chunk wins) so a
+                # multi-chunk paper isn't returned several times as if distinct.
+                seen_keys: Set[str] = set()
+                for oid, title, d, sisters in rows_sorted:
+                    key = _doc_key(sisters, title)
+                    if key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                    ranked.append((oid, title, d))
+                    if len(ranked) >= limit:
+                        break
             out = []
             ms_values: List[int] = []
             for oid, title, d in ranked:
@@ -2623,17 +2784,9 @@ def build_qa_tools(
                 f"Error: '{field}' is not a numeric field to rank by. Numeric "
                 f"fields: {sorted(numeric_fields)}. Use field='date' for recency."
             )
-        try:
-            table = Table(
-                f"metadata-table-{dataset_id}", MetaData(), autoload_with=session.bind
-            )
-            rows = (
-                session.query(table.c["object_id"], table.c[field])
-                .filter(table.c[field].isnot(None))
-                .all()
-            )
-        except Exception:
-            return f"Error: could not read field '{field}'."
+        rows, error = _field_rows(field)
+        if error:
+            return error
         parsed: List[Tuple[int, float]] = []
         for oid, val in rows:
             try:
@@ -2648,12 +2801,15 @@ def build_qa_tools(
         # Map every candidate object to its (title, document key) so chunks of
         # the same document collapse — otherwise the top-N can be N chunks of
         # one big file rather than N distinct documents.
-        info_rows = (
-            session.query(Object.id, Object.title, Object.sisters)
-            .filter(Object.dataset_id == dataset_id)
-            .all()
-        )
-        info = {r[0]: (r[1], r[2]) for r in info_rows}
+        if v2 is not None:
+            info = {oid: (title, None) for oid, title in v2.titles([oid for oid, _ in parsed]).items()}
+        else:
+            info_rows = (
+                session.query(Object.id, Object.title, Object.sisters)
+                .filter(Object.dataset_id == dataset_id)
+                .all()
+            )
+            info = {r[0]: (r[1], r[2]) for r in info_rows}
         seen_keys: Set[str] = set()
         out = []
         for oid, val in parsed:
@@ -2680,18 +2836,23 @@ def build_qa_tools(
             limit = min(max(int(args.get("limit", 20)), 1), 100)
         except (TypeError, ValueError):
             limit = 20
-        matching_ids = ObjectTable().get_ids_by_keyword(
-            session, dataset_id, query_str, limit=limit
-        )
+        if v2 is not None:
+            hits = v2.keyword_matches(query_str, limit)
+            matching_ids = [oid for oid, _ in hits]
+            ordered = [(oid, title, None) for oid, title in hits]
+        else:
+            matching_ids = ObjectTable().get_ids_by_keyword(
+                session, dataset_id, query_str, limit=limit
+            )
+            rows = (
+                session.query(Object.id, Object.title, Object.sisters)
+                .filter(Object.dataset_id == dataset_id, Object.id.in_(matching_ids))
+                .all()
+            ) if matching_ids else []
+            by_id = {r[0]: r for r in rows}
+            ordered = [by_id[i] for i in matching_ids if i in by_id]
         if not matching_ids:
             return f"No documents contain {query_str!r}."
-        rows = (
-            session.query(Object.id, Object.title, Object.sisters)
-            .filter(Object.dataset_id == dataset_id, Object.id.in_(matching_ids))
-            .all()
-        )
-        by_id = {r[0]: r for r in rows}
-        ordered = [by_id[i] for i in matching_ids if i in by_id]
         # Collapse matching chunks into documents so the count is documents,
         # not chunks (one paper can match the phrase in several chunks).
         groups = _group_documents([(r[0], r[1], r[2]) for r in ordered])
@@ -2737,32 +2898,18 @@ def build_qa_tools(
                 f"{total} distinct documents in the collection "
                 "(chunks grouped by their source document)."
             )
-        try:
-            table = Table(
-                f"metadata-table-{dataset_id}", MetaData(), autoload_with=session.bind
-            )
-        except Exception:
-            return "This dataset has no metadata fields to filter on."
-        cols = [
-            c.name for c in table.columns
-            if c.name not in ("object_id", "dataset_id", "sisters")
-        ]
-        if field not in cols:
-            return f"Unknown field '{field}'. Available fields: {sorted(cols)}."
+        rows, error = _field_rows(field)
+        if error:
+            return error.replace("has no metadata fields.", "has no metadata fields to filter on.")
         if not value:
+            names = v2.field_names() if v2 is not None else sorted(
+                {c for c in (f["name"] for f in _metadata_fields(session, dataset_id))}
+            )
             return (
                 f"Provide a `value` to count documents where {field} equals it "
                 "(case-insensitive), e.g. value='Jane Doe'. Available fields: "
-                f"{sorted(cols)}."
+                f"{names}."
             )
-        try:
-            rows = (
-                session.query(table.c["object_id"], table.c[field])
-                .filter(table.c[field].isnot(None))
-                .all()
-            )
-        except Exception:
-            return f"Error: could not read field '{field}'."
         match_ids, match_mode = _match_ids_by_value(rows, value)
         if not match_ids:
             return (
@@ -2771,11 +2918,14 @@ def build_qa_tools(
                 f"search_field_values('{field}', <shorter token>) to see how "
                 "this field's values are actually stored."
             )
-        info = (
-            session.query(Object.id, Object.title, Object.sisters)
-            .filter(Object.dataset_id == dataset_id, Object.id.in_(match_ids))
-            .all()
-        )
+        if v2 is not None:
+            info = [(oid, title, None) for oid, title in v2.titles(match_ids).items()]
+        else:
+            info = (
+                session.query(Object.id, Object.title, Object.sisters)
+                .filter(Object.dataset_id == dataset_id, Object.id.in_(match_ids))
+                .all()
+            )
         groups = _group_documents([(r[0], r[1], r[2]) for r in info])
         examples = []
         for g in groups[:10]:
@@ -2831,6 +2981,12 @@ def build_qa_tools(
                 "More than two datasets are displayed; convergence analysis "
                 "currently supports exactly two. Ask the user to keep a "
                 "single comparative overlay and try again."
+            )
+        if v2 is not None or _v2_docs(session, overlays[0]) is not None:
+            return (
+                "Convergence analysis is not available for datasets on the v2 "
+                "engine yet (it needs a shared legacy reducer space). Describe "
+                "the overlap qualitatively from search results instead."
             )
         # Lazy imports: convergence pulls scipy, which the lightweight test
         # stubs (and the chat-only mode) never need at module import time.
@@ -3547,13 +3703,22 @@ def run_agentic_qa(
     id_to_title: Dict[int, str] = {}
     id_to_link: Dict[int, Optional[str]] = {}
     if cited:
-        rows = (
-            session.query(Object.id, Object.title, Object.link)
-            .filter(Object.id.in_(list(cited)))
-            .all()
-        )
-        id_to_title = {r[0]: r[1] for r in rows}
-        id_to_link = {r[0]: r[2] for r in rows}
+        # Wire ids at or above the v2 offset are items; the rest are objects.
+        v2_docs = _v2_docs(session, dataset_id)
+        legacy_ids = [i for i in cited if i < 10**12]
+        v2_ids = [i for i in cited if i >= 10**12]
+        if legacy_ids:
+            rows = (
+                session.query(Object.id, Object.title, Object.link)
+                .filter(Object.id.in_(legacy_ids))
+                .all()
+            )
+            id_to_title = {r[0]: r[1] for r in rows}
+            id_to_link = {r[0]: r[2] for r in rows}
+        if v2_ids and v2_docs is not None:
+            titles, links = v2_docs.titles_and_links(v2_ids)
+            id_to_title.update(titles)
+            id_to_link.update(links)
     result.answer, citations = _format_citations(
         result.answer, cited, id_to_title, id_to_link
     )

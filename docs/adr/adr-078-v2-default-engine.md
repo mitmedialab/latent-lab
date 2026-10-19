@@ -293,7 +293,16 @@ tests in `tests/test_v2_viewer_parity.py`:
   a per-page join), and `GET /dataset/{id}/cluster-labels` serves that
   set's nodes as labels (wire ids, inverted hierarchy levels, subtree
   members for internal nodes, echoed `clustering_method`).
-- **Phase C — the chat agent's current-dataset tools on v2.** Pending.
+- **Phase C — the chat agent on v2 (done).** `app_server/qa_v2.py` is the
+  v2 document store (`V2Docs`: items as documents, wire ids, chunk text,
+  item metadata, the cluster topic set as `ClusterLabel`-shaped rows) and
+  `agentic_qa.py` resolves it once per session (`_v2_docs`, via
+  `session.get`, so the stubbed unit tests stay on the legacy path).
+  Every current-dataset tool — list / search / read / keyword / count /
+  field values / rank, capabilities, describe_map, find_topics,
+  highlight_topic, focus_object, metadata filters — answers from v2;
+  citations and topic chips resolve wire ids; `find_convergence`
+  declines on v2 with a message instead of computing over nothing.
 - **Phase D — `/append` for v2 datasets.** Pending.
 - **Phase E — thumbnails / atlas for v2 media chunks.** Pending.
 - **Later** — concept projections, synthetic ideas, Organized Grid
