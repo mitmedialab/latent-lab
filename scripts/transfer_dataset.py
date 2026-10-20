@@ -937,11 +937,13 @@ class Transfer:
         # reduced objects
         ro_s, ro_d = S("reduced_object"), T("reduced_object")
         n_ro = 0
+        skipped_ro = 0
         for page in iter_pages(sc, ro_s, ro_s.c.dataset_id == sid, opts.batch_size):
             out = []
             for r in page:
                 oid, rid = int(r["object_id"]), int(r["reducer_id"])
                 if oid not in maps.object or rid not in maps.reducer:
+                    skipped_ro += 1
                     continue
                 p = project_row(r, ro_d)
                 p["dataset_id"], p["object_id"], p["reducer_id"] = new_id, maps.object[oid], maps.reducer[rid]
@@ -952,15 +954,19 @@ class Transfer:
                 bulk_insert(dc, ro_d, out)
             n_ro += len(out)
             log(f"reduced objects: {n_ro}")
+        if skipped_ro:
+            log(f"reduced objects: skipped {skipped_ro} stale rows on reducers or objects outside the dataset")
 
         # reduced topics
         rt_s, rt_d = S("reduced_topic"), T("reduced_topic")
         n_rt = 0
+        skipped_rt = 0
         for page in iter_pages(sc, rt_s, rt_s.c.dataset_id == sid, opts.batch_size):
             out = []
             for r in page:
                 tid, rid = int(r["topic_id"]), int(r["reducer_id"])
                 if tid not in topic_map or rid not in maps.reducer:
+                    skipped_rt += 1
                     continue
                 p = project_row(r, rt_d)
                 p["dataset_id"], p["topic_id"], p["reducer_id"] = new_id, topic_map[tid], maps.reducer[rid]
@@ -968,7 +974,7 @@ class Transfer:
             if out:
                 bulk_insert(dc, rt_d, out)
             n_rt += len(out)
-        log(f"reduced topics: {n_rt}")
+        log(f"reduced topics: {n_rt}" + (f" (skipped {skipped_rt} stale rows)" if skipped_rt else ""))
 
         # centroid embeddings (keyed by sister group)
         n_cen = 0
@@ -1690,9 +1696,18 @@ def table_counts(dep: Deployment, dataset_id: int) -> dict[str, int]:
             t = dep.table(name)
             return None if t is None else count(sa.select(sa.func.count()).select_from(t).where(t.c.dataset_id == dataset_id))
 
+        assoc = dep.table("reducer_association_table")
+        own_reducers = sa.select(assoc.c.reducer_id).where(assoc.c.dataset_id == dataset_id)
         for name in LEGACY_COUNTED:
             if name == "reducer_association_table":
                 out["reducer"] = by_dataset(name) or 0
+            elif name in ("reduced_object", "reduced_topic"):
+                # Only rows whose reducer belongs to the dataset: a source can
+                # carry stale rows on another dataset's reducer (seen in the
+                # wild), and the copy deliberately leaves those behind.
+                t = dep.table(name)
+                out[name] = count(sa.select(sa.func.count()).select_from(t).where(
+                    t.c.dataset_id == dataset_id, t.c.reducer_id.in_(own_reducers)))
             else:
                 n = by_dataset(name)
                 if n is not None:
