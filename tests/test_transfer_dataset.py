@@ -432,6 +432,30 @@ def test_live_dataset_copies_paused(world):
     assert bool(ds["sync_paused"]) is True
 
 
+def test_copy_never_uses_dbapi_executemany(world):
+    """A DBAPI executemany is one round trip PER ROW on pg8000 (minutes for
+    1,500 rows over a public Cloud SQL IP, days for 800k): every multi-row
+    write must be a single multi-VALUES INSERT or a CASE UPDATE per chunk."""
+    from sqlalchemy import event
+
+    src, dst, sid = world
+    seen: list[str] = []
+
+    @event.listens_for(dst.engine, "before_cursor_execute")
+    def _spy(conn, cursor, statement, parameters, context, executemany):
+        # RETURNING inserts go through SQLAlchemy's "insertmanyvalues", which
+        # batches them into multi-row statements on pg8000 as well.
+        if executemany and "RETURNING" not in statement.upper():
+            seen.append(statement.split("(")[0].strip())
+
+    try:
+        res = _run(src, dst)
+    finally:
+        event.remove(dst.engine, "before_cursor_execute", _spy)
+    assert res.verified
+    assert seen == [], f"row-by-row executemany on the target: {sorted(set(seen))}"
+
+
 def test_plan_covers_every_dataset_owned_table():
     """Any legacy-model table carrying a dataset_id must be in the script's
     copy plan AND its delete plan, or a copy would silently drop it."""

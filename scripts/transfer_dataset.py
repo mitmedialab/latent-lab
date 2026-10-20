@@ -488,6 +488,31 @@ def insert_returning_ids(conn: sa.Connection, table: sa.Table, rows: list[dict])
     return [int(r[0]) for r in res]
 
 
+PG_MAX_BIND_PARAMS = 65535
+
+
+def bulk_insert(conn: sa.Connection, table: sa.Table, rows: list[dict]) -> None:
+    """One multi-row INSERT per chunk. A DBAPI ``executemany`` is one round
+    trip PER ROW on pg8000, which over a public Cloud SQL IP turned a
+    1,500-row copy into minutes (and a 800k-row one into days)."""
+    if not rows:
+        return
+    keys = sorted({k for r in rows for k in r})
+    rows = [{k: r.get(k) for k in keys} for r in rows]
+    per = max(1, min(1000, PG_MAX_BIND_PARAMS // max(1, len(keys))))
+    for chunk in chunked(rows, per):
+        conn.execute(table.insert().values(chunk))
+
+
+def bulk_update_column(conn: sa.Connection, table: sa.Table, column: str, mapping: dict[int, Any]) -> None:
+    """``UPDATE t SET col = CASE id WHEN … END WHERE id IN (…)``, chunked —
+    the same one-statement-per-chunk rule as ``bulk_insert``."""
+    items = list(mapping.items())
+    for chunk in chunked(items, 500):
+        case = sa.case(dict(chunk), value=table.c.id)
+        conn.execute(sa.update(table).where(table.c.id.in_([k for k, _ in chunk])).values({column: case}))
+
+
 def project_row(row: dict, target: sa.Table, drop: Iterable[str] = ("id",)) -> dict:
     cols = set(target.c.keys())
     return {k: v for k, v in row.items() if k in cols and k not in drop}
@@ -799,7 +824,7 @@ class Transfer:
                 rows = [dict(r) for r in sc.execute(sa.select(red_s).where(red_s.c.id.in_(reducer_ids)).order_by(red_s.c.id)).mappings()]
                 new = insert_returning_ids(dc, red_d, [project_row(r, red_d) for r in rows])
                 maps.reducer = {int(r["id"]): n for r, n in zip(rows, new)}
-                dc.execute(assoc_d.insert(), [{"dataset_id": new_id, "reducer_id": n} for n in new])
+                bulk_insert(dc, assoc_d, [{"dataset_id": new_id, "reducer_id": n} for n in new])
             log(f"reducers: {len(maps.reducer)}")
 
             if v2:
@@ -853,17 +878,17 @@ class Transfer:
             for r, n in zip(page, new):
                 maps.object[int(r["id"])] = n
             # thumbnail URLs carry slug + object id → second pass now the ids exist
-            updates = []
+            updates: dict[int, str] = {}
             for r, n in zip(page, new):
                 img = r.get("image")
                 if isinstance(img, str):
                     m = THUMB_RE.match(img)
                     if m and m.group("slug") == src_slug:
-                        updates.append({"_id": n, "_image": f"/dataset/{target_slug}/thumbnail/{n}.png"})
+                        updates[n] = f"/dataset/{target_slug}/thumbnail/{n}.png"
                     elif f"/dataset/{src_slug}/thumbnail/" in img and target_slug != src_slug:
-                        updates.append({"_id": n, "_image": img.replace(f"/dataset/{src_slug}/thumbnail/", f"/dataset/{target_slug}/thumbnail/")})
+                        updates[n] = img.replace(f"/dataset/{src_slug}/thumbnail/", f"/dataset/{target_slug}/thumbnail/")
             if updates:
-                dc.execute(sa.update(obj_d).where(obj_d.c.id == sa.bindparam("_id")).values(image=sa.bindparam("_image")), updates)
+                bulk_update_column(dc, obj_d, "image", updates)
             done += len(page)
             log(f"objects: {done}")
         log(f"objects: {len(maps.object)} copied, {len(sister_map)} sister groups")
@@ -889,7 +914,7 @@ class Transfer:
             out = [{"object_id": maps.object[int(r["object_id"])], "topic_id": topic_map[int(r["topic_id"])]}
                    for r in rows if int(r["topic_id"]) in topic_map]
             if out:
-                dc.execute(ta_d.insert(), out)
+                bulk_insert(dc, ta_d, out)
                 n_assoc += len(out)
         log(f"topic associations: {n_assoc}")
 
@@ -908,7 +933,7 @@ class Transfer:
                     p["sisters"] = map_sister(p.get("sisters"))
                 out.append(p)
             if out:
-                dc.execute(ro_d.insert(), out)
+                bulk_insert(dc, ro_d, out)
             n_ro += len(out)
             log(f"reduced objects: {n_ro}")
 
@@ -925,7 +950,7 @@ class Transfer:
                 p["dataset_id"], p["topic_id"], p["reducer_id"] = new_id, topic_map[tid], maps.reducer[rid]
                 out.append(p)
             if out:
-                dc.execute(rt_d.insert(), out)
+                bulk_insert(dc, rt_d, out)
             n_rt += len(out)
         log(f"reduced topics: {n_rt}")
 
@@ -940,7 +965,7 @@ class Transfer:
                     p["sister_group_id"] = map_sister(r["sister_group_id"])
                     out.append(p)
                 if out:
-                    dc.execute(cen_d.insert(), out)
+                    bulk_insert(dc, cen_d, out)
                 n_cen += len(out)
         log(f"centroid embeddings: {n_cen}")
 
@@ -1014,7 +1039,7 @@ class Transfer:
                         p[k] = reref(p[k])
                 out.append(p)
             if out:
-                dc.execute(iv_d.insert(), out)
+                bulk_insert(dc, iv_d, out)
                 n += len(out)
         log(f"item versions: {n}")
 
@@ -1057,7 +1082,7 @@ class Transfer:
                 p["dataset_id"] = new_id
                 out.append(p)
             if out:
-                dc.execute(mf_d.insert(), out)
+                bulk_insert(dc, mf_d, out)
                 n = len(out)
         log(f"metadata fields: {n}")
 
@@ -1074,7 +1099,7 @@ class Transfer:
                 p["chunk_id"], p["space_id"] = maps.chunk[int(r["chunk_id"])], space_map[int(r["space_id"])]
                 out.append(p)
             if out:
-                dc.execute(ce_d.insert(), out)
+                bulk_insert(dc, ce_d, out)
                 n += len(out)
         log(f"chunk embeddings: {n}")
         ie_s, ie_d = S("item_embedding"), T("item_embedding")
@@ -1088,7 +1113,7 @@ class Transfer:
                 p["item_id"], p["space_id"] = maps.item[int(r["item_id"])], space_map[int(r["space_id"])]
                 out.append(p)
             if out:
-                dc.execute(ie_d.insert(), out)
+                bulk_insert(dc, ie_d, out)
                 n += len(out)
         log(f"item embeddings: {n}")
 
@@ -1106,7 +1131,7 @@ class Transfer:
                 p["space_a_id"], p["space_b_id"] = space_map[int(r["space_a_id"])], space_map[int(r["space_b_id"])]
                 out.append(p)
             if out:
-                dc.execute(al_d.insert(), out)
+                bulk_insert(dc, al_d, out)
                 n = len(out)
         log(f"space alignments: {n}")
 
@@ -1159,7 +1184,7 @@ class Transfer:
                     p["projection_id"], p["unit_id"] = maps.projection[pid], unit_map[uid]
                     out.append(p)
                 if out:
-                    dc.execute(pp_d.insert(), out)
+                    bulk_insert(dc, pp_d, out)
                     n += len(out)
         log(f"projection points: {n}")
 
@@ -1191,10 +1216,10 @@ class Transfer:
                     out.append(p)
                 for r, nn in zip(nodes, insert_returning_ids(dc, tn_d, out)):
                     node_map[int(r["id"])] = nn
-                parents = [{"_id": node_map[int(r["id"])], "_parent": node_map[int(r["parent_id"])]}
-                           for r in nodes if r.get("parent_id") is not None and int(r["parent_id"]) in node_map]
+                parents = {node_map[int(r["id"])]: node_map[int(r["parent_id"])]
+                           for r in nodes if r.get("parent_id") is not None and int(r["parent_id"]) in node_map}
                 if parents:
-                    dc.execute(sa.update(tn_d).where(tn_d.c.id == sa.bindparam("_id")).values(parent_id=sa.bindparam("_parent")), parents)
+                    bulk_update_column(dc, tn_d, "parent_id", parents)
                 for node_ids in chunked(sorted(node_map), opts.batch_size):
                     members = [dict(r) for r in sc.execute(sa.select(tm_s).where(tm_s.c.topic_id.in_(node_ids))).mappings()]
                     out = []
@@ -1207,7 +1232,7 @@ class Transfer:
                         p["topic_id"], p["unit_id"] = node_map[int(r["topic_id"])], new_uid
                         out.append(p)
                     if out:
-                        dc.execute(tm_d.insert(), out)
+                        bulk_insert(dc, tm_d, out)
                         n_members += len(out)
         log(f"topic sets: {len(topic_set_map)}, nodes: {len(node_map)}, members: {n_members}")
 
@@ -1222,7 +1247,7 @@ class Transfer:
                     p["item_id"] = maps.item[int(r["item_id"])]
                     out.append(p)
                 if out:
-                    dc.execute(ite_d.insert(), out)
+                    bulk_insert(dc, ite_d, out)
                     n += len(out)
         log(f"topic extractions: {n}")
 
@@ -1254,9 +1279,9 @@ class Transfer:
                     label_map[int(r["id"])] = n
                     if r.get("parent_label_id") is not None:
                         parents[n] = int(r["parent_label_id"])
-            fixes = [{"_id": n, "_parent": label_map[old]} for n, old in parents.items() if old in label_map]
+            fixes = {n: label_map[old] for n, old in parents.items() if old in label_map}
             if fixes:
-                dc.execute(sa.update(cl_d).where(cl_d.c.id == sa.bindparam("_id")).values(parent_label_id=sa.bindparam("_parent")), fixes)
+                bulk_update_column(dc, cl_d, "parent_label_id", fixes)
         log(f"cluster labels: {len(label_map)}")
 
         cp_s, cp_d = S("concept_projection"), T("concept_projection")
@@ -1290,7 +1315,7 @@ class Transfer:
                     p["reducer_id"] = maps.reducer[int(r["reducer_id"])]
                     vout.append(p)
                 if vout:
-                    dc.execute(cv_d.insert(), vout)
+                    bulk_insert(dc, cv_d, vout)
                 n_var = len(vout)
             if maps.concept and maps.reducer and "projection_variant_metadata" in red_d.c:
                 for r in dc.execute(sa.select(red_d.c.id, red_d.c.projection_variant_metadata)
@@ -1335,7 +1360,7 @@ class Transfer:
                         p["dataset_id"] = new_id
                     out.append(p)
                 if out:
-                    dc.execute(mt_d.insert(), out)
+                    bulk_insert(dc, mt_d, out)
                     n_meta += len(out)
         self.log(f"metadata rows: {n_meta}")
 
