@@ -435,7 +435,9 @@ def test_live_dataset_copies_paused(world):
 def test_copy_never_uses_dbapi_executemany(world):
     """A DBAPI executemany is one round trip PER ROW on pg8000 (minutes for
     1,500 rows over a public Cloud SQL IP, days for 800k): every multi-row
-    write must be a single multi-VALUES INSERT or a CASE UPDATE per chunk."""
+    write must be a single multi-VALUES INSERT (RETURNING included —
+    SQLAlchemy's insertmanyvalues degraded to per-row statements on the
+    reflected tables) or a CASE UPDATE per chunk."""
     from sqlalchemy import event
 
     src, dst, sid = world
@@ -443,9 +445,7 @@ def test_copy_never_uses_dbapi_executemany(world):
 
     @event.listens_for(dst.engine, "before_cursor_execute")
     def _spy(conn, cursor, statement, parameters, context, executemany):
-        # RETURNING inserts go through SQLAlchemy's "insertmanyvalues", which
-        # batches them into multi-row statements on pg8000 as well.
-        if executemany and "RETURNING" not in statement.upper():
+        if executemany:
             seen.append(statement.split("(")[0].strip())
 
     try:

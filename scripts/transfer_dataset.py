@@ -481,14 +481,30 @@ def chunked(seq: list, n: int) -> Iterator[list]:
         yield seq[i:i + n]
 
 
+PG_MAX_BIND_PARAMS = 65535
+
+
 def insert_returning_ids(conn: sa.Connection, table: sa.Table, rows: list[dict]) -> list[int]:
+    """Multi-row INSERT … RETURNING id per chunk, ids paired with the rows
+    in order. A serial / identity key is assigned in VALUES order within one
+    statement on PostgreSQL and SQLite (the same assumption SQLAlchemy's
+    "insertmanyvalues" sentinel makes), so sorting the returned ids restores
+    the row order. SQLAlchemy's own batching degraded to one INSERT per row
+    on reflected tables (no usable sentinel), which is what made a 1,800-row
+    copy take six minutes over a public Cloud SQL IP."""
     if not rows:
         return []
-    res = conn.execute(table.insert().returning(table.c.id, sort_by_parameter_order=True), rows)
-    return [int(r[0]) for r in res]
+    keys = sorted({k for r in rows for k in r})
+    rows = [{k: r.get(k) for k in keys} for r in rows]
+    per = max(1, min(1000, PG_MAX_BIND_PARAMS // max(1, len(keys))))
+    out: list[int] = []
+    for chunk in chunked(rows, per):
+        ids = sorted(int(r[0]) for r in conn.execute(table.insert().values(chunk).returning(table.c.id)))
+        if len(ids) != len(chunk):
+            raise RuntimeError(f"{table.name}: inserted {len(chunk)} rows but RETURNING gave {len(ids)} ids")
+        out.extend(ids)
+    return out
 
-
-PG_MAX_BIND_PARAMS = 65535
 
 
 def bulk_insert(conn: sa.Connection, table: sa.Table, rows: list[dict]) -> None:
