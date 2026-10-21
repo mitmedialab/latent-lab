@@ -6,7 +6,7 @@ import {
     describeDefaultColorBy,
     describeEngine,
     describeSourceType,
-} from '../datasetDetails';
+} from '../datasetDetailsRows';
 
 const base = {
     id: 42,

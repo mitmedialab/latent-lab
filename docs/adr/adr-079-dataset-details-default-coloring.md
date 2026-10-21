@@ -109,7 +109,7 @@ never a default.
 - **Dataset Details** — the first section, an expandable card
   (`components/Settings/DatasetDetails.tsx`, collapsed by default,
   `aria-expanded` button). The pure builder
-  `components/Settings/datasetDetails.ts` turns the record and its
+  `components/Settings/datasetDetailsRows.ts` turns the record and its
   settings into labelled groups: *Source* (type incl. the live-URL
   source kind, engine, URL / ref / folder, item count, sync interval and
   pause), *Models* (embedding provider / model or "Provided by the
@@ -180,7 +180,7 @@ never a default.
 - `client/src/stores/__tests__/useVisualizationConfigStore.colorBy.test.ts`
   — the default / user precedence, new-dataset application, no-op
   re-application, reset.
-- `client/src/components/Settings/__tests__/datasetDetails.test.ts` —
+- `client/src/components/Settings/__tests__/datasetDetailsRows.test.ts` —
   the builder on a bare CSV, a full pipeline snapshot, a k-means-only
   dataset, a live git source, a provided-vector stream, article dating.
 - `client/src/components/Settings/__tests__/Settings.datasetDetails.test.tsx`

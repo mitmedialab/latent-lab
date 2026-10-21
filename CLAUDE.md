@@ -509,7 +509,12 @@ when HDBSCAN ran, k-means k, label sample, concept seeding), Images,
 Ingest (author chunking, article dating, excluded extensions, native
 Google export, new-file UMAP policy) and Viewing defaults (timeline
 field, colouring, layout promotion). The pure builder is
-`components/Settings/datasetDetails.ts`; an unstamped knob is not
+`components/Settings/datasetDetailsRows.ts` (its stem must stay distinct
+from the component's: a case-insensitive filesystem cannot tell
+`./datasetDetails` from `./DatasetDetails`, so a Mac `next build` resolved
+the component's import to itself; `tests/test_case_insensitive_paths.py`
+refuses any two tracked names that differ only in case); an unstamped
+knob is not
 listed and the four headline choices say "Deployment default". The card
 layers the owner's live `GET /settings` copy over the record's redacted
 `dataset.settings`, so non-owners (whose `GET /settings` is refused)
@@ -535,7 +540,7 @@ session-only `Cosine:` field falls back to the built-in). The legend's
 own dropdown never persists. Tests: `tests/test_default_color_by.py`,
 `client/src/utils/__tests__/colorBy.test.ts`,
 `stores/__tests__/useVisualizationConfigStore.colorBy.test.ts`,
-`components/Settings/__tests__/{datasetDetails,Settings.datasetDetails}.test.ts(x)`.
+`components/Settings/__tests__/{datasetDetailsRows,Settings.datasetDetails}.test.ts(x)`.
 
 ### Map loading pipeline (progressive streaming)
 
