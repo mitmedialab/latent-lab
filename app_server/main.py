@@ -6996,13 +6996,27 @@ def get_dataset_atlas_data(
             if not current_user or str(current_user.id) != dataset.owner_id:
                 raise HTTPException(status_code=403, detail="Access denied to private dataset")
 
+        # v2 datasets build their tiles AFTER the row is complete (the job is
+        # not a finalize dependency), so the atlas may be about to appear or
+        # be repacked; the client keeps polling while this is true
+        # (Visualization/hooks/useAtlas.ts). Legacy tiles are built in the
+        # pipeline before completion and never pend.
+        import serving_v2
+
+        pending = (
+            serving_v2.thumbnails_pending(session, dataset.id)
+            if serving_v2.is_v2_dataset(dataset)
+            else False
+        )
+        empty = {"atlases": [], "metadata": {}, "pending": pending, "tiles": 0}
+
         # Try to get atlas metadata
         metadata_key = get_atlas_metadata_key(dataset_slug)
 
         try:
             metadata_file = get_file(metadata_key)
             if not metadata_file:
-                return {"atlases": [], "metadata": {}}
+                return empty
 
             metadata = json.loads(metadata_file.decode('utf-8'))
 
@@ -7059,12 +7073,21 @@ def get_dataset_atlas_data(
 
             return {
                 "atlases": atlases,
-                "metadata": metadata
+                "metadata": metadata,
+                "pending": pending,
+                # Tiles across every atlas (the 1x1 "default" entry excluded).
+                "tiles": sum(
+                    1
+                    for entries in metadata.values()
+                    if isinstance(entries, dict)
+                    for key in entries
+                    if key != "default"
+                ),
             }
 
         except Exception as e:
             logger.error(f"Error loading atlas metadata for {dataset_slug}: {e}")
-            return {"atlases": [], "metadata": {}}
+            return empty
 
     except HTTPException:
         raise

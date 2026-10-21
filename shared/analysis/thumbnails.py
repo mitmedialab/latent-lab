@@ -15,6 +15,15 @@ downloaded, and the atlases are rebuilt from every stored thumbnail. It is
 enqueued after each batch's item DAG and is a no-op (``skipped``) for a
 dataset with no image chunks, so text-only datasets pay one cheap job.
 
+Images are fetched by a thread pool (``THUMBNAIL_WORKERS``, default 10 —
+the legacy CSV path's knob): one unreachable host used to cost the serial
+loop its 10 s timeout per row. The job runs AFTER the dataset is marked
+complete (it is not a finalize dependency), which is why ``GET
+/dataset/{slug}/atlas`` reports ``pending`` while it is queued or running
+and the map keeps polling. Its outcome is one INFO line per run; a skip
+says why, and a process without the toolkit warns once with the import
+error instead of skipping silently.
+
 The image work itself — HTTP download + validation, PIL resize, storage
 upload, atlas packing — is the processing server's ``utils/thumbnail.py``,
 reached through ``_backend()`` so this module stays import-safe (no PIL at
@@ -26,7 +35,9 @@ Tests inject a fake backend through the same seam.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+import os
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
@@ -39,12 +50,22 @@ logger = logging.getLogger(__name__)
 
 WIRE_ID_OFFSET = 10**12  # serving_v2.V2_ID_OFFSET; app_server is not importable here
 THUMBNAIL_PX = 512
+# Concurrent downloads per job. Same variable and default as the legacy
+# toolkit's CSV image path (processing_server/utils/thumbnail.py).
+THUMBNAIL_WORKERS_ENV = "THUMBNAIL_WORKERS"
+DEFAULT_THUMBNAIL_WORKERS = 10
+
+# Why the toolkit could not be imported (for the one-time warning), and
+# whether that warning was already logged in this process.
+_backend_error: Optional[str] = None
+_warned_no_backend = False
 
 
 def _backend() -> Optional[Any]:
     """The thumbnail toolkit: ``processing_server/utils/thumbnail.py`` when
     this process is the processing server (or one of its job workers), else
     None. Monkeypatched by tests."""
+    global _backend_error
     try:
         import utils.thumbnail as toolkit  # processing_server/utils
 
@@ -56,10 +77,37 @@ def _backend() -> Optional[Any]:
             "load_image_from_storage",
         ):
             if not hasattr(toolkit, name):
+                _backend_error = f"utils.thumbnail has no {name}()"
                 return None
+        _backend_error = None
         return toolkit
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — any import problem means "not here"
+        _backend_error = f"{type(exc).__name__}: {exc}"
         return None
+
+
+def thumbnail_workers(n_items: int) -> int:
+    """How many images to fetch at once: ``THUMBNAIL_WORKERS`` (default 10),
+    never more than there are items and never fewer than one."""
+    raw = os.environ.get(THUMBNAIL_WORKERS_ENV, "")
+    try:
+        configured = int(raw) if raw.strip() else DEFAULT_THUMBNAIL_WORKERS
+    except ValueError:
+        configured = DEFAULT_THUMBNAIL_WORKERS
+    return max(1, min(configured, max(int(n_items), 1)))
+
+
+def _warn_no_backend_once(dataset_id: int) -> None:
+    global _warned_no_backend
+    if _warned_no_backend:
+        return
+    _warned_no_backend = True
+    logger.warning(
+        f"thumbnails_v2[{dataset_id}]: the thumbnail toolkit "
+        f"(processing_server/utils/thumbnail.py) is not importable in this "
+        f"process ({_backend_error or 'unknown reason'}); v2 datasets get no "
+        f"tiles from here. Run the job workers inside the processing server."
+    )
 
 
 def _image_items(session: Session, dataset_id: int) -> List[tuple]:
@@ -102,17 +150,37 @@ def thumbnails_v2(session: Session, payload: dict) -> dict:
         return {"error": str(exc)[:400], "thumbnails": 0}
 
 
+def _fetch_tile(
+    toolkit: Any, slug: str, item_id: int, wire_id: int, url: str
+) -> Tuple[int, Optional[str], Optional[str]]:
+    """Download, shrink and store one tile. ``(wire_id, storage key or None,
+    error text or None)`` — runs on a pool thread, so it touches the toolkit
+    only (never the session)."""
+    try:
+        img = toolkit.download_and_validate_image(url)
+        if img is None:
+            return wire_id, None, None
+        img.thumbnail((THUMBNAIL_PX, THUMBNAIL_PX))
+        key = toolkit.upload_thumbnail_to_storage(img, wire_id, slug, "image/url")
+        return wire_id, (key or None), None
+    except Exception as exc:  # one bad image never fails the dataset
+        return wire_id, None, f"item {item_id} ({url}): {exc}"
+
+
 def _thumbnails_v2(session: Session, payload: dict) -> dict:
     dataset_id = payload["dataset_id"]
     slug = payload.get("dataset_slug")
     if not slug:
+        logger.info(f"thumbnails_v2[{dataset_id}]: skipped — no dataset slug in payload")
         return {"skipped": "no dataset slug in payload"}
     toolkit = _backend()
     if toolkit is None:
+        _warn_no_backend_once(dataset_id)
         return {"skipped": "thumbnail toolkit unavailable in this process"}
 
     wanted = _image_items(session, dataset_id)
     if not wanted:
+        logger.info(f"thumbnails_v2[{dataset_id}] ({slug}): skipped — no image chunks")
         return {"skipped": "no image chunks", "thumbnails": 0}
 
     existing_keys = set(toolkit.get_thumbnails_in_storage(slug) or [])
@@ -121,27 +189,31 @@ def _thumbnails_v2(session: Session, payload: dict) -> dict:
     def _key(wire_id: int) -> str:
         return f"{prefix}{wire_id}.png"
 
+    todo = [
+        (item_id, WIRE_ID_OFFSET + item_id, url)
+        for item_id, url in wanted
+        if _key(WIRE_ID_OFFSET + item_id) not in existing_keys
+    ]
+
     downloaded = 0
     failed = 0
-    for item_id, url in wanted:
-        wire_id = WIRE_ID_OFFSET + item_id
-        if _key(wire_id) in existing_keys:
-            continue
-        try:
-            img = toolkit.download_and_validate_image(url)
-            if img is None:
-                failed += 1
-                continue
-            img.thumbnail((THUMBNAIL_PX, THUMBNAIL_PX))
-            key = toolkit.upload_thumbnail_to_storage(img, wire_id, slug, "image/url")
-            if key:
-                existing_keys.add(key)
-                downloaded += 1
-            else:
-                failed += 1
-        except Exception as exc:  # one bad image never fails the dataset
-            failed += 1
-            logger.warning(f"thumbnails_v2[{dataset_id}]: item {item_id} ({url}): {exc}")
+    if todo:
+        workers = thumbnail_workers(len(todo))
+        logger.info(
+            f"thumbnails_v2[{dataset_id}] ({slug}): fetching {len(todo)} image(s) "
+            f"with {workers} worker(s); {len(wanted) - len(todo)} tile(s) already stored"
+        )
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="thumbnails_v2") as pool:
+            for wire_id, key, error in pool.map(
+                lambda entry: _fetch_tile(toolkit, slug, *entry), todo
+            ):
+                if key:
+                    existing_keys.add(key)
+                    downloaded += 1
+                else:
+                    failed += 1
+                    if error:
+                        logger.warning(f"thumbnails_v2[{dataset_id}]: {error}")
 
     # Rebuild the atlases from every stored thumbnail of this dataset's
     # active items (retracted items' tiles are left out of the pack).
@@ -167,6 +239,10 @@ def _thumbnails_v2(session: Session, payload: dict) -> dict:
     if tiles:
         atlases, metadata_key = toolkit.generate_texture_atlas_from_images(slug, tiles)
 
+    logger.info(
+        f"thumbnails_v2[{dataset_id}] ({slug}): {len(tiles)} tiles "
+        f"({downloaded} downloaded now, {failed} failed), {len(atlases or [])} atlas(es)"
+    )
     append_event(
         session,
         dataset_id,

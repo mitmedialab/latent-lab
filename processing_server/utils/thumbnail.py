@@ -1,9 +1,9 @@
+from __future__ import annotations
+
 from sqlalchemy import select
 from PIL import Image, ImageDraw, ImageFont
-from pdf2image import convert_from_path
 from urllib.parse import urlparse
 import os
-import pypandoc
 import json
 import requests
 import tempfile
@@ -14,6 +14,19 @@ from shared.utils.logging import get_logger
 from shared.storage.operations import upload_file, get_file, delete_file, list_files_in_folder
 import io
 import gc
+
+# PDF page rasterisers. pypdfium2 ships PDFium inside its wheel, so it renders
+# wherever the venv runs — the desktop app included, which bundles no poppler.
+# pdf2image shells out to poppler's pdftoppm and stays as the fallback where
+# that is installed (the Docker images). Neither is required at import time.
+try:
+    import pypdfium2 as pdfium
+except Exception:  # pragma: no cover - optional dependency
+    pdfium = None
+try:
+    from pdf2image import convert_from_path
+except Exception:  # pragma: no cover - optional dependency
+    convert_from_path = None
 
 logger = get_logger()
 
@@ -60,6 +73,56 @@ def load_image_from_storage(storage_key: str) -> Image.Image:
     image_data = get_file(storage_key)
     if image_data:
         return Image.open(io.BytesIO(image_data))
+    return None
+
+
+PDF_THUMBNAIL_MAX_PX = 512
+
+
+def render_pdf_page(file_path: str, page_num: int = 1, max_px: int = PDF_THUMBNAIL_MAX_PX):
+    """Rasterise one page of a PDF (1-based ``page_num``) as a PIL image whose
+    longest side is ``max_px``.
+
+    pypdfium2 first: it carries PDFium in the wheel, so it works wherever the
+    processing server's venv does — including the desktop app, which bundles
+    no poppler and where every PDF tile used to fail with "Unable to get page
+    count. Is poppler installed and in PATH?". pdf2image (poppler) is the
+    fallback when pypdfium2 is absent or cannot open the file. Returns None
+    when neither could render the page; never raises.
+    """
+    if pdfium is not None:
+        try:
+            pdf = pdfium.PdfDocument(file_path)
+            try:
+                if page_num < 1 or page_num > len(pdf):
+                    logger.debug(f"PDF {file_path} has no page {page_num}")
+                    return None
+                page = pdf[page_num - 1]
+                try:
+                    width, height = page.get_size()  # PDF points (1/72 in)
+                    scale = max_px / max(float(width), float(height), 1.0)
+                    bitmap = page.render(scale=max(scale, 0.05))
+                    img = bitmap.to_pil().convert("RGB")
+                finally:
+                    page.close()
+            finally:
+                pdf.close()
+            img.thumbnail((max_px, max_px))
+            return img
+        except Exception as e:
+            logger.warning(f"pypdfium2 could not render page {page_num} of {file_path}: {e}")
+    if convert_from_path is not None:
+        try:
+            pages = convert_from_path(file_path, first_page=page_num, last_page=page_num)
+            if pages:
+                img = pages[0]
+                img.thumbnail((max_px, max_px))
+                return img
+            logger.debug("No pages returned by convert_from_path.")
+        except Exception as e:
+            logger.warning(f"pdf2image (poppler) could not render page {page_num} of {file_path}: {e}")
+    else:
+        logger.debug("pdf2image is not installed; no fallback PDF renderer")
     return None
 
 
@@ -371,14 +434,9 @@ def generate_individual_thumbnail_in_memory(file_path: str, object_id: int, data
             img.thumbnail((512, 512))
 
         elif file_type == "application/pdf":
-            logger.debug("PDF thumbnail generation")
-            logger.debug(f"page_num: {page_num}")
-            pages = convert_from_path(file_path, first_page=page_num, last_page=page_num)
-            if pages:
-                img = pages[0]
-                img.thumbnail((512, 512))
-            else:
-                logger.debug("No pages returned by convert_from_path.")
+            logger.debug(f"PDF thumbnail generation (page {page_num})")
+            img = render_pdf_page(file_path, page_num)
+            if img is None:
                 return None
 
         elif file_type.startswith("text/"):
@@ -392,7 +450,10 @@ def generate_individual_thumbnail_in_memory(file_path: str, object_id: int, data
         elif file_type == "application/rtf":
             logger.debug("RTF thumbnail generation")
             try:
-                # Convert RTF to plain text using pypandoc
+                # Convert RTF to plain text using pypandoc (needs the pandoc
+                # binary; imported here so a missing one only costs RTF tiles).
+                import pypandoc
+
                 text = pypandoc.convert_file(file_path, "plain")[:700]
                 img = Image.new("RGB", (512, 512), color=(255, 255, 255))
                 d = ImageDraw.Draw(img)
@@ -593,6 +654,22 @@ def delete_thumbnails_for_objects(object_ids, dataset_slug, dataset_id):
 # Default thumbnail functionality removed - frontend handles missing images
 
 
+def _log_thumbnail_stats(dataset_slug: str, stats: dict) -> None:
+    """One line per dataset with the counts, and an ERROR (not a warning
+    buried among per-file lines) when supported files produced no tile at
+    all — the map then shows no thumbnails in either mode, which reads as a
+    viewer bug unless the log says otherwise."""
+    logger.info(f"Thumbnail stats for {dataset_slug}: {stats}")
+    supported = stats.get("supported_items", 0)
+    if supported and not stats.get("thumbnail_success", 0):
+        logger.error(
+            f"No thumbnail could be rendered for any of the {supported} supported "
+            f"file(s) in {dataset_slug} ({stats.get('thumbnail_failed', 0)} failed); "
+            "the map will show no tiles. See the per-file errors above (PDF "
+            "renderer, unreadable paths)."
+        )
+
+
 def generate_thumbnails_for_dataset(
     raw_data, dataset_slug, dataset_id, new_files_with_identifiers=None
 ):
@@ -735,7 +812,7 @@ def generate_thumbnails_for_dataset(
                 logger.warning(f"Failed to generate thumbnail for {file_path}")
                 stats["thumbnail_failed"] += 1
 
-    logger.info(f"Thumbnail stats for {dataset_slug}: {stats}")
+    _log_thumbnail_stats(dataset_slug, stats)
 
     if len(thumbnail_data) == 0:
         logger.warning(f"No thumbnails generated for dataset {dataset_slug}. Check file types and paths.")
