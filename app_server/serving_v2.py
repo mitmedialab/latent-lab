@@ -963,6 +963,38 @@ V2_PROGRESS_STAGES = (
 V2_PROGRESS_TOTAL_STEPS = len(V2_PROGRESS_STAGES)
 
 
+def thumbnails_pending(session: Session, dataset_id: int) -> bool:
+    """True while a ``thumbnails_v2`` job for the dataset is queued or running.
+
+    The v2 thumbnail step runs AFTER the dataset is marked complete (it is
+    deliberately not a ``finalize_ingest`` dependency), so the atlas the map
+    asks for on open may not exist yet, or is about to be repacked. The
+    ``/atlas`` endpoint reports this and the client keeps polling while it is
+    true (``Visualization/hooks/useAtlas.ts``). Any database error (no job
+    table on a legacy-only schema, a connection hiccup) reads as "not
+    pending": the map then does the one-shot fetch it always did."""
+    from shared.database.v2.models import Job
+
+    try:
+        row = (
+            session.query(Job.id)
+            .filter(
+                Job.dataset_id == dataset_id,
+                Job.kind == "thumbnails_v2",
+                Job.state.in_(("queued", "running")),
+            )
+            .first()
+        )
+    except Exception as exc:  # noqa: BLE001 — a probe, never a failure
+        logger.debug(f"thumbnails_pending({dataset_id}) failed: {exc}")
+        try:
+            session.rollback()
+        except Exception:
+            pass
+        return False
+    return row is not None
+
+
 def get_progress(session: Session, dataset) -> dict:
     """The home tile's /progress document for a v2 dataset, read from the
     job table instead of the legacy processor's in-memory map (which never

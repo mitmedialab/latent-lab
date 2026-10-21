@@ -73,6 +73,10 @@ jobs:
           python -m pip install --upgrade pip
           # Documented in tests/README.md.
           pip install pytest aiohttp requests python-dateutil
+          # Pillow + pypdfium2 (pure wheels, no poppler) so
+          # tests/test_thumbnail_pdf_render.py exercises the PDF tile renderer
+          # the way the desktop app runs it.
+          pip install Pillow pypdfium2
           # Provider SDKs — imported transitively by shared/ai_client at
           # collection time. Without them the test modules fail to load.
           pip install openai cohere tiktoken anthropic google-genai huggingface_hub

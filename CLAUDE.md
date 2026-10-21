@@ -163,7 +163,13 @@ behavior:
   (CSV-backed v2 only) with `topics_assign` joining later items to the
   nearest top-down cluster; `thumbnails_v2` stores wire-id-keyed tiles and
   atlases through the processing server's thumbnail toolkit (seam
-  `_backend()`; `skipped` elsewhere; never a failed job); v2 live items
+  `_backend()`; `skipped` elsewhere; never a failed job; downloads run in
+  a thread pool — `THUMBNAIL_WORKERS`, default 10 — and the outcome is
+  one INFO line, a process without the toolkit warning once with the
+  import error; it runs AFTER the dataset is complete, so
+  `GET /dataset/{slug}/atlas` answers `pending: true` while it is queued
+  or running and the map's `useAtlas` hook polls with backoff until the
+  atlas lands — `tests/test_thumbnails_v2_job.py`); v2 live items
   are dated from frontmatter or mtime (`ingest_v2._event_date_for`); the
   ADR-075 timeline field resolves against `item.metadata`; the Organized
   Grid assigns v2 items by cluster membership
@@ -659,6 +665,21 @@ end:
 - `useClusterLabels` is a react-query hook: the page and the map both
   mount it with the same key, so the ~700 KB hierarchy is fetched once
   (it used to be downloaded and parsed twice).
+- **Progressive thumbnails are density-gated**
+  (`Visualization/utils/thumbnailGate.ts`). The dataset-size cutoffs
+  (`thumbnailCutOff` = 5 / 6 / 10 / 18 for < 1k / < 10k / < 100k / more
+  points) still reveal tiles, but map coordinates are fitted to the
+  window, so at those zooms the viewport covers `window / 2^cutoff` world
+  units of a map a few hundred units wide — a 20k-point map had ZERO
+  points on screen at its cutoff. Tiles now also show, from
+  `min(previewCutOff, 6)` on, whenever at most `THUMBNAIL_DENSITY_CAP`
+  (40) points are strictly inside the viewport (hysteresis to 60), counted
+  on the same culled set the title layer uses; `thumbnailsShowing` in
+  `Visualization/index.tsx` is the one definition the dot, thumbnail,
+  placeholder, hovered-tile and title layers read. Show Thumbnails
+  (force) is unchanged. The atlas itself comes from
+  `Visualization/hooks/useAtlas.ts`, which re-polls `/atlas` while the
+  server says `pending` (a v2 dataset still building its tiles).
 ### Map rendering performance at 100k+ points
 
 `client/src/components/Visualization/index.tsx` re-renders on every
@@ -1131,6 +1152,17 @@ The batch log lines carry elapsed seconds (`[n/total] <file> — ok (+12.3s)`,
 `… files succeeded in 12.4s`) so a slow parser is diagnosable from the
 processing-server log alone. Tests: `tests/test_parser_routing.py`,
 `tests/test_step_progress.py`.
+
+**Step 9 renders PDF tiles with pypdfium2** (`render_pdf_page` in
+`processing_server/utils/thumbnail.py`): PDFium ships inside the wheel, so
+it works in the desktop app, which bundles no poppler — every PDF tile
+there used to fail with "Unable to get page count. Is poppler installed
+and in PATH?", and a folder of PDFs produced no atlas at all.
+pdf2image/poppler is the fallback where it is installed (the Docker
+images). When supported files produced no tile at all the stats line is
+followed by an ERROR naming the dataset, since an empty map in both
+thumbnail modes otherwise reads as a viewer bug.
+Tests: `tests/test_thumbnail_pdf_render.py`.
 
 ### Database Models
 

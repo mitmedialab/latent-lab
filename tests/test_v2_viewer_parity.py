@@ -940,6 +940,68 @@ def test_thumbnails_job_is_a_noop_without_images_and_never_fails(world, ds, monk
         assert out["error"] == "storage down" and out["thumbnails"] == 0
 
 
+
+def test_atlas_reports_pending_while_the_thumbnail_job_runs(world, ds):
+    """``GET /dataset/{slug}/atlas`` says ``pending`` while a ``thumbnails_v2``
+    job for the dataset is queued or running (the step runs AFTER the row is
+    complete, so the map polls instead of fetching once and showing nothing),
+    and never for a legacy dataset."""
+    from shared.database import DatasetTable
+    from shared.database.v2.models import Job
+    from shared.jobs import enqueue
+
+    def atlas(slug):
+        r = world["client"].get(f"/dataset/{slug}/atlas", headers=_h(world, "u1"))
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    body = atlas(ds["slug"])
+    assert body["atlases"] == [] and body["pending"] is False and body["tiles"] == 0
+
+    with world["S"]() as s:
+        job = enqueue(
+            s,
+            "thumbnails_v2",
+            dataset_id=ds["id"],
+            payload={"dataset_id": ds["id"], "dataset_slug": ds["slug"]},
+            key_inputs={"dataset_id": ds["id"], "kind": "thumbnails_v2", "probe": "pending"},
+            weight_class="io",
+            force=True,
+        )
+        s.commit()
+        job_id = job.id
+    try:
+        assert atlas(ds["slug"])["pending"] is True
+        with world["S"]() as s:
+            s.query(Job).filter(Job.id == job_id).update({"state": "running"})
+            s.commit()
+        assert atlas(ds["slug"])["pending"] is True
+    finally:
+        with world["S"]() as s:
+            s.query(Job).filter(Job.id == job_id).update({"state": "done"})
+            s.commit()
+    assert atlas(ds["slug"])["pending"] is False
+
+    # A legacy dataset builds its tiles before completion: never pending.
+    with world["S"]() as s:
+        legacy = DatasetTable().create_record(
+            s,
+            name="legacy atlas probe",
+            slug="legacy-atlas-probe",
+            description="",
+            owner_id=str(world["u1"]["id"]),
+            owner_email=world["u1"]["email"],
+            public=False,
+            data_type="csv",
+            settings={},
+            status="complete",
+        )
+        s.commit()
+        legacy_slug = legacy.slug
+    body = atlas(legacy_slug)
+    assert body["pending"] is False and body["atlases"] == [] and body["tiles"] == 0
+
+
 # ─────────────────────────────────────────────────────────────────────
 # Phase G: the owner's timeline field resolves against v2 item metadata
 # ─────────────────────────────────────────────────────────────────────

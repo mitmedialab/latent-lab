@@ -50,6 +50,12 @@ import {
     orthographicViewBounds,
     selectPointsInBounds,
 } from './utils/viewportCull';
+import {
+    countInBounds,
+    densityGateMinZoom,
+    progressiveThumbnailsShowing,
+} from './utils/thumbnailGate';
+import { useAtlas } from './hooks/useAtlas';
 
 import { BASE_URL } from '@/constants';
 import { arrayExtent } from '@/utils';
@@ -615,7 +621,6 @@ const Visualization = ({
     );
 
     // Loading State store
-    const setAtlasLoading = useLoadingStateStore((s) => s.setAtlasLoading);
 
     // Lasso completion handler
     const handleLassoComplete = (selectedData: FullData[]) => {
@@ -753,14 +758,14 @@ const Visualization = ({
         };
     }, []);
 
-    // Load atlas data from API
-    const [atlases, setAtlases] = useState<
-        Array<{ url: string; width: number; height: number; index: number }>
-    >([]);
-    const [atlasMetadata, setAtlasMetadata] = useState<Record<string, any>>({});
-    // Per-atlas dimensions (indexed by atlas number)
-    const [atlasWidths, setAtlasWidths] = useState<number[]>([2048]);
-    const [atlasHeights, setAtlasHeights] = useState<number[]>([2048]);
+    // The thumbnail atlas (hooks/useAtlas.ts): fetched once per slug /
+    // atlasVersion, and re-polled while a v2 dataset is still building it.
+    const {
+        atlases,
+        metadata: atlasMetadata,
+        widths: atlasWidths,
+        heights: atlasHeights,
+    } = useAtlas(dataset.slug, BASE_URL, atlasVersion);
     // Legacy single-value aliases for backwards compatibility in deps
     const atlasWidth = atlasWidths[0] ?? 2048;
     const atlasHeight = atlasHeights[0] ?? 2048;
@@ -1159,70 +1164,6 @@ const Visualization = ({
             return selectedGroups.has(dataPoint.group);
         }
     }, [colorByField, groupByDataset, selectedGroups, metadataValueMap, useClusterTopic, useClustering]);
-
-    // Fetch atlas data from API (re-runs when atlasVersion changes after processing)
-    useEffect(() => {
-        const fetchAtlasData = async () => {
-            if (!dataset.slug) {
-                return;
-            }
-
-            setAtlasLoading(true);
-            const cacheBuster = `?v=${atlasVersion}&t=${Date.now()}`;
-            try {
-                const response = await fetch(
-                    `${BASE_URL}/dataset/${dataset.slug}/atlas${cacheBuster}`,
-                    {
-                        credentials: 'include',
-                    }
-                );
-
-                if (response.ok) {
-                    const data = await response.json();
-
-                    if (data && data.atlases && data.atlases.length > 0) {
-                        // Append cache-buster to atlas image URLs to avoid stale cached images
-                        const bustedAtlases = data.atlases.map((a: any) => ({
-                            ...a,
-                            url: `${a.url}${cacheBuster}`,
-                        }));
-                        setAtlases(bustedAtlases);
-                        setAtlasMetadata(data.metadata || {});
-
-                        // Store per-atlas dimensions for multi-atlas icon mapping
-                        setAtlasWidths(data.atlases.map((a: any) => a.width || 2048));
-                        setAtlasHeights(data.atlases.map((a: any) => a.height || 2048));
-                    } else {
-                        // No atlas data available - clear state
-                        setAtlases([]);
-                        setAtlasMetadata({});
-                        setAtlasWidths([2048]);
-                        setAtlasHeights([2048]);
-                    }
-                } else {
-                    console.warn(
-                        `Atlas API returned ${response.status}: ${response.statusText}`
-                    );
-                    // Clear atlas state on error
-                    setAtlases([]);
-                    setAtlasMetadata({});
-                    setAtlasWidths([2048]);
-                    setAtlasHeights([2048]);
-                }
-            } catch (error) {
-                console.error('Error fetching atlas data:', error);
-                // Clear atlas state on error
-                setAtlases([]);
-                setAtlasMetadata({});
-                setAtlasWidths([2048]);
-                setAtlasHeights([2048]);
-            } finally {
-                setAtlasLoading(false);
-            }
-        };
-
-        fetchAtlasData();
-    }, [dataset.slug, BASE_URL, atlasVersion]);
 
     const [selectedTopics, setSelectedTopics] = useState<string[]>([]);
 
@@ -3656,8 +3597,6 @@ const alignedAxesLayers = useMemo(() => {
     // points that can be on screen (utils/viewportCull.ts), or a stable empty
     // array while hidden. Show Thumbnails renders every tile as a tile map, so
     // that mode keeps the full list. Nothing visible changes.
-    const thumbnailsShowing =
-        forceThumbnailsVisible || viewState.zoom > thumbnailCutOff;
     const previewIsSnapTitles = snapToGrid && forceThumbnailsVisible && !!snapResult;
     const previewIsVirtualTitles =
         !previewIsSnapTitles && forceThumbnailsVisible && virtualCellSize != null;
@@ -3666,17 +3605,25 @@ const alignedAxesLayers = useMemo(() => {
         : previewIsVirtualTitles
           ? virtualCellSize
           : null;
-    // World-sized titles (snap / Show Thumbnails) appear once the on-screen
-    // cell is large enough to hold text; progressive disclosure appears at
-    // previewCutOff. Same rule the previews layer's `visible` prop had.
-    const previewsVisible = forceThumbnailsVisible
-        ? previewTitleCellSize !== null
+    // Show Thumbnails: world-sized titles appear once the on-screen cell is
+    // large enough to hold text. Same rule the previews layer's `visible`
+    // prop had.
+    const forcePreviewsVisible =
+        forceThumbnailsVisible &&
+        (previewTitleCellSize !== null
             ? previewTitleCellSize * Math.pow(2, viewState.zoom) > 200
-            : viewState.zoom >= thumbnailCutOff
-        : thumbnailsShowing || viewState.zoom >= previewCutOff;
-    const progressiveThumbnailsVisible =
-        !forceThumbnailsVisible && viewState.zoom > thumbnailCutOff;
-    const detailCullActive = previewsVisible || progressiveThumbnailsVisible;
+            : viewState.zoom >= thumbnailCutOff);
+    // Progressive disclosure: the per-point layers are culled to the viewport
+    // from the density gate's floor (utils/thumbnailGate.ts), which is also
+    // where the on-screen count that decides "few enough points for tiles?"
+    // comes from. Below it nothing per-point can show, so the O(n) pass is
+    // skipped.
+    const gateMinZoom = densityGateMinZoom(previewCutOff);
+    const progressiveCullActive =
+        !forceThumbnailsVisible && viewState.zoom >= gateMinZoom;
+    const detailCullActive = forceThumbnailsVisible
+        ? forcePreviewsVisible
+        : viewState.zoom >= previewCutOff || progressiveCullActive;
     const viewTargetX = viewState.target?.[0];
     const viewTargetY = viewState.target?.[1];
     const pointsInViewRef = useRef<FormattedData[]>(EMPTY_POINTS);
@@ -3714,6 +3661,60 @@ const alignedAxesLayers = useMemo(() => {
         windowSize.width,
         windowSize.height,
     ]);
+    // Points strictly inside the viewport (no pan margin): what the density
+    // gate counts. A second, cheap pass over the already-culled set.
+    const onScreenCount = useMemo(() => {
+        if (!progressiveCullActive || pointsInView.length === 0) return 0;
+        const w =
+            windowSize.width ||
+            (typeof window !== 'undefined' ? window.innerWidth : 0);
+        const h =
+            windowSize.height ||
+            (typeof window !== 'undefined' ? window.innerHeight : 0);
+        if (!w || !h) return pointsInView.length;
+        return countInBounds(
+            pointsInView,
+            snapResult?.dataPositions,
+            orthographicViewBounds(
+                [viewTargetX ?? 0, viewTargetY ?? 0],
+                viewState.zoom,
+                w,
+                h,
+                0
+            )
+        );
+    }, [
+        progressiveCullActive,
+        pointsInView,
+        snapResult,
+        viewTargetX,
+        viewTargetY,
+        viewState.zoom,
+        windowSize.width,
+        windowSize.height,
+    ]);
+    // Thumbnails without Show Thumbnails: past the dataset-size cutoff as
+    // before, OR earlier whenever few enough points are on screen (with
+    // hysteresis, so a pan along the boundary does not flicker). The cutoffs
+    // alone sit where fewer than one point is on screen for datasets above
+    // ~10k points — see utils/thumbnailGate.ts.
+    const thumbsShownRef = useRef(false);
+    const progressiveThumbnailsVisible =
+        !forceThumbnailsVisible &&
+        progressiveThumbnailsShowing({
+            zoom: viewState.zoom,
+            thumbnailCutOff,
+            gateMinZoom,
+            onScreen: onScreenCount,
+            wasShowing: thumbsShownRef.current,
+        });
+    thumbsShownRef.current = progressiveThumbnailsVisible;
+    // The one definition every layer reads (dot, thumbnail, placeholder,
+    // hovered tile, titles): forced on, or revealed by zoom / density.
+    const thumbnailsShowing = forceThumbnailsVisible || progressiveThumbnailsVisible;
+    const previewsVisible = forceThumbnailsVisible
+        ? forcePreviewsVisible
+        : thumbnailsShowing || viewState.zoom >= previewCutOff;
     const previewPoints = previewsVisible ? pointsInView : EMPTY_POINTS;
     // Primitive getText trigger: deck.gl forwards it NESTED inside the
     // background sub-layer's getBoundingRect trigger, where an array is
@@ -3955,7 +3956,7 @@ const alignedAxesLayers = useMemo(() => {
                 borderWidth: 0.04,
                 cornerRadius: 0.08,
 
-                visible: forceThumbnailsVisible || viewState.zoom > thumbnailCutOff,
+                visible: thumbnailsShowing,
 
                 getColor: getColor as any,
                 getBorderColor: getBorderColor as any,
@@ -4020,6 +4021,7 @@ const alignedAxesLayers = useMemo(() => {
         isMetaKeyPressed,
         isCtrlKeyPressed,
         forceThumbnailsVisible,
+        thumbnailsShowing,
         clickedItemIds,
         onDataClick,
         selectedObjectIds,
@@ -4052,8 +4054,7 @@ const alignedAxesLayers = useMemo(() => {
     // never existed). Renders a translucent grey rounded box at the
     // same size + position as the real thumbnail would have occupied.
     const placeholderLayer = useMemo(() => {
-        const visible = forceThumbnailsVisible || viewState.zoom > thumbnailCutOff;
-        if (!visible) return null;
+        if (!thumbnailsShowing) return null;
         if (!atlases.length || !iconMappingsPerAtlas) return null;
 
         const missing = forceThumbnailsVisible
@@ -4124,6 +4125,7 @@ const alignedAxesLayers = useMemo(() => {
         });
     }, [
         forceThumbnailsVisible,
+        thumbnailsShowing,
         viewState.zoom,
         thumbnailCutOff,
         atlases.length,
@@ -4205,7 +4207,7 @@ const alignedAxesLayers = useMemo(() => {
             ...sizeProps,
             borderWidth: 0.04,
             cornerRadius: 0.08,
-            visible: forceThumbnailsVisible || viewState.zoom > thumbnailCutOff,
+            visible: thumbnailsShowing,
             // Show the tile's original colour (so the image isn't washed out)
             // with a white hover border to match the main layer's hover state.
             getColor: (d: any) => {
@@ -4225,6 +4227,7 @@ const alignedAxesLayers = useMemo(() => {
         virtualCellSize,
         thumbnailFill,
         forceThumbnailsVisible,
+        thumbnailsShowing,
         viewState.zoom,
         thumbnailCutOff,
     ]);
@@ -4252,7 +4255,6 @@ const alignedAxesLayers = useMemo(() => {
         // 500…), thumbnails can't render at all. In that case keep dots
         // visible at every zoom level so the map shows SOMETHING instead
         // of going blank when the user toggles Show Thumbnails on.
-        const thumbnailsShowing = forceThumbnailsVisible || viewState.zoom > thumbnailCutOff;
         const atlasesLoaded = atlases.length > 0;
         let visible: any;
         if (!atlasesLoaded) {
@@ -4267,7 +4269,7 @@ const alignedAxesLayers = useMemo(() => {
             ...defaultDataLayerProps,
             visible,
         });
-    }, [defaultDataLayerProps, forceThumbnailsVisible, viewState.zoom, thumbnailCutOff, atlases.length]);
+    }, [defaultDataLayerProps, thumbnailsShowing, atlases.length]);
 
     // World position where the search result should display, with snap-grid
     // remap applied. Single source of truth so the camera fly-to and the
@@ -4334,8 +4336,6 @@ const alignedAxesLayers = useMemo(() => {
 
     const previewsLayer = useMemo(
         () => {
-            // Whether thumbnails are currently visible (forced or via progressive zoom)
-            const thumbnailsShowing = forceThumbnailsVisible || viewState.zoom > thumbnailCutOff;
             // Zoom scale factor: titles grow in sync with thumbnails past thumbnailCutOff
             const extraZoom = Math.max(0, viewState.zoom - thumbnailCutOff);
             const zoomGrowth = thumbnailsShowing ? Math.pow(2, extraZoom * 0.6) : 1;
@@ -4628,7 +4628,7 @@ const alignedAxesLayers = useMemo(() => {
                     scatterFilterRange?.max ?? Infinity,
                 ],
                 updateTriggers: {
-                    visible: [viewState.zoom, snapToGrid, forceThumbnailsVisible],
+                    visible: [viewState.zoom, snapToGrid, forceThumbnailsVisible, thumbnailsShowing],
                     getBorderWidth: sidebarObject?.id,
                     getText: previewTextSignature,
                     getFilterValue: previewPoints.length,
@@ -4666,7 +4666,7 @@ const alignedAxesLayers = useMemo(() => {
                         highlightSignature,
                         qaHighlightSig,
                     ],
-                    getPixelOffset: [forceThumbnailsVisible, iconMappingsPerAtlas, viewState.zoom, thumbnailCutOff, thumbnailFill],
+                    getPixelOffset: [forceThumbnailsVisible, thumbnailsShowing, iconMappingsPerAtlas, viewState.zoom, thumbnailCutOff, thumbnailFill],
                     getPosition: [snapResult],
                 },
             });
@@ -4674,6 +4674,7 @@ const alignedAxesLayers = useMemo(() => {
         [
             previewPoints,
             previewsVisible,
+            thumbnailsShowing,
             previewTextSignature,
             qaHighlightSet,
             semanticAxesActive,
