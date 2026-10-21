@@ -20,7 +20,22 @@ set -euo pipefail
 
 APP="${1:?usage: smoke-surface.sh <platform|mirror|filescape> <web|electron>}"
 SURFACE="${2:?usage: smoke-surface.sh <platform|mirror|filescape> <web|electron>}"
-PORT="${SMOKE_PORT:-3123}"
+# Port: SMOKE_PORT when set, else a free one picked by the OS. CI runs the
+# six (brand, surface) smoke tests in parallel, and on a shared runner host
+# (the Lab's four slots live on one machine) a fixed port made two of them
+# race for it: `listen EADDRINUSE 127.0.0.1:3123` on main right after a
+# merge, with nothing wrong in either build.
+if [ -n "${SMOKE_PORT:-}" ]; then
+  PORT="$SMOKE_PORT"
+else
+  PORT="$(node -e '
+    const s = require("net").createServer();
+    s.listen(0, "127.0.0.1", () => {
+      process.stdout.write(String(s.address().port));
+      s.close();
+    });
+  ')"
+fi
 
 CLIENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STANDALONE="$CLIENT_DIR/.next/standalone"
