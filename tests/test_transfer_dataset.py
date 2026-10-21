@@ -456,6 +456,23 @@ def test_copy_never_uses_dbapi_executemany(world):
     assert seen == [], f"row-by-row executemany on the target: {sorted(set(seen))}"
 
 
+def test_stale_rows_on_a_foreign_reducer_are_left_behind_and_not_counted(world):
+    """Seen on a real deployment: reduced_object rows for the dataset that
+    point at ANOTHER dataset's reducer. The copy leaves them behind and the
+    verifier must count only what the copy is meant to carry."""
+    src, dst, sid = world
+    with src.engine.begin() as c:
+        red, ro, obj = src.table("reducer"), src.table("reduced_object"), src.table("object")
+        foreign = c.execute(red.insert().values({}).returning(red.c.id)).scalar()  # not associated with sid
+        oids = [r[0] for r in c.execute(sa.select(obj.c.id).where(obj.c.dataset_id == sid))]
+        c.execute(ro.insert().values([{"x": 9.0, "y": 9.0, "title": "stale", "dataset_id": sid, "object_id": o, "reducer_id": foreign} for o in oids]))
+        raw = c.execute(sa.select(sa.func.count()).select_from(ro).where(ro.c.dataset_id == sid)).scalar()
+    assert raw == 12  # 4 objects × (2 real + 1 foreign) reducers
+    res = _run(src, dst)
+    assert res.verified and res.counts["reduced_object"] == (8, 8)
+    assert len(_rows(dst, "reduced_object", dataset_id=res.target_id)) == 8
+
+
 def test_plan_covers_every_dataset_owned_table():
     """Any legacy-model table carrying a dataset_id must be in the script's
     copy plan AND its delete plan, or a copy would silently drop it."""
