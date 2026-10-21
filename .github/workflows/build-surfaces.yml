@@ -393,7 +393,10 @@ jobs:
        contains(github.event.pull_request.labels.*.name, 'build-dmg'))
     # arm64 + Sequoia: the Homebrew bottles download-binaries.sh pins are
     # arm64_sequoia, and its pgvector step runs the bundled pg_config.
-    runs-on: macos-15
+    # The repository variable MAC_RUNNER names a self-hosted Mac's label
+    # instead (registered with --no-default-labels; see the RUNNER section
+    # of release-filescape.yml); unset = GitHub's macos-15.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 75
     strategy:
       fail-fast: false

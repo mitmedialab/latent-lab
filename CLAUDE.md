@@ -1762,8 +1762,13 @@ The packaged desktop app targets end users who may not have Docker installed. Ru
   on the container's network, and `rebuild-deployment.yml` looks the
   branch up with `git ls-remote` — keep new host-side HTTP checks to
   those three tools.
-  The macOS `dmg` / release jobs cannot move (no self-hosted Mac) and
-  bill at 10× — `DMG_BUILDS=off` stops them running on every push.
+  The macOS `dmg` / release jobs run on GitHub's `macos-15` unless the
+  repository variable `MAC_RUNNER` names the label of a self-hosted Mac
+  (registered with `--no-default-labels --labels mac-builder`, since the
+  Linux jobs select the bare `self-hosted` label and would otherwise land
+  on it; the RUNNER section of `release-filescape.yml` has the commands).
+  Hosted macOS minutes bill at 10× — `DMG_BUILDS=off` stops the Build
+  workflow's DMG jobs running on every push.
   `tests.yml` runs the Python suites (plain +
   pgvector-Postgres-backed, one pytest process per file);
   `mirror-upload.yml` runs `tests/test_mirror_upload.py` with

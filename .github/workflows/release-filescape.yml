@@ -95,6 +95,27 @@
 #   The workflow then also asserts the result (`codesign --verify`,
 #   `stapler validate`, `spctl -a`) before it publishes anything.
 #
+# RUNNER
+#   The job runs on GitHub's hosted `macos-15` unless the repository variable
+#   MAC_RUNNER names a label of a self-hosted Mac (Settings → Actions →
+#   Runners → New self-hosted runner, macOS / ARM64 — Apple silicon, Xcode
+#   command line tools; node, pnpm and gcloud are installed by the job).
+#   Register it WITHOUT the default labels, because every Linux job in this
+#   repository selects its runner with the bare `self-hosted` label
+#   (CI_RUNNER) and would otherwise be dispatched to the Mac too:
+#
+#     ./config.sh --url https://github.com/<owner>/<repo> --token <token> \
+#       --no-default-labels --labels mac-builder --unattended
+#     ./svc.sh install && ./svc.sh start      # a launchd service, not ./run.sh
+#
+#   then set MAC_RUNNER=mac-builder. The secrets below are injected into
+#   each run exactly as on a hosted runner (electron-builder imports the
+#   certificate into a temporary keychain it deletes afterwards); the Mac
+#   must be awake and online when a run starts, or the job queues and fails
+#   after 24 hours. Hosted macOS minutes bill at 10× against a private
+#   repository's included Actions minutes, which is what stopped these jobs
+#   from being assigned a machine in the first place.
+#
 # COST
 #   The build takes roughly 20–30 minutes on a macOS runner, plus a few more
 #   for notarization. While the channel is on it is the ONLY filescape DMG
@@ -149,7 +170,9 @@ jobs:
     if: vars.FILESCAPE_RELEASES == 'on'
     # arm64 + Sequoia: download-binaries.sh pins arm64_sequoia Homebrew
     # bottles and runs the bundled pg_config (same runner as build-surfaces).
-    runs-on: macos-15
+    # The repository variable MAC_RUNNER names a self-hosted Mac's label
+    # instead (see RUNNER in the header); unset = GitHub's macos-15.
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
