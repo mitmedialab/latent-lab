@@ -5,7 +5,7 @@ import Dataset, { DatasetSettings } from '@/types/Dataset';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import { BUILT_IN_COLOR_BY_FIELD } from '@/utils/colorBy';
 import { toolbarPanelStyles } from '../ToolbarPanel';
-import { buildDatasetDetails, DetailRow } from './datasetDetails';
+import { buildDatasetDetails, DetailRow } from './datasetDetailsRows';
 import styles from './Settings.module.css';
 
 interface DatasetDetailsProps {

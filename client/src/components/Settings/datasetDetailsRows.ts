@@ -8,6 +8,12 @@
  * simply not listed, except for the four headline choices (engine, topic
  * mode, clustering, embedding model), which say "Deployment default" so
  * the section never reads as empty on an old dataset.
+ *
+ * Named apart from `DatasetDetails.tsx` (the component) on purpose: on a
+ * case-insensitive filesystem (every default Mac) `./datasetDetails` and
+ * `./DatasetDetails` are the same path, webpack tries `.tsx` before `.ts`
+ * and the component's import resolved to itself. Keep the stems distinct;
+ * `tests/test_case_insensitive_paths.py` refuses any case-only pair.
  */
 import Dataset, { DatasetSettings } from '@/types/Dataset';
 
