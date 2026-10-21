@@ -1,20 +1,27 @@
 import { create } from 'zustand';
 import { DisplayModeOptions } from '@/components/Settings/types/DisplayMode';
+import { BUILT_IN_COLOR_BY_FIELD } from '@/utils/colorBy';
 
-// Which field colours the dots until the viewer picks another. Every
-// deployment opens on "group" (the dataset's own grouping column); viewers
-// switch to "cluster" from the legend. On Algorithmic Mirror (ADR-074) the
-// social-media merge writes each row's platform into `group`, so this is
-// that brand's "dot colour = platform".
+// Which field colours the dots until the viewer picks another: "cluster"
+// on every brand but Algorithmic Mirror, which opens on "group" (ADR-074:
+// the social-media merge writes each row's platform into `group`, so that
+// is the brand's "dot colour = platform"). A dataset owner can replace it
+// per dataset with `settings.default_color_by` (ADR-079), which the page
+// applies through `applyDefaultColorBy` once the dataset record is known.
 // Used by the initial state AND resetToDefaults (which must agree — see
 // the enableTopicSelection note below).
-const DEFAULT_COLOR_BY_FIELD = 'group';
+const DEFAULT_COLOR_BY_FIELD = BUILT_IN_COLOR_BY_FIELD;
 
 // Contour rendering mode type
 export type ContourRenderMode = 'throttle' | 'debounce';
 
 // Color-by field type
 export type ColorByFieldType = 'discrete' | 'continuous' | null;
+
+// Where the current colouring came from (ADR-079): the dataset's persisted
+// default (or the built-in one), or an explicit viewer choice. A default
+// never overrides a viewer choice within the same dataset.
+export type ColorBySource = 'default' | 'user';
 
 // Clustering view method
 export type ClusteringViewMethod = 'group' | 'hdbscan' | 'kmeans';
@@ -57,6 +64,12 @@ interface VisualizationConfigState {
     // Color-by configuration
     colorByField: string;
     colorByFieldType: ColorByFieldType;
+    // ADR-079: provenance of colorByField, and the dataset whose default
+    // was last applied (a default for a NEW dataset id always applies, so
+    // in-place navigation between two datasets never carries a viewer's
+    // choice over).
+    colorBySource: ColorBySource;
+    colorByDatasetId: number | null;
     // Optional user-adjusted clamping range for continuous color scales.
     // When set, values map to the full palette across [min, max] and clamp
     // outside it — used by the legend's dual-handle range slider.
@@ -121,6 +134,13 @@ interface VisualizationConfigStore extends VisualizationConfigState {
 
     // Color-by actions
     setColorByField: (field: string, type: ColorByFieldType) => void;
+    // ADR-079: apply the dataset's default colouring. No-op when the viewer
+    // already picked a field on this dataset.
+    applyDefaultColorBy: (
+        field: string,
+        type: ColorByFieldType,
+        datasetId: number
+    ) => void;
     setColorRangeOverride: (
         range: { min: number; max: number } | null
     ) => void;
@@ -166,7 +186,7 @@ interface VisualizationConfigStore extends VisualizationConfigState {
 }
 
 export const useVisualizationConfigStore = create<VisualizationConfigStore>(
-    (set) => ({
+    (set, get) => ({
         // Initial state
         displayMode: DisplayModeOptions.TOPOLOGICAL_MAP,
         selectedPalette: 'Rainbow',
@@ -181,6 +201,8 @@ export const useVisualizationConfigStore = create<VisualizationConfigStore>(
         subClusterAssignments: new Map(),
         colorByField: DEFAULT_COLOR_BY_FIELD,
         colorByFieldType: null,
+        colorBySource: 'default',
+        colorByDatasetId: null,
         colorRangeOverride: null,
         legendZOrder: null,
         sizeByField: 'none',
@@ -239,11 +261,40 @@ export const useVisualizationConfigStore = create<VisualizationConfigStore>(
             set({
                 colorByField: field,
                 colorByFieldType: type,
+                // An explicit choice: the dataset default must not undo it
+                // when the record re-renders or the metadata list settles.
+                colorBySource: 'user',
                 // Switching fields invalidates the previous clamping range
                 // and the custom legend draw order (different key space).
                 colorRangeOverride: null,
                 legendZOrder: null,
             }),
+        applyDefaultColorBy: (field, type, datasetId) => {
+            const {
+                colorByField,
+                colorByFieldType,
+                colorBySource,
+                colorByDatasetId,
+            } = get();
+            const newDataset = datasetId !== colorByDatasetId;
+            // Within a dataset, a default never clobbers a viewer choice.
+            if (!newDataset && colorBySource === 'user') return;
+            if (
+                !newDataset &&
+                colorByField === field &&
+                colorByFieldType === type
+            ) {
+                return;
+            }
+            set({
+                colorByField: field,
+                colorByFieldType: type,
+                colorBySource: 'default',
+                colorByDatasetId: datasetId,
+                colorRangeOverride: null,
+                legendZOrder: null,
+            });
+        },
         setColorRangeOverride: (range) => set({ colorRangeOverride: range }),
         setLegendZOrder: (order) => set({ legendZOrder: order }),
 
@@ -327,6 +378,8 @@ export const useVisualizationConfigStore = create<VisualizationConfigStore>(
                 subClusterAssignments: new Map(),
                 colorByField: DEFAULT_COLOR_BY_FIELD,
                 colorByFieldType: null,
+                colorBySource: 'default',
+                colorByDatasetId: null,
                 colorRangeOverride: null,
                 legendZOrder: null,
                 sizeByField: 'none',

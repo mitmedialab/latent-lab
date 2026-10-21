@@ -55,6 +55,7 @@ import { useSemanticAxesStore } from '@/stores/useSemanticAxesStore';
 import { useToolSelectionStore } from '@/stores/useToolSelectionStore';
 import { useTableViewStore } from '@/stores/useTableViewStore';
 import { fieldValueCount, getMinMaxYears, resolveTimelineFieldByName } from '@/utils/timeline';
+import { resolveDefaultColorBy } from '@/utils/colorBy';
 import { useMetadataFields, useRequireMetadataFields } from '@/hooks/useMetadataFields';
 import { DisplayModeOptions } from '@/components/Settings/types/DisplayMode';
 import { useAddDatasets } from '@/hooks/useAddDatasets';
@@ -817,6 +818,22 @@ export default function DatasetViz({
             .loadSimilarity(field._conceptId, dataset.id);
     }, [colorByFieldFromConfig, colorByMetadata, dataset.id]);
 
+    // ADR-079: likewise the owner's default colouring. A metadata column
+    // needs its type from the field list, so this re-runs as the list
+    // settles; the store ignores a default once the viewer has chosen.
+    const defaultColorBySetting = dataset.settings?.default_color_by ?? null;
+    useEffect(() => {
+        const choice = resolveDefaultColorBy(
+            defaultColorBySetting,
+            colorByMetadata,
+            metadataLoading
+        );
+        if (!choice) return;
+        useVisualizationConfigStore
+            .getState()
+            .applyDefaultColorBy(choice.field, choice.type, dataset.id);
+    }, [dataset.id, defaultColorBySetting, colorByMetadata, metadataLoading]);
+
     // Synthesize overview points from bounds into minimal Data objects so the
     // canvas shows the full point cloud at first paint before streaming
     // completes. Flagged `placeholder` so the colour path draws them in the
@@ -1060,6 +1077,7 @@ export default function DatasetViz({
                 data={dataPoints}
                 setData={setDataPoints}
                 colorSchemes={colorSchemes}
+                metadata={colorByMetadata}
             />
             <ProjectionTransform
                 dataset={dataset}

@@ -2055,7 +2055,10 @@ def get_dataset_settings(
         "`topic_mode` ('bottom_up'|'top_down'), "
         "`rerun_umap_on_new_files` (bool), `timeline_field` (name of the "
         "metadata column the map's timeline slider is mapped to; null or "
-        "'' resets to the built-in parsed date — ADR-075), and per-source "
+        "'' resets to the built-in parsed date — ADR-075), "
+        "`default_color_by` ('cluster', 'group' or a metadata column: the "
+        "legend colouring the map opens on for every viewer; null or '' "
+        "resets to the built-in default — ADR-079), and per-source "
         "overrides. Owner-only."
     ),
 )
@@ -2102,6 +2105,28 @@ def update_dataset_settings(
                 status_code=422, detail=f"Invalid timeline_field: {exc}"
             )
         body = {**body, "timeline_field": normalized_timeline_field}
+    if "default_color_by" in body:
+        # ADR-079: the colouring every viewer opens the map on. Same
+        # contract as timeline_field — normalised through the canonical
+        # schema, '' / whitespace → None ("back to the built-in default"),
+        # and None is MERGED as null so the owner can reset it.
+        from pydantic import ValidationError
+
+        try:
+            normalized_default_color_by = PipelineSettings(
+                default_color_by=body["default_color_by"]
+            ).default_color_by
+        except ValidationError as exc:
+            errors = exc.errors()
+            msg = errors[0].get("msg", str(exc)) if errors else str(exc)
+            raise HTTPException(
+                status_code=422, detail=f"Invalid default_color_by: {msg}"
+            )
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=422, detail=f"Invalid default_color_by: {exc}"
+            )
+        body = {**body, "default_color_by": normalized_default_color_by}
     current_settings = dict(dataset.settings or {})
     current_settings.update(body)
     if "embedding_provider" in body or "embedding_model" in body:
