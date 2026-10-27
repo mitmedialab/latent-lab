@@ -152,10 +152,16 @@ def _chunks(seq, size):
         yield seq[i : i + size]
 
 
-def is_file_in_database(file_path, dataset_id):
-    "db check if file exists"
+def is_file_in_database(file_path, dataset_id, link=None):
+    """Does the dataset already hold an object for this file?
+
+    ``link`` is the object's stored link when the caller knows it — a
+    URL-sourced (git / Drive) dataset stores the adapter's public URL,
+    not ``file://<path>``, and matching on the latter never finds the
+    object (which is how a resync used to ingest every file a second
+    time). Omitted, the legacy ``file://`` form is assumed."""
     with next(get_database()) as session:
-        file_link = f"file://{file_path}"
+        file_link = link or f"file://{file_path}"
         return (
             session.query(Object)
             .filter(Object.link == file_link, Object.dataset_id == dataset_id)
@@ -178,9 +184,11 @@ def get_highest_identifier_from_database(dataset_id):
         return highest_identifier
 
 
-def get_file_identifier_from_database(file_path, dataset_id):
+def get_file_identifier_from_database(file_path, dataset_id, link=None):
+    """The identifier of the object stored for this file (see
+    ``is_file_in_database`` for ``link``)."""
     with next(get_database()) as session:
-        file_link = f"file://{file_path}"
+        file_link = link or f"file://{file_path}"
         identifier = (
             session.query(Object.identifier)
             .filter(Object.link == file_link, Object.dataset_id == dataset_id)

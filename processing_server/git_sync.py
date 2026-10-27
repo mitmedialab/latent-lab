@@ -281,6 +281,15 @@ class GitRepoSync:
             await self._fetch_and_checkout()
             head_sha = (await _run_git(["rev-parse", "HEAD"], cwd=self.work_tree)).strip()
 
+            if last_sha and not await self._has_commit(last_sha):
+                # The stored commit is missing locally: the working tree
+                # was re-cloned (every "Rebuild deployment" run prunes the
+                # repos volume) and a --depth=1 clone holds HEAD alone.
+                # Fetch that one commit so the diff below stays
+                # incremental; a rewritten history (force-push) refuses
+                # and falls through to the full-state path.
+                await self._fetch_commit(last_sha)
+
             if not last_sha or not await self._has_commit(last_sha):
                 # No prior state — treat the entire current tree as new.
                 # full_state=True: this enumerates the WHOLE tree, so
@@ -408,6 +417,39 @@ class GitRepoSync:
         )
         # Drop any untracked files left over from a prior tree.
         await _run_git(["clean", "-fdx"], cwd=self.work_tree)
+
+    async def _fetch_commit(self, sha: str) -> bool:
+        """Fetch one commit by sha into the (shallow) work tree.
+
+        GitHub serves any reachable commit by full sha, so after a fresh
+        depth-1 clone the previously synced commit can be brought in for
+        a ``git diff`` without unshallowing. Returns False (and logs) when
+        the remote refuses — the sha was rewritten away, or the host does
+        not allow sha fetches — so the caller falls back to full state.
+        """
+        token = _passthrough_token(self.auth_token)
+        url_with_token = _inject_token(self.source_url, token)
+        safe_url = _redact_url(self.source_url)
+        depth_flags = [] if self.need_full_history else ["--depth=1"]
+        try:
+            await _run_git(
+                ["fetch", *depth_flags, url_with_token, sha],
+                cwd=self.work_tree,
+                log_args=["fetch", *depth_flags, safe_url, sha],
+                timeout=300.0,
+            )
+        except GitCommandError as e:
+            logger.warning(
+                f"git_sync[{self.dataset_id}]: last synced commit "
+                f"{sha[:8]} is not in the work tree and could not be "
+                f"fetched ({e}); diffing as a full-state resync"
+            )
+            return False
+        logger.info(
+            f"git_sync[{self.dataset_id}]: fetched last synced commit "
+            f"{sha[:8]} into the fresh clone — incremental diff"
+        )
+        return True
 
     async def _has_commit(self, sha: str) -> bool:
         try:

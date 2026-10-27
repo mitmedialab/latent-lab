@@ -162,6 +162,60 @@ async def send_progress_update(dataset_id, step_key, progress_callback=None, add
             logger.error(f"Failed to send progress update: {e}")
 
 
+def source_link_resolver(dataset):
+    """``path -> link`` for a URL-sourced dataset: the adapter's public
+    URL (github.com/.../blob/..., a Drive link) with the pipeline's
+    ``file://`` fallback — the exact value ``Object.link`` stores, so
+    existing-file checks and deletions match by it. None (logged) when the
+    adapter cannot be built; None without logging for a dataset that has
+    no ``source_type``."""
+    if not getattr(dataset, "source_type", None):
+        return None
+    from shared.live_sources import build_adapter
+
+    try:
+        adapter = build_adapter(dataset)
+    except Exception as e:
+        logger.error(
+            f"live_source[{dataset.id}]: failed to resolve adapter "
+            f"for link lookup: {e}"
+        )
+        return None
+
+    def resolve(path: str) -> str:
+        try:
+            link = adapter.link_for(path)
+        except Exception:
+            link = None
+        return link or f"file://{path}"
+
+    return resolve
+
+
+async def delete_objects_by_links(dataset, links):
+    """Delete the dataset's objects whose ``link`` is in ``links`` (exact
+    match), with their derived rows and thumbnails. The deletion leg for
+    URL-sourced datasets and the stale leg of a full-state resync."""
+    from utils.database import remove_list_of_objects_by_links
+
+    links = list(links)
+    if not links:
+        return
+    object_ids_to_delete = []
+    with next(get_database()) as session:
+        for link in links:
+            rows = session.query(Object.id).filter(
+                Object.link == link, Object.dataset_id == dataset.id
+            ).all()
+            object_ids_to_delete.extend(row[0] for row in rows)
+    remove_list_of_objects_by_links(links, dataset.id)
+    if object_ids_to_delete:
+        logger.info(
+            f"Cleaning up thumbnails for {len(object_ids_to_delete)} deleted objects"
+        )
+        delete_thumbnails_for_objects(object_ids_to_delete, dataset.slug, dataset.id)
+
+
 async def file_deletion(dataset, deleted_files):
     logger.info(f"Removing {len(deleted_files)} deleted files from database")
 
@@ -171,36 +225,12 @@ async def file_deletion(dataset, deleted_files):
     # serialises its identifiers into URLs (github.com/.../blob/...,
     # file://..., or something else for future adapters).
     if getattr(dataset, "source_type", None):
-        from shared.live_sources import build_adapter
-        from utils.database import remove_list_of_objects_by_links
-
-        try:
-            adapter = build_adapter(dataset)
-        except Exception as e:
-            logger.error(
-                f"live_source[{dataset.id}]: failed to resolve adapter "
-                f"for deletion: {e}"
-            )
+        resolve_link = source_link_resolver(dataset)
+        if resolve_link is None:
             return
-
-        links = []
-        for item_id in deleted_files:
-            link = adapter.link_for(item_id) or f"file://{item_id}"
-            links.append(link)
-
-        object_ids_to_delete = []
-        with next(get_database()) as session:
-            for link in links:
-                rows = session.query(Object.id).filter(
-                    Object.link == link, Object.dataset_id == dataset.id
-                ).all()
-                object_ids_to_delete.extend(row[0] for row in rows)
-        remove_list_of_objects_by_links(links, dataset.id)
-        if object_ids_to_delete:
-            logger.info(
-                f"Cleaning up thumbnails for {len(object_ids_to_delete)} deleted objects"
-            )
-            delete_thumbnails_for_objects(object_ids_to_delete, dataset.slug, dataset.id)
+        await delete_objects_by_links(
+            dataset, [resolve_link(item_id) for item_id in deleted_files]
+        )
         return
 
     # Convert container paths (/app/datasets/...) to host paths (DATASETS_PATH/...)
@@ -471,9 +501,14 @@ async def process_queue(session, dataset, new_files=None, progress_callback=None
             temp_new_files = []
             logger.info(f"Processing {len(new_files)} new files")
 
+            # A URL-sourced object stores the adapter's public URL, not
+            # file://<path>; match by what it actually carries, or every
+            # resynced / modified file is ingested a second time.
+            resolve_link = source_link_resolver(dataset)
             for file in new_files:
-                if is_file_in_database(file, dataset.id):
-                    identifier = get_file_identifier_from_database(file, dataset.id)
+                link = resolve_link(file) if resolve_link else None
+                if is_file_in_database(file, dataset.id, link=link):
+                    identifier = get_file_identifier_from_database(file, dataset.id, link=link)
                     new_files_with_identifiers[file] = identifier
                     existing_files.append(file)
                 else:

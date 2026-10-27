@@ -376,6 +376,33 @@ adapters (`push`) persist incoming JSONL batches under
 — writes happen on the app server, drains happen on the processing
 server (shared volume).
 
+A pull-mode adapter answers with `full_state=True` when its sync token is
+unknown to the local working tree (every "Rebuild deployment" run prunes
+the `git_repos_data` volume; a force-push; a lost Drive manifest): the
+whole tree as `new_files`, not a delta. The git lane first tries to make
+that unnecessary — `GitRepoSync._fetch_commit` fetches the last synced
+commit by sha into the depth-1 clone (GitHub serves any reachable sha),
+so the diff stays incremental and edits in the gap are not lost; only a
+sha the remote refuses falls through to full state. The legacy lane then
+reconciles a full-state set instead of staging it as-is
+(`LiveSourceWatcher._reconcile_full_state` →
+`processing_server/utils/live_reconcile.py`): files are matched by the
+link an ingested object actually carries (`source_link_resolver`: the
+adapter's URL, else `file://`; fragments such as the ADR-058 `#L…`
+ranges stripped), known files are skipped, new ones staged, and links
+under the adapter's namespace that no file produces are deleted by link
+(`delete_objects_by_links`; nothing outside the namespace — extracted
+images, Drive ids — is touched). `is_file_in_database` /
+`get_file_identifier_from_database` take that `link` too, so a URL-sourced
+file the pipeline already holds is replaced, never duplicated. Before
+this, every rebuild ingested a git dataset's whole repository a second
+time (duplicated map, full re-embed), because the `file://`-only match
+never found the GitHub-linked objects. The folder adapter's legacy
+`fetch_changes` never reports full state, so a filescape live folder is
+unaffected; a URL source's `modified_files` leg is still staged but not
+dispatched by the legacy drain. Tests: `tests/test_live_reconcile.py`,
+`tests/test_git_sync_lost_token.py`.
+
 When `LiveSourceSpec.provides_embeddings=True`, the pipeline's step 5
 short-circuits: items in the change set already carry their embedding
 and the dataset is locked to that model + dimensions in

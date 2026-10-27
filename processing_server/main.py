@@ -340,6 +340,42 @@ class MultiWatcher:
             return True
         return False
 
+    async def _reconcile_full_state(self, dataset_id: int, watcher, cs) -> None:
+        """Turn a full-state change set into a delta for the legacy
+        pipeline: files whose link the dataset already holds are dropped,
+        links no file produces any more are deleted. ``cs`` is edited in
+        place."""
+        from utils.live_reconcile import apply_full_state, link_for_path
+
+        from dataset_processor import delete_objects_by_links
+
+        with next(get_database()) as session:
+            ds = session.query(Dataset).filter_by(id=dataset_id).first()
+            if ds is None:
+                return
+            known_links = [
+                row[0]
+                for row in session.query(Object.link)
+                .filter(Object.dataset_id == dataset_id, Object.link.isnot(None))
+                .distinct()
+            ]
+            session.expunge(ds)
+        # The watcher's own adapter names the links; the pipeline stores
+        # exactly link_for(path) or file://path (utils/data.py).
+        adapter = watcher.adapter
+        resolve_link = lambda path: link_for_path(adapter.link_for, path)  # noqa: E731
+        prefix = f"live_source[{watcher.adapter.source_type}][{dataset_id}]: "
+
+        async def delete_links(links: list[str]) -> None:
+            await delete_objects_by_links(ds, links)
+
+        await apply_full_state(
+            cs, resolve_link,
+            getattr(watcher.adapter, "work_tree", None) or watcher.folder_path,
+            known_links, delete_links,
+            log=lambda msg: self.logger.info(prefix + msg),
+        )
+
     # Back-compat alias.
     def add_git_watcher(self, dataset_id: int, adapter) -> bool:
         return self.add_live_source_watcher(dataset_id, adapter)
@@ -542,6 +578,16 @@ class MultiWatcher:
             # immediately on the next pass.
             self._persist_sync_state(dataset_id, cs.sync_token)
             return False
+
+        if cs.full_state:
+            # The whole tree, not a delta (lost / unknown sync token — a
+            # rebuild pruned the repos volume). Reconcile it against what
+            # the dataset already holds so nothing is ingested twice:
+            # see utils/live_reconcile.py.
+            await self._reconcile_full_state(dataset_id, watcher, cs)
+            if cs.is_empty():
+                self._persist_sync_state(dataset_id, cs.sync_token)
+                return False
 
         # Stage changes on the watcher; main loop will pick them up.
         # Dedup new/modified against files we've already submitted this lifetime.
