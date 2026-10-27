@@ -546,9 +546,42 @@ class MultiWatcher:
         # Stage changes on the watcher; main loop will pick them up.
         # Dedup new/modified against files we've already submitted this lifetime.
         attempted = watcher.attempted_files
-        watcher.new_files.extend(p for p in cs.new_files if p not in attempted)
+        new_files = list(cs.new_files)
+        deleted_files = list(cs.deleted_files)
+        if cs.full_state:
+            # The adapter lost its sync point (a fresh clone after the
+            # working tree was pruned, a token the remote no longer has)
+            # and enumerated the WHOLE tree as new. Apply it as a snapshot,
+            # as the v2 lane does: skip the files the dataset already holds
+            # (matched on the link the ingest stored), delete the ones it
+            # holds that the tree no longer has, ingest only the rest. Fed
+            # straight to process_queue this used to re-ingest every file —
+            # a second copy of each object plus a full re-embed on every
+            # deployment rebuild (utils.source_links has the details).
+            from utils.source_links import reconcile_full_state
+
+            try:
+                rec = await asyncio.to_thread(
+                    reconcile_full_state,
+                    dataset_id, new_files, watcher.adapter, watcher.folder_path,
+                )
+            except Exception as e:
+                # Fall through with the whole tree: process_queue's
+                # link-aware check still replaces rather than duplicates.
+                self.logger.error(
+                    f"live_source[{source_type}][{dataset_id}]: full-state "
+                    f"reconciliation failed ({e}); staging the whole tree"
+                )
+            else:
+                self.logger.info(
+                    f"live_source[{source_type}][{dataset_id}]: full-state "
+                    f"sync applied as a snapshot — {rec.summary()}"
+                )
+                new_files = rec.new_files
+                deleted_files = deleted_files + rec.deleted_files
+        watcher.new_files.extend(p for p in new_files if p not in attempted)
         watcher.modified_files.extend(p for p in cs.modified_files if p not in attempted)
-        watcher.deleted_files.extend(cs.deleted_files)
+        watcher.deleted_files.extend(deleted_files)
         watcher.renamed_files.extend(cs.renamed_files)
         # Persist the new sync token now: we've staged the diff for
         # processing, and the next tick should diff from this point

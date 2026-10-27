@@ -398,6 +398,33 @@ native Google Docs/Slides export to `.txt` and Sheets to `.csv` (first
 tab only); otherwise native files are skipped. `exclude_extensions`
 composes with the allowlist exactly as for git.
 
+**Full-state syncs on the legacy engine.** A pull-mode adapter that has
+lost its sync point — a fresh `--depth=1` clone after the repos volume was
+pruned (the "Rebuild deployment" workflow's `docker system prune --volumes`
+does that on every run), or a token the remote no longer has — answers
+`fetch_changes` with the ENTIRE tree as `new_files` and `full_state=True`.
+The git sync first tries to recover: `GitRepoSync._try_fetch_commit`
+fetches the lost `last_synced_sha` by id (shallow, like the clone; GitHub
+and GitLab serve any reachable commit) and diffs against it, so the sync
+stays a real delta. Only when the commit is unreachable does the
+full-state set reach the consumers, and both lanes apply it as a
+SNAPSHOT: the v2 engine through the diff engine's content hashes, and the
+legacy lane (`tick_live_source` → `utils/source_links.reconcile_full_state`)
+by the link the ingest stored — files whose link the dataset holds are
+skipped, links it holds that no file produces are deleted (through
+`file_deletion`), only genuinely new files are ingested. Legacy `object`
+rows carry no content identity (no hash; the blob URL names the ref, not
+a commit), so in that fallback a file that changed between the lost
+commit and HEAD keeps its previous content until the next delta sync or a
+`/reprocess` — it is never duplicated. The existing-file checks
+`process_queue` runs (`find_existing_file_identifiers`,
+`is_file_in_database(..., dataset=)`) are source-aware too: a live-URL
+dataset's objects carry the adapter's `link_for` URL (the GitHub blob URL
+for git), not `file://`, and matching on `file://` was what made every
+re-delivered file a second copy plus a full re-embed. Tests:
+`tests/test_live_source_full_state_legacy.py`,
+`tests/test_git_sync_lost_sha.py`.
+
 ### Author-level chunking for git sources (ADR-058)
 
 A git-sourced dataset can opt in to one-Object-per-author-region
