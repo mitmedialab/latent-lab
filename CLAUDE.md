@@ -1037,7 +1037,14 @@ history and are not copied. Object storage: `data/{slug}/` and
 `atlas_metadata.json` re-keyed (merged when the prefix is shared),
 `v2/raw/{id}/` and `v2/projections/{id}/{pid}/` under the new ids. The
 copy is stamped in `dataset.settings.copied_from`, so a re-run only
-finishes the bucket sync and re-verifies; an identical clone on the target
+finishes the bucket sync and re-verifies. Every reflected JSON column is
+set `none_as_null` (`none_as_sql_null`): SQLAlchemy writes a Python `None`
+into a reflected JSON column as the JSON literal `null`, which `IS NULL`
+does not match, and `get_primary_reducer` filters on exactly that — every
+legacy dataset copied before this fix had no primary reducer on the
+target, so `/data/bounds` answered `total: 0` and its map drew no points
+(repair: `UPDATE reducer SET projection_variant_metadata = NULL WHERE
+projection_variant_metadata::text = 'null'`). An identical clone on the target
 (same slug, creation time and unit count) is skipped; owners are matched
 by email and created from the source's user row when missing; live
 sources land paused; non-complete datasets (`--allow-incomplete`) and
