@@ -281,6 +281,42 @@ def test_copy_rewrites_every_id_and_key(world):
     assert res.bucket["thumbnails"] == (4, 4) and res.bucket["data"] == (5, 5)
 
 
+def test_json_none_lands_as_sql_null_so_the_primary_reducer_is_found(world):
+    """A JSON column copied with Python None must be SQL NULL on the target,
+    not the JSON literal 'null' (SQLAlchemy's default for a reflected JSON
+    column). The app filters on that: ``get_primary_reducer`` is
+    ``projection_variant_metadata IS NULL``, so a 'null' primary reducer is
+    invisible, ``/data/bounds`` answers ``total: 0`` and the copied map has
+    no points (every dataset transferred to latentlab before this fix)."""
+    from sqlalchemy.orm import Session
+
+    from shared.database.dataset_table import DatasetTable
+
+    src, dst, sid = world
+    res = _run(src, dst)
+    assert res.verified
+
+    red = dst.table("reducer")
+    assoc = dst.table("reducer_association_table")
+    with dst.engine.connect() as c:
+        copied = [int(r[0]) for r in c.execute(sa.select(assoc.c.reducer_id).where(assoc.c.dataset_id == res.target_id))]
+        assert len(copied) == 2
+        sql_null = [int(r[0]) for r in c.execute(
+            sa.select(red.c.id).where(red.c.id.in_(copied), red.c.projection_variant_metadata.is_(None)))]
+        assert len(sql_null) == 1, "the primary reducer's metadata must be SQL NULL, not JSON 'null'"
+        # the same for every other JSON column copied as None
+        ro = dst.table("reduced_object")
+        n_rows = int(c.execute(sa.select(sa.func.count()).select_from(ro).where(ro.c.dataset_id == res.target_id)).scalar())
+        n_null = int(c.execute(sa.select(sa.func.count()).select_from(ro).where(
+            ro.c.dataset_id == res.target_id, ro.c.sister_points.is_(None))).scalar())
+        assert n_rows and n_null == n_rows
+
+    with Session(dst.engine) as s:
+        ds = s.get(Dataset, res.target_id)
+        primary = DatasetTable().get_primary_reducer(s, ds)
+        assert primary is not None and primary.id == sql_null[0]
+
+
 def test_slug_collision_gets_a_suffix(tmp_path):
     src = _deployment(tmp_path, "src", "b1", "src-bucket")
     dst = _deployment(tmp_path, "dst", "b2", "dst-bucket")

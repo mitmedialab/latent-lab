@@ -429,14 +429,14 @@ class Deployment:
                 md = sa.MetaData()
                 md.reflect(bind=self.engine, only=wanted)
                 for n in KNOWN_TABLES:
-                    self._tables[n] = md.tables.get(n)  # type: ignore[assignment]
+                    self._tables[n] = none_as_sql_null(md.tables.get(n))  # type: ignore[assignment]
                 self._table_names = names
                 if name in self._tables:
                     return self._tables[name]
             if name not in self._table_names and not sa.inspect(self.engine).has_table(name):
                 self._tables[name] = None  # type: ignore[assignment]
             else:
-                self._tables[name] = sa.Table(name, sa.MetaData(), autoload_with=self.engine)
+                self._tables[name] = none_as_sql_null(sa.Table(name, sa.MetaData(), autoload_with=self.engine))
         return self._tables[name]
 
     def forget_table(self, name: str) -> None:
@@ -527,6 +527,24 @@ def bulk_update_column(conn: sa.Connection, table: sa.Table, column: str, mappin
     for chunk in chunked(items, 500):
         case = sa.case(dict(chunk), value=table.c.id)
         conn.execute(sa.update(table).where(table.c.id.in_([k for k, _ in chunk])).values({column: case}))
+
+
+def none_as_sql_null(table: Optional[sa.Table]) -> Optional[sa.Table]:
+    """Make a Python ``None`` in a JSON column land as SQL NULL.
+
+    SQLAlchemy's JSON type serialises ``None`` as the JSON literal ``null``
+    unless ``none_as_null`` is set, and a reflected table does not set it.
+    The app writes these columns through the ORM, where an attribute that
+    was never assigned is omitted from the INSERT and the column is SQL
+    NULL — and it filters on that: ``get_primary_reducer`` is
+    ``projection_variant_metadata IS NULL``. A copied layout whose primary
+    reducer carried ``'null'`` instead had no primary reducer on the target,
+    so ``/data/bounds`` answered ``total: 0`` and the map drew no points."""
+    if table is not None:
+        for c in table.c:
+            if isinstance(c.type, sa.JSON):
+                c.type.none_as_null = True
+    return table
 
 
 def project_row(row: dict, target: sa.Table, drop: Iterable[str] = ("id",)) -> dict:
@@ -1368,6 +1386,7 @@ class Transfer:
                 new_name, sa.MetaData(),
                 *[sa.Column(c.name, c.type, primary_key=c.primary_key, nullable=c.nullable) for c in mt_s.columns],
             )
+            none_as_sql_null(mt_d)
             if "dataset_id" in mt_d.c:
                 sa.Index(f"ix_{new_name}_dataset_id", mt_d.c.dataset_id)
             mt_d.create(dc, checkfirst=True)
