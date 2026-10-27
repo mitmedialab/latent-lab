@@ -471,10 +471,15 @@ async def process_queue(session, dataset, new_files=None, progress_callback=None
             temp_new_files = []
             logger.info(f"Processing {len(new_files)} new files")
 
+            # Source-aware: a live-URL dataset's objects carry the adapter's
+            # link (GitHub blob URL), a local folder's the host file:// path.
+            # Matching on the stored link is what makes a re-delivered file
+            # a replacement rather than a second copy (utils.source_links).
+            from utils.source_links import find_existing_file_identifiers
+            existing_identifiers = find_existing_file_identifiers(dataset, new_files)
             for file in new_files:
-                if is_file_in_database(file, dataset.id):
-                    identifier = get_file_identifier_from_database(file, dataset.id)
-                    new_files_with_identifiers[file] = identifier
+                if file in existing_identifiers:
+                    new_files_with_identifiers[file] = existing_identifiers[file]
                     existing_files.append(file)
                 else:
                     temp_new_files.append(file)

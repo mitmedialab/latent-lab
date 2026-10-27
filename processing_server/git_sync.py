@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import os
+import re
 import shutil
 from dataclasses import dataclass, field
 from typing import Iterable, Optional
@@ -84,6 +85,11 @@ DEFAULT_IGNORE_GLOBS: tuple[str, ...] = (
 
 
 DEFAULT_MAX_FILE_BYTES = 1 * 1024 * 1024  # 1 MB per ADR-048
+
+# What a sync token must look like before it is handed to `git fetch` as a
+# commit to recover (a full or abbreviated hex object id; SHA-256 repos go
+# to 64).
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
 
 
 @dataclass
@@ -281,7 +287,18 @@ class GitRepoSync:
             await self._fetch_and_checkout()
             head_sha = (await _run_git(["rev-parse", "HEAD"], cwd=self.work_tree)).strip()
 
-            if not last_sha or not await self._has_commit(last_sha):
+            have_base = bool(last_sha) and await self._has_commit(last_sha)
+            if last_sha and not have_base:
+                # The clone is --depth=1 (unless author chunking asked for
+                # history), so a fresh working tree — the repos volume is
+                # pruned on every deployment rebuild — never contains the
+                # commit the dataset last synced at. The remote usually
+                # still has it: fetch that one commit's tree and the sync
+                # stays a real delta (only files that changed since are
+                # re-ingested) instead of the full-state snapshot below.
+                have_base = await self._try_fetch_commit(last_sha)
+
+            if not have_base:
                 # No prior state — treat the entire current tree as new.
                 # full_state=True: this enumerates the WHOLE tree, so
                 # snapshot-capable consumers can retract anything they hold
@@ -408,6 +425,50 @@ class GitRepoSync:
         )
         # Drop any untracked files left over from a prior tree.
         await _run_git(["clean", "-fdx"], cwd=self.work_tree)
+
+    async def _try_fetch_commit(self, sha: str) -> bool:
+        """Fetch one commit by id from the remote so it can serve as a diff
+        base. Returns True when the commit is present afterwards.
+
+        GitHub and GitLab serve any reachable commit by id; a commit that
+        was force-pushed away, or a host that refuses fetch-by-SHA, makes
+        the fetch fail and the caller falls back to a full-state sync.
+        Shallow like the clone: only the commit and its tree arrive.
+        """
+        if not sha or not _COMMIT_SHA_RE.match(sha):
+            logger.info(
+                f"git_sync[{self.dataset_id}]: last sync token {sha!r} is not "
+                f"a commit id; treating as initial sync"
+            )
+            return False
+        token = _passthrough_token(self.auth_token)
+        url_with_token = _inject_token(self.source_url, token)
+        safe_url = _redact_url(self.source_url)
+        depth_flags = [] if self.need_full_history else ["--depth=1"]
+        try:
+            await _run_git(
+                ["fetch", *depth_flags, url_with_token, sha],
+                cwd=self.work_tree,
+                log_args=["fetch", *depth_flags, safe_url, sha],
+                timeout=300.0,
+            )
+        except GitCommandError as e:
+            detail = str(e)
+            if token:
+                detail = detail.replace(token, "***")
+            logger.info(
+                f"git_sync[{self.dataset_id}]: last synced commit {sha[:8]} is "
+                f"not in the fresh clone and the remote did not serve it "
+                f"({detail}); treating as initial sync"
+            )
+            return False
+        if not await self._has_commit(sha):
+            return False
+        logger.info(
+            f"git_sync[{self.dataset_id}]: recovered last synced commit "
+            f"{sha[:8]} from the remote; diffing instead of a full-state sync"
+        )
+        return True
 
     async def _has_commit(self, sha: str) -> bool:
         try:

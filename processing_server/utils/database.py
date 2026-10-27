@@ -152,16 +152,28 @@ def _chunks(seq, size):
         yield seq[i : i + size]
 
 
-def is_file_in_database(file_path, dataset_id):
-    "db check if file exists"
-    with next(get_database()) as session:
-        file_link = f"file://{file_path}"
-        return (
-            session.query(Object)
-            .filter(Object.link == file_link, Object.dataset_id == dataset_id)
-            .count()
-            > 0
-        )
+def _object_link_for(file_path, dataset=None):
+    """The ``Object.link`` the ingest stored for ``file_path``.
+
+    Source-aware when the ``dataset`` row is given: a live-URL dataset's
+    objects carry the adapter's link (the GitHub blob URL for git), not
+    ``file://``, so the bare ``file://`` check matched nothing for them and
+    every re-delivered file was ingested again (``utils.source_links``).
+    Without the row, the local-folder rule applies: ``file://`` + the host
+    path (container paths translated as ``file_deletion`` does).
+    """
+    from .source_links import build_source_adapter, link_for_item
+
+    adapter = build_source_adapter(dataset) if dataset is not None else None
+    return link_for_item(adapter, file_path)
+
+
+def is_file_in_database(file_path, dataset_id, dataset=None):
+    "db check if file exists (pass the dataset row for a live-URL source)"
+    file_link = _object_link_for(file_path, dataset)
+    from .source_links import existing_identifiers_by_link
+
+    return bool(existing_identifiers_by_link(dataset_id, [file_link]))
 
 
 def get_highest_identifier_from_database(dataset_id):
@@ -178,15 +190,14 @@ def get_highest_identifier_from_database(dataset_id):
         return highest_identifier
 
 
-def get_file_identifier_from_database(file_path, dataset_id):
-    with next(get_database()) as session:
-        file_link = f"file://{file_path}"
-        identifier = (
-            session.query(Object.identifier)
-            .filter(Object.link == file_link, Object.dataset_id == dataset_id)
-            .first()
-        )
-        return identifier[0]  # extract the identifier from the tuple
+def get_file_identifier_from_database(file_path, dataset_id, dataset=None):
+    """The identifier of the ingested ``file_path`` (link-aware, as
+    ``is_file_in_database``); raises KeyError when it is not ingested."""
+    from .source_links import existing_identifiers_by_link, strip_fragment
+
+    file_link = _object_link_for(file_path, dataset)
+    found = existing_identifiers_by_link(dataset_id, [file_link])
+    return found[strip_fragment(file_link)]
 
 
 def add_dataset_to_database(
