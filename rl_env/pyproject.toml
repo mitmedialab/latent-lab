@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rl-env"
+version = "0.1.0"
+description = "Week 2: grounded-QA task generation, reward function, cluster-based split, and TRL reward adapter for RL on Latent Lab data."
+requires-python = ">=3.10"
+dependencies = [
+    "sqlalchemy==2.1.4",
+    "pg8000==1.31.5",
+    "python-dotenv==1.2.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.1.1"]
+
+[tool.setuptools.packages.find]
+include = ["task_builder*", "reward*", "env*", "baseline*", "fixtures*"]
+exclude = ["tests*"]
