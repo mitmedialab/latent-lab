@@ -3,24 +3,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 
-import Atmosphere from './Atmosphere';
-import Mark from './Mark';
-import PlatformGlyph from './PlatformGlyph';
 import { PLATFORMS, PLATFORM_DISCLAIMER, PLATFORM_KEYS, type PlatformKey } from '@/lib/brand/mirror/cloud';
 import styles from './Upload.module.css';
 
 /**
- * Algorithmic Mirror — upload (ADR-074), screen 2 of the handoff, over the
- * existing social-media door. The handlers are the same `useDatasetUpload`
- * ones the platform's tab uses: a file per platform, then one POST to
- * /merge_social_media_files_to_sparse_csv and on to /upload-progress.
+ * Algorithmic Mirror — upload (ADR-074), after mirror-design/mirror-upload.html,
+ * over the existing social-media door. The handlers are the same
+ * `useDatasetUpload` ones the platform's tab uses: a file per platform, then
+ * one POST to /merge_social_media_files_to_sparse_csv and on to
+ * /upload-progress.
  *
- * What the handoff shows that the engine does not do is left out honestly:
- * the pipeline runs after "Explore the map", not while files land, so the
- * five stages are listed as what will happen (their descriptions verbatim,
- * including the Harmonise explanation) with no invented live counts, and
- * there is no "records harmonised so far" preview. Accepted formats are
- * exactly what the server parses; .zip is not.
+ * The three platform rows are the drop zone: dropped files sort themselves
+ * by name, and a file the name cannot place falls back to the row it was
+ * dropped on. Accepted formats are exactly what the server parses; .zip is
+ * not.
  */
 
 interface MirrorUploadProps {
@@ -30,22 +26,17 @@ interface MirrorUploadProps {
 }
 
 // What the server's parsers accept, per platform (main.py parse_* functions).
-const ACCEPT: Record<PlatformKey, { exts: string[]; expected: string }> = {
-    youtube: { exts: ['.json', '.html'], expected: 'watch-history.json' },
-    tiktok: { exts: ['.json', '.txt'], expected: 'user_data.json' },
-    netflix: { exts: ['.csv', '.numbers'], expected: 'ViewingActivity.csv' },
+const ACCEPT: Record<PlatformKey, { exts: string[]; expected: string; alt: string }> = {
+    youtube: { exts: ['.json', '.html'], expected: 'watch-history.json', alt: '.html' },
+    tiktok: { exts: ['.json', '.txt'], expected: 'user_data.json', alt: 'Watch History.txt' },
+    netflix: { exts: ['.csv', '.numbers'], expected: 'ViewingActivity.csv', alt: '.numbers' },
 };
 
-const STAGES = [
-    { n: 'Parse', d: 'read every record from three very different file formats' },
-    { n: 'Enrich', d: 'fetch the titles and descriptions the exports leave out' },
-    {
-        n: 'Harmonise',
-        d: 'Netflix synopses, TikTok captions and YouTube descriptions are written very differently, even about the same subject. This step rewrites them into one common form so the map clusters by meaning instead of by platform.',
-    },
-    { n: 'Embed', d: 'turn each harmonised description into a vector' },
-    { n: 'Reduce', d: 'project to two dimensions and name the clusters' },
-];
+const COLOR: Record<PlatformKey, string> = {
+    youtube: 'var(--am-youtube)',
+    tiktok: 'var(--am-tiktok)',
+    netflix: 'var(--am-netflix)',
+};
 
 /** Route a dropped file to a platform by its name/extension; null if unclear. */
 export function detectPlatform(file: File): PlatformKey | null {
@@ -66,13 +57,24 @@ function formatBytes(n: number): string {
     return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function Check() {
+    return (
+        <svg width="18" height="18" viewBox="0 0 12 12" aria-hidden>
+            <path d="M2 6.4 L4.8 9 L10 3" stroke="#000" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+    );
+}
+
 export default function MirrorUpload({ onSocialMediaFileDrop, onProceed, isLoading }: MirrorUploadProps) {
     const [files, setFiles] = useState<Partial<Record<PlatformKey, File>>>({});
-    const [dragOver, setDragOver] = useState(false);
+    const [just, setJust] = useState<PlatformKey | null>(null);
+    const [dragging, setDragging] = useState(false);
+    const [target, setTarget] = useState<PlatformKey | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const [helpOpen, setHelpOpen] = useState(false);
     const inputs = useRef<Partial<Record<PlatformKey, HTMLInputElement | null>>>({});
     const helpBody = useRef<HTMLDListElement>(null);
+    const depth = useRef(0);
 
     // On a short screen the steps open below the fold of the scrolling
     // middle, so the click would look like it did nothing: bring them in.
@@ -91,23 +93,35 @@ export default function MirrorUpload({ onSocialMediaFileDrop, onProceed, isLoadi
             }
             setNotice(null);
             setFiles((prev) => ({ ...prev, [platform]: file }));
+            setJust(platform);
             onSocialMediaFileDrop(platform)([file]);
         },
         [onSocialMediaFileDrop],
     );
 
+    const clearDrag = () => {
+        depth.current = 0;
+        setDragging(false);
+        setTarget(null);
+    };
+
     const onDrop = useCallback(
-        (e: React.DragEvent) => {
+        (e: React.DragEvent, slot: PlatformKey | null) => {
             e.preventDefault();
-            setDragOver(false);
+            e.stopPropagation();
+            clearDrag();
+            setNotice(null);
             const dropped = Array.from(e.dataTransfer.files || []);
             let unrouted = 0;
             for (const f of dropped) {
-                const p = detectPlatform(f);
+                const p = detectPlatform(f) ?? slot;
                 if (p) attach(p, f);
                 else unrouted++;
             }
-            if (unrouted) setNotice("Couldn't tell which platform some files came from — use Add file on the row instead.");
+            if (unrouted)
+                setNotice(
+                    "Couldn't tell which platform some files came from. Drop each one on its platform, or tap the platform to choose it.",
+                );
         },
         [attach],
     );
@@ -116,169 +130,185 @@ export default function MirrorUpload({ onSocialMediaFileDrop, onProceed, isLoadi
 
     return (
         <main className={styles.screen}>
-            <Atmosphere seed={9} intensity={0.65} />
-
             <header className={styles.top}>
                 <div className={styles.crumb}>
-                    <Mark size={22} />
-                    <span className={styles.crumbDim}>Algorithmic Mirror</span>
-                    <span className={styles.crumbSep}>/</span>
-                    <span>new map</span>
-                </div>
-                <div className={styles.rail}>
-                    <span className={styles.railActive}>01 — UPLOAD</span>
-                    <i />
-                    <span>02 — PROCESS</span>
-                    <i />
-                    <span>03 — EXPLORE</span>
+                    <Link href="/app" className={styles.brand}>
+                        Algorithmic Mirror
+                    </Link>
                 </div>
             </header>
 
             <div className={styles.grid}>
-                <section className={styles.left}>
-                    <div>
-                        <div className={`am-mono ${styles.eyebrow}`}>01 · your data exports</div>
-                        <h2 className={`am-serif ${styles.h2}`}>
-                            Drop in the files the platforms <em>keep</em> on you.
-                        </h2>
-                        <p className={styles.body}>
-                            Every platform is required to give you a copy of your own watch history. Request it,
-                            then drag the files here — nothing is typed in by hand.
-                        </p>
+                <div className={styles.stage}>
+                    <div className={styles.side}>
+                        <div className={styles.lead}>
+                            <h1>Add your watch history.</h1>
+                            <p>
+                                Every platform is required to give you a copy of your own watch history. Request it,
+                                then drag the files here.
+                            </p>
+                        </div>
+
+                        <div className={`${styles.help} ${helpOpen ? styles.helpOpen : ''}`}>
+                            <div className={styles.helpHead}>
+                                <button
+                                    type="button"
+                                    className={styles.summary}
+                                    aria-expanded={helpOpen}
+                                    onClick={() => setHelpOpen((v) => !v)}
+                                >
+                                    <b>How to request your export</b>
+                                </button>
+                                <span className={styles.cap}>youtube ≈ 2 days · tiktok ≈ 4 days · netflix instant</span>
+                            </div>
+                            {helpOpen && (
+                                <dl ref={helpBody}>
+                                    <dt>
+                                        <i className={styles.dot} style={{ background: COLOR.youtube }} />
+                                        YouTube
+                                    </dt>
+                                    <dd>
+                                        Google Takeout → select only YouTube and YouTube Music → history → choose JSON.
+                                        You&rsquo;ll get <code>watch-history.json</code> (or the HTML version; both work).
+                                    </dd>
+                                    <dt>
+                                        <i className={styles.dot} style={{ background: COLOR.tiktok }} />
+                                        TikTok
+                                    </dt>
+                                    <dd>
+                                        Settings and privacy → Account → Download your data → JSON. The archive contains{' '}
+                                        <code>user_data.json</code> (a TXT export also works).
+                                    </dd>
+                                    <dt>
+                                        <i className={styles.dot} style={{ background: COLOR.netflix }} />
+                                        Netflix
+                                    </dt>
+                                    <dd>
+                                        Account → Profile → Viewing activity → Download all. You&rsquo;ll get{' '}
+                                        <code>ViewingActivity.csv</code> immediately.
+                                    </dd>
+                                </dl>
+                            )}
+                        </div>
+                        <p className={styles.fine}>{PLATFORM_DISCLAIMER}</p>
                     </div>
 
-                    <div
-                        className={`${styles.dropzone} ${dragOver ? styles.dropzoneActive : ''}`}
-                        onDragOver={(e) => {
-                            e.preventDefault();
-                            setDragOver(true);
-                        }}
-                        onDragLeave={() => setDragOver(false)}
-                        onDrop={onDrop}
-                    >
-                        <Mark size={30} glow="var(--am-cyan)" />
-                        <div className={styles.dropTitle}>Drag your export files here</div>
-                        <div className={`am-mono ${styles.dropHint}`}>or add a file per platform below · .json .html .txt .csv .numbers</div>
-                    </div>
-
-                    {notice && <div className={styles.notice}>{notice}</div>}
-
-                    <ul className={styles.rows}>
-                        {PLATFORM_KEYS.map((k) => {
-                            const f = files[k];
-                            return (
-                                <li key={k} className={`${styles.row} ${f ? '' : styles.rowEmpty}`}>
-                                    <PlatformGlyph id={k} size={22} />
-                                    <div className={styles.rowMain}>
-                                        <div className={styles.rowHead}>
-                                            <span className={styles.rowName}>{PLATFORMS[k].name}</span>
-                                            <span className={`am-mono ${styles.rowFile}`}>{f ? f.name : ACCEPT[k].expected}</span>
-                                        </div>
-                                        <div className={`am-mono ${styles.rowMeta} ${f ? styles.rowMetaReady : ''}`}>
-                                            {f ? formatBytes(f.size) : 'not added yet'}
-                                        </div>
-                                    </div>
-                                    <input
-                                        ref={(el) => {
-                                            inputs.current[k] = el;
-                                        }}
-                                        type="file"
-                                        accept={ACCEPT[k].exts.join(',')}
-                                        hidden
-                                        onChange={(e) => {
-                                            const file = e.target.files?.[0];
-                                            if (file) attach(k, file);
-                                            e.target.value = '';
-                                        }}
-                                    />
-                                    {f ? (
-                                        <button type="button" className={`am-mono ${styles.ready}`} onClick={() => inputs.current[k]?.click()} title="Replace file">
-                                            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
-                                                <path d="M2 6.4 L4.8 9 L10 3" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-                                            </svg>
-                                            READY
-                                        </button>
-                                    ) : (
-                                        <button type="button" className={`am-pill ${styles.addFile}`} onClick={() => inputs.current[k]?.click()}>
-                                            Add file
-                                        </button>
-                                    )}
-                                </li>
-                            );
-                        })}
-                    </ul>
-
-                    <div className={styles.help}>
-                        <button type="button" className={styles.helpLink} onClick={() => setHelpOpen((v) => !v)}>
-                            How to request your export
-                        </button>
-                        <span className={`am-mono ${styles.helpEta}`}>youtube ≈ 2 days · tiktok ≈ 4 days · netflix instant</span>
-                    </div>
-                    {helpOpen && (
-                        <dl ref={helpBody} className={styles.helpBody}>
-                            <dt>YouTube</dt>
-                            <dd>
-                                Google Takeout → select only <em>YouTube and YouTube Music</em> → history → choose JSON.
-                                You&rsquo;ll get <code>watch-history.json</code> (or the HTML version; both work).
-                            </dd>
-                            <dt>TikTok</dt>
-                            <dd>
-                                Settings and privacy → Account → Download your data → JSON. The archive contains{' '}
-                                <code>user_data.json</code> (a TXT export also works).
-                            </dd>
-                            <dt>Netflix</dt>
-                            <dd>
-                                Account → Profile → Viewing activity → Download all. You&rsquo;ll get{' '}
-                                <code>ViewingActivity.csv</code> immediately.
-                            </dd>
-                        </dl>
-                    )}
-                </section>
-
-                <aside className={styles.right}>
-                    <div className={`am-mono ${styles.stagesTitle}`}>processing · 5 stages</div>
-                    <ol className={styles.stages}>
-                        {STAGES.map((s) => (
-                            <li key={s.n}>
-                                <i className={styles.stageDot} />
-                                <div>
-                                    <div className={styles.stageName}>{s.n}</div>
-                                    <div className={styles.stageDesc}>{s.d}</div>
+                    <section className={styles.work} aria-label="Your export files">
+                        <div
+                            className={`${styles.slots} ${dragging ? styles.dragging : ''}`}
+                            onDragEnter={(e) => {
+                                e.preventDefault();
+                                depth.current++;
+                                setDragging(true);
+                            }}
+                            onDragLeave={() => {
+                                if (--depth.current <= 0) clearDrag();
+                            }}
+                            onDragOver={(e) => e.preventDefault()}
+                            onDrop={(e) => onDrop(e, null)}
+                        >
+                            <div className={styles.slotsHead}>
+                                <b>Drag all your files here at once</b>
+                            </div>
+                            <ul className={styles.rows}>
+                                {PLATFORM_KEYS.map((k) => {
+                                    const f = files[k];
+                                    const cls = [styles.row, f ? styles.added : '', just === k ? styles.just : '', target === k ? styles.target : '']
+                                        .filter(Boolean)
+                                        .join(' ');
+                                    return (
+                                        <li
+                                            key={k}
+                                            className={cls}
+                                            style={{ ['--pc' as string]: COLOR[k] }}
+                                            onClick={() => inputs.current[k]?.click()}
+                                            onDragOver={(e) => {
+                                                e.preventDefault();
+                                                setTarget(k);
+                                            }}
+                                            onDrop={(e) => onDrop(e, k)}
+                                        >
+                                            <span className={styles.mark}>
+                                                <i className={styles.dot} style={{ background: COLOR[k] }} />
+                                                <Check />
+                                            </span>
+                                            <div className={styles.main}>
+                                                <span className={styles.name}>{PLATFORMS[k].name}</span>
+                                                <span className={styles.file}>
+                                                    {f ? (
+                                                        f.name
+                                                    ) : (
+                                                        <>
+                                                            {ACCEPT[k].expected} <span className={styles.alt}>or {ACCEPT[k].alt}</span>
+                                                        </>
+                                                    )}
+                                                </span>
+                                                <span className={styles.status}>
+                                                    {f ? `Added · ${formatBytes(f.size)}` : 'Not added yet'}
+                                                </span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                className={`${styles.pill} ${styles.sm}`}
+                                                aria-label={`${f ? 'Replace' : 'Add'} ${PLATFORMS[k].name} file`}
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    inputs.current[k]?.click();
+                                                }}
+                                            >
+                                                {f ? 'Replace' : 'Add file'}
+                                            </button>
+                                            <input
+                                                ref={(el) => {
+                                                    inputs.current[k] = el;
+                                                }}
+                                                type="file"
+                                                accept={ACCEPT[k].exts.join(',')}
+                                                hidden
+                                                onClick={(e) => e.stopPropagation()}
+                                                onChange={(e) => {
+                                                    const file = e.target.files?.[0];
+                                                    if (file) attach(k, file);
+                                                    e.target.value = '';
+                                                }}
+                                            />
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                            {notice && (
+                                <div className={styles.notice} role="status">
+                                    {notice}
                                 </div>
-                            </li>
-                        ))}
-                    </ol>
-                    <p className={`am-mono ${styles.stagesNote}`}>starts when you continue · you&rsquo;ll watch it on the next screen</p>
-                </aside>
+                            )}
+                        </div>
+                    </section>
+                </div>
             </div>
 
             <footer className={styles.foot}>
-                <div className={styles.privacy}>
+                <div className={styles.legal}>
                     <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
-                        <path d="M7 1 L12 3 V7 C12 10 9.5 12.5 7 13 C4.5 12.5 2 10 2 7 V3 Z" fill="none" stroke="var(--am-cyan)" strokeWidth="1.2" />
+                        <path
+                            d="M7 1 L12 3 V7 C12 10 9.5 12.5 7 13 C4.5 12.5 2 10 2 7 V3 Z"
+                            fill="none"
+                            stroke="var(--am-ink-dim)"
+                            strokeWidth="1.2"
+                        />
                     </svg>
-                    <span>
-                        Your files build your map and nothing else. Delete them, and the map, at any time.
-                        <span className={styles.disclaimer}>{PLATFORM_DISCLAIMER}</span>
-                    </span>
+                    <p>
+                        Your files build your mirror and nothing else. Delete them, and the mirror, at any time.
+                        <small>{PLATFORM_DISCLAIMER}</small>
+                    </p>
                 </div>
-                <div className={styles.footRight}>
-                    <span className={`am-mono ${styles.footCount}`}>{ready} of 3 platforms added</span>
-                    <button
-                        type="button"
-                        className={`am-pill am-pill--primary ${styles.explore}`}
-                        disabled={ready === 0 || !!isLoading}
-                        onClick={onProceed}
-                    >
-                        {isLoading ? 'Uploading…' : 'Explore the map'}
-                        <svg width="14" height="9" viewBox="0 0 15 9" aria-hidden>
-                            <path d="M1 4.5 H13 M9.5 1 L13 4.5 L9.5 8" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                    </button>
-                    <Link href="/app" className={styles.back}>
-                        Home
-                    </Link>
-                </div>
+                <button
+                    type="button"
+                    className={`${styles.pill} ${styles.solid}`}
+                    disabled={ready === 0 || !!isLoading}
+                    onClick={onProceed}
+                >
+                    {isLoading ? 'Uploading…' : 'Explore the mirror'} <span aria-hidden>→</span>
+                </button>
             </footer>
         </main>
     );
