@@ -3,6 +3,8 @@ import { signIn } from 'next-auth/react';
 import Link from 'next/link';
 import styles from './LoginModal.module.css';
 import { BASE_URL } from '@/constants';
+import { ACTIVE_BRAND } from '@/lib/brand/registry';
+import MirrorSignIn from '@/components/brand/mirror/SignIn';
 
 export default function LoginModal({
     handleCloseClick,
@@ -101,6 +103,19 @@ export default function LoginModal({
             setIsLoading(false);
         }
     };
+
+    // Algorithmic Mirror opens its own sign-in screen (mirror-design/
+    // mirror-signin.html) over the page, with the same requests.
+    if (ACTIVE_BRAND.slug === 'mirror') {
+        return (
+            <MirrorSignIn
+                overlay
+                allowSignUp={!!homePageLogin}
+                onClose={homePageLogin ? handleCloseClick : undefined}
+                onSignedIn={() => setLoginModalTriggered(false)}
+            />
+        );
+    }
 
     return (
         <div className={styles.modalBackground}>

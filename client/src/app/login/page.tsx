@@ -4,6 +4,9 @@ import { useState } from 'react';
 import { signIn } from 'next-auth/react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { ACTIVE_BRAND } from '@/lib/brand/registry';
+import { safeNextPath } from '@/lib/routeGuard';
+import MirrorSignIn from '@/components/brand/mirror/SignIn';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -38,6 +41,19 @@ export default function LoginPage() {
       setIsLoading(false);
     }
   };
+
+  // Algorithmic Mirror has its own sign-in screen (mirror-design/mirror-signin.html).
+  if (ACTIVE_BRAND.slug === 'mirror') {
+    return (
+      <MirrorSignIn
+        onSignedIn={() => {
+          const next = safeNextPath(new URLSearchParams(window.location.search).get('next'));
+          router.push(next || '/app');
+          router.refresh();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center p-24">

@@ -75,7 +75,7 @@ function cell(a: number, b: number, c: number, e: number, L: number, x: number, 
 /* Hero: the mirror itself, growing in watch order, then breathing.    */
 /* ------------------------------------------------------------------ */
 
-export function startHeroMirror(cv: HTMLCanvasElement): () => void {
+export function startHeroMirror(cv: HTMLCanvasElement, opts: { fullBleed?: boolean } = {}): () => void {
     const reduce = prefersReducedMotion();
     const rnd = lcg(161);
     const gauss = () => {
@@ -207,7 +207,11 @@ export function startHeroMirror(cv: HTMLCanvasElement): () => void {
         d = dpr();
         cv.width = Math.round(W * d);
         cv.height = Math.round(H * d);
-        A = W > 900 ? { x0: W * 0.36, x1: W * 0.98, y0: H * 0.1, y1: H * 0.94 } : { x0: W * 0.03, x1: W * 0.97, y0: H * 0.18, y1: H * 0.97 };
+        A = opts.fullBleed
+            ? { x0: W * 0.02, x1: W * 0.98, y0: H * 0.06, y1: H * 0.98 }
+            : W > 900
+              ? { x0: W * 0.36, x1: W * 0.98, y0: H * 0.1, y1: H * 0.94 }
+              : { x0: W * 0.03, x1: W * 0.97, y0: H * 0.18, y1: H * 0.97 };
         R = W < 500 ? 1.2 : 1.6;
         nx = Math.ceil(W / STEP) + 1;
         ny = Math.ceil(H / STEP) + 1;
