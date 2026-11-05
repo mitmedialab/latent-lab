@@ -21,13 +21,23 @@ import styles from './SignIn.module.css';
  * where the modal never offered sign up (the map's dataset prompt).
  */
 
-type View = 'sign-in' | 'sign-up' | 'forgot' | 'forgot-sent';
+type View =
+    | 'sign-in'
+    | 'sign-up'
+    | 'forgot'
+    | 'forgot-sent'
+    | 'reset'
+    | 'reset-done'
+    | 'reset-broken';
 
 const TITLES: Record<View, string> = {
     'sign-in': 'Sign in.',
     'sign-up': 'Sign up.',
     forgot: 'Forgot your password?',
     'forgot-sent': 'Forgot your password?',
+    reset: 'Choose a new password.',
+    'reset-done': 'Choose a new password.',
+    'reset-broken': 'Choose a new password.',
 };
 
 export interface MirrorSignInProps {
@@ -38,12 +48,36 @@ export interface MirrorSignInProps {
     allowSignUp?: boolean;
     /** Fixed full-screen layer over the page (the LoginModal use). */
     overlay?: boolean;
+    /** /reset-password: the emailed link's address and token. Opens the
+     *  reset view, or the broken-link view when either is missing. */
+    reset?: { email: string; token: string };
+    /** /forgot-password opens straight on the forgot view. */
+    startOnForgot?: boolean;
 }
 
 const emailOk = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 
-export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, overlay }: MirrorSignInProps) {
-    const [view, setView] = useState<View>('sign-in');
+export default function MirrorSignIn({
+    onSignedIn,
+    onClose,
+    allowSignUp = true,
+    overlay,
+    reset,
+    startOnForgot,
+}: MirrorSignInProps) {
+    const [view, setView] = useState<View>(
+        reset
+            ? reset.email && reset.token
+                ? 'reset'
+                : 'reset-broken'
+            : startOnForgot
+              ? 'forgot'
+              : 'sign-in'
+    );
+    const [errorLink, setErrorLink] = useState<{
+        label: string;
+        to: View;
+    } | null>(null);
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [confirm, setConfirm] = useState('');
@@ -62,15 +96,21 @@ export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, 
     const go = (next: View) => {
         setView(next);
         setError('');
+        setErrorLink(null);
         setInvalid([]);
         setPassword('');
         setConfirm('');
         heading.current?.focus({ preventScroll: true });
     };
 
-    const fail = (msg: string, fields: string[] = []) => {
+    const fail = (
+        msg: string,
+        fields: string[] = [],
+        link: { label: string; to: View } | null = null
+    ) => {
         setError(msg);
         setInvalid(fields);
+        setErrorLink(link);
     };
 
     const blank = (fields: Record<string, string>) => {
@@ -94,7 +134,11 @@ export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, 
         if (blank({ email, password })) return;
         setBusy(true);
         try {
-            const result = await signIn('credentials', { redirect: false, email, password });
+            const result = await signIn('credentials', {
+                redirect: false,
+                email,
+                password,
+            });
             if (result?.error) {
                 setPassword('');
                 fail('Invalid email or password', ['email', 'password']);
@@ -113,8 +157,12 @@ export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, 
         e.preventDefault();
         fail('');
         if (blank({ email, password, confirm })) return;
-        if (password !== confirm) return fail('Passwords do not match', ['confirm']);
-        if (password.length < 8) return fail('Password must be at least 8 characters long', ['password']);
+        if (password !== confirm)
+            return fail('Passwords do not match', ['confirm']);
+        if (password.length < 8)
+            return fail('Password must be at least 8 characters long', [
+                'password',
+            ]);
         setBusy(true);
         try {
             const response = await fetch(`${BASE_URL}/v1/auth/register`, {
@@ -127,8 +175,13 @@ export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, 
                 fail(data.detail || 'Registration failed', ['email']);
                 return;
             }
-            const result = await signIn('credentials', { redirect: false, email, password });
-            if (result?.error) fail('Registration successful, but sign in failed');
+            const result = await signIn('credentials', {
+                redirect: false,
+                email,
+                password,
+            });
+            if (result?.error)
+                fail('Registration successful, but sign in failed');
             else onSignedIn();
         } catch (err) {
             console.error('Registration error:', err);
@@ -144,11 +197,14 @@ export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, 
         if (blank({ email })) return;
         setBusy(true);
         try {
-            const response = await fetch(`${BASE_URL}/v1/auth/password/reset-request`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email }),
-            });
+            const response = await fetch(
+                `${BASE_URL}/v1/auth/password/reset-request`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email }),
+                }
+            );
             if (response.ok) go('forgot-sent');
             else fail('Something went wrong. Please try again.');
         } catch (err) {
@@ -159,7 +215,59 @@ export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, 
         }
     };
 
-    const field = (id: string, label: string, value: string, set: (v: string) => void, type: string, hint?: string) => (
+    const submitReset = async (e: React.FormEvent) => {
+        e.preventDefault();
+        fail('');
+        const empty = Object.entries({ password, confirm })
+            .filter(([, v]) => !v.trim())
+            .map(([k]) => k);
+        if (empty.length) return fail('Fill in every field.', empty);
+        if (password !== confirm)
+            return fail('Passwords do not match', ['confirm']);
+        if (password.length < 8)
+            return fail('Password must be at least 8 characters long', [
+                'password',
+            ]);
+        setBusy(true);
+        try {
+            const response = await fetch(`${BASE_URL}/v1/auth/password/reset`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    email: reset?.email,
+                    token: reset?.token,
+                    new_password: password,
+                }),
+            });
+            if (response.ok) go('reset-done');
+            else if (response.status === 400)
+                fail(
+                    'This reset link is invalid or has expired. Please request a new one.',
+                    [],
+                    {
+                        label: 'Request a new link',
+                        to: 'forgot',
+                    }
+                );
+            else fail('Something went wrong. Please try again.');
+        } catch (err) {
+            console.error('Password reset error:', err);
+            fail('Something went wrong. Please try again.');
+        } finally {
+            setPassword('');
+            setConfirm('');
+            setBusy(false);
+        }
+    };
+
+    const field = (
+        id: string,
+        label: string,
+        value: string,
+        set: (v: string) => void,
+        type: string,
+        hint?: string
+    ) => (
         <div className={styles.field}>
             <label htmlFor={`mi-${id}`}>
                 {label}
@@ -170,11 +278,18 @@ export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, 
                 type={type}
                 value={value}
                 placeholder={type === 'email' ? 'you@example.com' : undefined}
-                autoComplete={type === 'email' ? 'email' : view === 'sign-in' ? 'current-password' : 'new-password'}
+                autoComplete={
+                    type === 'email'
+                        ? 'email'
+                        : view === 'sign-in'
+                          ? 'current-password'
+                          : 'new-password'
+                }
                 aria-invalid={invalid.includes(id) ? true : undefined}
                 onChange={(e) => {
                     set(e.target.value);
-                    if (invalid.includes(id)) setInvalid((v) => v.filter((x) => x !== id));
+                    if (invalid.includes(id))
+                        setInvalid((v) => v.filter((x) => x !== id));
                 }}
             />
         </div>
@@ -182,12 +297,28 @@ export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, 
 
     const msg = error ? (
         <p className={styles.msg} role="alert">
-            {error}
+            <span>
+                {error}
+                {errorLink && (
+                    <>
+                        {' '}
+                        <button
+                            type="button"
+                            className={styles.tlink}
+                            onClick={() => go(errorLink.to)}
+                        >
+                            {errorLink.label}
+                        </button>
+                    </>
+                )}
+            </span>
         </p>
     ) : null;
 
     return (
-        <div className={`${styles.screen}${overlay ? ` ${styles.overlay}` : ''}`}>
+        <div
+            className={`${styles.screen}${overlay ? ` ${styles.overlay}` : ''}`}
+        >
             <div className={styles.bg} aria-hidden>
                 <canvas ref={bg} />
             </div>
@@ -199,7 +330,11 @@ export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, 
                         </Link>
                     </div>
                     {onClose && (
-                        <button type="button" className={styles.close} onClick={onClose}>
+                        <button
+                            type="button"
+                            className={styles.close}
+                            onClick={onClose}
+                        >
                             Close
                         </button>
                     )}
@@ -212,32 +347,77 @@ export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, 
                                 <h1 ref={heading} tabIndex={-1} id="mi-h">
                                     {TITLES[view]}
                                 </h1>
+                                {view === 'reset' && reset?.email && (
+                                    <p>
+                                        For <b>{reset.email}</b>
+                                    </p>
+                                )}
                             </div>
                         </div>
                         <div className={styles.work}>
-                            <section className={styles.tile} aria-labelledby="mi-h">
-                                {(view === 'sign-in' || view === 'sign-up') && allowSignUp && (
-                                    <div className={styles.seg} role="group" aria-label="Account">
-                                        <button type="button" aria-pressed={view === 'sign-in'} onClick={() => go('sign-in')}>
-                                            Sign in
-                                        </button>
-                                        <button type="button" aria-pressed={view === 'sign-up'} onClick={() => go('sign-up')}>
-                                            Sign up
-                                        </button>
-                                    </div>
-                                )}
+                            <section
+                                className={styles.tile}
+                                aria-labelledby="mi-h"
+                            >
+                                {(view === 'sign-in' || view === 'sign-up') &&
+                                    allowSignUp && (
+                                        <div
+                                            className={styles.seg}
+                                            role="group"
+                                            aria-label="Account"
+                                        >
+                                            <button
+                                                type="button"
+                                                aria-pressed={
+                                                    view === 'sign-in'
+                                                }
+                                                onClick={() => go('sign-in')}
+                                            >
+                                                Sign in
+                                            </button>
+                                            <button
+                                                type="button"
+                                                aria-pressed={
+                                                    view === 'sign-up'
+                                                }
+                                                onClick={() => go('sign-up')}
+                                            >
+                                                Sign up
+                                            </button>
+                                        </div>
+                                    )}
 
                                 {view === 'sign-in' && (
                                     <form onSubmit={submitSignIn} noValidate>
-                                        {field('email', 'Email', email, setEmail, 'email')}
-                                        {field('password', 'Password', password, setPassword, 'password')}
+                                        {field(
+                                            'email',
+                                            'Email',
+                                            email,
+                                            setEmail,
+                                            'email'
+                                        )}
+                                        {field(
+                                            'password',
+                                            'Password',
+                                            password,
+                                            setPassword,
+                                            'password'
+                                        )}
                                         <div className={styles.rowLink}>
-                                            <button type="button" className={styles.tlink} onClick={() => go('forgot')}>
+                                            <button
+                                                type="button"
+                                                className={styles.tlink}
+                                                onClick={() => go('forgot')}
+                                            >
                                                 Forgot your password?
                                             </button>
                                         </div>
                                         {msg}
-                                        <button className={`${styles.pill} ${styles.solid} ${styles.wide}`} type="submit" disabled={busy}>
+                                        <button
+                                            className={`${styles.pill} ${styles.solid} ${styles.wide}`}
+                                            type="submit"
+                                            disabled={busy}
+                                        >
                                             {busy ? 'Signing in…' : 'Sign in'}
                                         </button>
                                     </form>
@@ -245,11 +425,34 @@ export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, 
 
                                 {view === 'sign-up' && (
                                     <form onSubmit={submitSignUp} noValidate>
-                                        {field('email', 'Email', email, setEmail, 'email')}
-                                        {field('password', 'Password', password, setPassword, 'password', '8+ characters')}
-                                        {field('confirm', 'Confirm password', confirm, setConfirm, 'password')}
+                                        {field(
+                                            'email',
+                                            'Email',
+                                            email,
+                                            setEmail,
+                                            'email'
+                                        )}
+                                        {field(
+                                            'password',
+                                            'Password',
+                                            password,
+                                            setPassword,
+                                            'password',
+                                            '8+ characters'
+                                        )}
+                                        {field(
+                                            'confirm',
+                                            'Confirm password',
+                                            confirm,
+                                            setConfirm,
+                                            'password'
+                                        )}
                                         {msg}
-                                        <button className={`${styles.pill} ${styles.solid} ${styles.wide}`} type="submit" disabled={busy}>
+                                        <button
+                                            className={`${styles.pill} ${styles.solid} ${styles.wide}`}
+                                            type="submit"
+                                            disabled={busy}
+                                        >
                                             {busy ? 'Signing up…' : 'Sign up'}
                                         </button>
                                     </form>
@@ -257,29 +460,142 @@ export default function MirrorSignIn({ onSignedIn, onClose, allowSignUp = true, 
 
                                 {view === 'forgot' && (
                                     <form onSubmit={submitForgot} noValidate>
-                                        {field('email', 'Email', email, setEmail, 'email')}
+                                        {field(
+                                            'email',
+                                            'Email',
+                                            email,
+                                            setEmail,
+                                            'email'
+                                        )}
                                         {msg}
-                                        <button className={`${styles.pill} ${styles.solid} ${styles.wide}`} type="submit" disabled={busy}>
-                                            {busy ? 'Sending…' : 'Send reset link'}
+                                        <button
+                                            className={`${styles.pill} ${styles.solid} ${styles.wide}`}
+                                            type="submit"
+                                            disabled={busy}
+                                        >
+                                            {busy
+                                                ? 'Sending…'
+                                                : 'Send reset link'}
                                         </button>
-                                        <button type="button" className={`${styles.tlink} ${styles.back}`} onClick={() => go('sign-in')}>
+                                        <button
+                                            type="button"
+                                            className={`${styles.tlink} ${styles.back}`}
+                                            onClick={() => go('sign-in')}
+                                        >
                                             Back to sign in
                                         </button>
                                     </form>
                                 )}
 
-                                {view === 'forgot-sent' && (
+                                {view === 'reset' && (
+                                    <form onSubmit={submitReset} noValidate>
+                                        {field(
+                                            'password',
+                                            'New password',
+                                            password,
+                                            setPassword,
+                                            'password',
+                                            '8+ characters'
+                                        )}
+                                        {field(
+                                            'confirm',
+                                            'Confirm new password',
+                                            confirm,
+                                            setConfirm,
+                                            'password'
+                                        )}
+                                        {msg}
+                                        <button
+                                            className={`${styles.pill} ${styles.solid} ${styles.wide}`}
+                                            type="submit"
+                                            disabled={busy}
+                                        >
+                                            {busy
+                                                ? 'Resetting…'
+                                                : 'Reset password'}
+                                        </button>
+                                    </form>
+                                )}
+
+                                {view === 'reset-done' && (
                                     <div className={styles.done} role="status">
                                         <span className={styles.tick}>
-                                            <svg width="22" height="22" viewBox="0 0 12 12" aria-hidden>
-                                                <path d="M2 6.4 L4.8 9 L10 3" stroke="#000" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+                                            <svg
+                                                width="22"
+                                                height="22"
+                                                viewBox="0 0 12 12"
+                                                aria-hidden
+                                            >
+                                                <path
+                                                    d="M2 6.4 L4.8 9 L10 3"
+                                                    stroke="#000"
+                                                    strokeWidth="1.6"
+                                                    fill="none"
+                                                    strokeLinecap="round"
+                                                    strokeLinejoin="round"
+                                                />
                                             </svg>
                                         </span>
                                         <p>
-                                            If your email is registered, you will receive a password reset link shortly. The link
-                                            expires in 1 hour.
+                                            Your password has been reset. You
+                                            can now sign in with your new
+                                            password.
                                         </p>
-                                        <button type="button" className={styles.tlink} onClick={() => go('sign-in')}>
+                                        <button
+                                            type="button"
+                                            className={`${styles.pill} ${styles.solid}`}
+                                            onClick={() => go('sign-in')}
+                                        >
+                                            Go to sign in
+                                        </button>
+                                    </div>
+                                )}
+
+                                {view === 'reset-broken' && (
+                                    <div className={styles.done} role="status">
+                                        <p className={styles.msg}>
+                                            This reset link is invalid or
+                                            incomplete.
+                                        </p>
+                                        <button
+                                            type="button"
+                                            className={`${styles.pill} ${styles.solid}`}
+                                            onClick={() => go('forgot')}
+                                        >
+                                            Request a new reset link
+                                        </button>
+                                    </div>
+                                )}
+
+                                {view === 'forgot-sent' && (
+                                    <div className={styles.done} role="status">
+                                        <span className={styles.tick}>
+                                            <svg
+                                                width="22"
+                                                height="22"
+                                                viewBox="0 0 12 12"
+                                                aria-hidden
+                                            >
+                                                <path
+                                                    d="M2 6.4 L4.8 9 L10 3"
+                                                    stroke="#000"
+                                                    strokeWidth="1.6"
+                                                    fill="none"
+                                                    strokeLinecap="round"
+                                                    strokeLinejoin="round"
+                                                />
+                                            </svg>
+                                        </span>
+                                        <p>
+                                            If your email is registered, you
+                                            will receive a password reset link
+                                            shortly. The link expires in 1 hour.
+                                        </p>
+                                        <button
+                                            type="button"
+                                            className={styles.tlink}
+                                            onClick={() => go('sign-in')}
+                                        >
                                             Back to sign in
                                         </button>
                                     </div>

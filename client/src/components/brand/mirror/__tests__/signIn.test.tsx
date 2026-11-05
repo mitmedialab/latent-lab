@@ -39,4 +39,19 @@ describe('Mirror sign in', () => {
         expect(screen.getByRole('heading', { level: 1, name: 'Forgot your password?' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Send reset link' })).toBeInTheDocument();
     });
+
+    it('opens the reset view from an emailed link, and says when the link is broken', () => {
+        const { unmount } = render(<MirrorSignIn onSignedIn={() => {}} reset={{ email: 'a@b.co', token: 't' }} />);
+        expect(screen.getByRole('heading', { level: 1, name: 'Choose a new password.' })).toBeInTheDocument();
+        expect(screen.getByText('a@b.co')).toBeInTheDocument();
+        fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: 'longenough' } });
+        fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'other' } });
+        fireEvent.submit(screen.getByLabelText('Confirm new password').closest('form')!);
+        expect(screen.getByRole('alert')).toHaveTextContent('Passwords do not match');
+        unmount();
+
+        render(<MirrorSignIn onSignedIn={() => {}} reset={{ email: '', token: '' }} />);
+        expect(screen.getByText('This reset link is invalid or incomplete.')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Request a new reset link' })).toBeInTheDocument();
+    });
 });

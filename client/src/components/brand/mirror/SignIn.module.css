@@ -189,6 +189,20 @@
 .lead h1:focus {
     outline: none;
 }
+.lead p {
+    margin: 0;
+    color: var(--am-ink-dim);
+    max-width: 36ch;
+    overflow-wrap: anywhere;
+    font-size: var(--t-lead);
+    line-height: var(--l-lead);
+    letter-spacing: var(--k-lead);
+    font-weight: var(--w-read);
+}
+.lead p b {
+    color: var(--am-ink);
+    font-weight: 500;
+}
 @media (max-width: 900px) {
     .stage {
         grid-template-columns: minmax(0, 1fr);
@@ -372,6 +386,13 @@
     font-size: 12px;
     flex: none;
     margin-top: 1px;
+}
+.msg .tlink {
+    color: var(--am-ink) !important;
+    text-decoration-color: var(--am-ink-dim);
+    font-size: var(--t-body);
+    line-height: var(--l-body);
+    font-weight: var(--w-text);
 }
 .done {
     display: grid;
