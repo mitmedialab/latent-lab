@@ -4751,18 +4751,18 @@ const alignedAxesLayers = useMemo(() => {
     // on the whole hover info rebuilt them on every pointer move.
     const hoveredTopicText: string | undefined = hoveredObject?.object?.text;
 
-    // Algorithmic Mirror (ADR-074): cluster phrases are the handoff's
-    // Instrument Sans 500 with a dark stroke in the deep indigo. deck.gl
+    // Algorithmic Mirror (ADR-074): cluster phrases are Geist at the text
+    // weight (545) with a black stroke (mirror-design/). deck.gl
     // rasterises its glyph atlas on a 2D canvas, so the label layers start on
     // Helvetica and switch once the brand face has loaded (the fontFamily
     // change rebuilds the atlas exactly once). Every other brand keeps
     // Helvetica and the theme-inverse stroke it had.
     const isMirrorBrand = ACTIVE_BRAND.slug === 'mirror';
-    const mirrorLabelFontReady = useFontReady(isMirrorBrand ? "500 14px 'Instrument Sans'" : null);
-    const labelFontFamily = isMirrorBrand && mirrorLabelFontReady ? "'Instrument Sans', Helvetica, sans-serif" : 'Helvetica';
-    const labelFontWeight: number | string = isMirrorBrand && mirrorLabelFontReady ? 500 : 'normal';
+    const mirrorLabelFontReady = useFontReady(isMirrorBrand ? "545 14px 'Geist'" : null);
+    const labelFontFamily = isMirrorBrand && mirrorLabelFontReady ? "'Geist', Helvetica, sans-serif" : 'Helvetica';
+    const labelFontWeight: number | string = isMirrorBrand && mirrorLabelFontReady ? 545 : 'normal';
     const labelOutlineColor = useMemo<[number, number, number, number]>(
-        () => (isMirrorBrand ? [16, 13, 36, 255] : theme === 'dark' ? [0, 0, 0, 255] : [255, 255, 255, 255]),
+        () => (isMirrorBrand ? [0, 0, 0, 255] : theme === 'dark' ? [0, 0, 0, 255] : [255, 255, 255, 255]),
         [isMirrorBrand, theme]
     );
 
@@ -5128,7 +5128,7 @@ const alignedAxesLayers = useMemo(() => {
     // handoff's 0.7px strokes (0.8 is the thinnest a WebGL line reliably
     // draws) at opacity 0.14 + i·0.022, one width throughout.
     const terrainInk: [number, number, number] | null =
-        ACTIVE_BRAND.slug === 'filescape' ? [15, 39, 64] : isMirrorBrand ? [236, 235, 243] : null;
+        ACTIVE_BRAND.slug === 'filescape' ? [15, 39, 64] : isMirrorBrand ? [242, 242, 242] : null;
     const terrainOpacityStep = isMirrorBrand ? 0.022 : 0.02;
     const terrainContours = terrainInk !== null;
     const contourLayer = useMemo(() => {

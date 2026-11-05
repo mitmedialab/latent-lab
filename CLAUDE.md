@@ -864,18 +864,17 @@ rather than floating over it, so tile text can never run under them.
 
 ### Home screen look, and deleting several datasets at once
 
-**On the Mirror build the home screen wears the Mirror landing** (ADR-074
-addendum): one block at the end of `Home.module.css` under
-`:global(html[data-brand='mirror'])` re-points the `--home-*` tokens onto
-the landing's `--am-*` set (Instrument Sans / JetBrains Mono / Instrument
-Serif, fog hairlines, violet accent, glass tiles, 10px radii), and
-`HomeApp` gates four branches on `ACTIVE_BRAND.slug === 'mirror'`: the
-landing's `Atmosphere` pinned behind the grid, the wordmark as the serif
-headline with its italic violet word, the upload tile's eyebrow from the
-per-brand `UPLOAD_EYEBROW` table (`youtube · tiktok · netflix`) with the
-landing's "Upload your data →" call to action, and the landing's base band
-(reads exports from · platform glyphs · non-affiliation line) fixed at the
-foot. Tile glows take the aurora palette. The about sheet on Mirror is its
+**On the Mirror build the home screen is its own screen** (ADR-074
+addendum, after `mirror-design/mirror-home.html`): `HomeApp` returns
+`components/brand/mirror/Home.tsx` when `ACTIVE_BRAND.slug === 'mirror'`
+and hands it the same list, polling, progress and handlers (presentation
+only). Glass tiles per mirror (a seeded sample-map preview, not the
+dataset's points; inline rename; the video count; Open / Delete with the
+confirm inside the tile), building and failed states, and a privacy foot
+with "Delete all my data" (inline confirm, the same sequential DELETE as the
+bulk delete). The single and bulk deletes are split into a confirm step
+and `runDeleteDataset` / `runBulkDelete` so Mirror can confirm inline. The
+about sheet on Mirror is its
 own story in the landing's words (`lib/brand/mirror/about.ts`: what it
 is, the five stages, the three exports, privacy, links, the TMDB notice +
 disclaimer). Platform and filescape render byte-identically;
@@ -1341,17 +1340,18 @@ and its "Explore the map" vanished on laptops). Use `height: 100dvh` with
 `mirror/Upload.module.css` does; `brand/*/__tests__` pin both.
 
 **Mirror map chrome.** The map view on a Mirror build carries the same
-indigo/glass system as its landing and upload screens, restyle only — every
+Nothing-style system as its landing and upload screens, restyle only — every
 tool, panel and control is the engine's own. Each map panel's Mirror look
 lives in that panel's CSS module under `:global(html[data-brand='mirror'])`
 (CSS-module class names are hashed, so a global sheet could only reach them
 through data-* hooks; the colocated block cannot drift), while
 `styles/brands/mirror-map.css` keeps only what has no module: the canvas
 ground, the deck.gl and MUI tooltips, focus rings, scrollbars. Rules:
-glass panels (`--am-panel` + blur 10px, fog-1 hairline, 9px radius, no
-shadows), mono eyebrows for labels, Instrument Sans for body, the serif
-only for the cluster phrase, glows only on status dots and the time
-handle, accents never filling a surface. The brand-gated React branches
+frosted glass panels (`--am-panel` + `--am-blur`, a 1px
+rgba(255,255,255,.07) edge, `--r-m` radius, controls `--r-s` or pills, no
+shadows), Geist Mono labels at the label role, Geist for body, Gridular
+(`--am-serif`) only for the cluster phrase and big numbers, colour only for
+the three platforms (the accent is ink). The brand-gated React branches
 (`ACTIVE_BRAND.slug === 'mirror'`, platform/filescape byte-identical):
 the top nav crumb `Algorithmic Mirror / <name>` + mono `N videos · mar
 2019 → sep 2026` (`lib/brand/mirror/format.ts` strips the server's
@@ -1360,8 +1360,8 @@ the legend's "Platform" option, `dot colour = platform` caption, neutral
 platform markers (plain ink shapes — never the platforms' logos or
 colours), glowing swatches (`--dot`) and the non-affiliation line
 (`PLATFORM_DISCLAIMER`, also on the landing and the upload screen); the loading veil's serif wordmark
-and tagline; cluster labels lowercase in Instrument Sans 500 with a
-bg-deep stroke, switched in once `useFontReady` sees the face (deck.gl
+and tagline; cluster labels lowercase in Geist 545 with a black
+stroke, switched in once `useFontReady` sees the face (deck.gl
 rasterises its atlas on a canvas, so a late font never reaches the map
 otherwise); density contours as ink hairlines (0.14 + i·0.022). The
 config store opens Mirror on `colorByField = 'group'` (the merge writes
@@ -1370,6 +1370,28 @@ the platform into `group`, so that IS "dot colour = platform");
 summary panel. Tests: `components/brand/mirror/__tests__/mapChrome.test.tsx`
 (registry mocked to Mirror) and `components/brand/__tests__/platformChrome.test.tsx`
 (the default build, unchanged copy and defaults).
+
+
+**Mirror design system (Nothing-style, `mirror-design/` mocks).**
+`styles/brands/mirror.css` holds it: pure black, frosted-glass widgets
+(`--am-panel` rgba(28,28,28,.6), `--am-blur` blur(18px) saturate(1.2),
+`--am-edge` inner 1px), platforms YouTube `#FF3E8E` / TikTok `#6FE09A` /
+Netflix `#FFD23F` (`--am-signal` `#E5262E` only for sensitive
+inferences), the legacy `--am-*` names re-pointed (`--am-violet` is ink),
+the v2 type roles (`--t-*`, `--l-*`, `--k-*`, `--w-text: 545`,
+`--w-read: 430`) and radius `--r-l/m/s` (34/22/12px). Fonts: Gridular
+(`--am-serif`, headlines and numbers, no italic) is self-hosted at
+`public/brand/mirror/fonts/Gridular-Regular.woff2` — Gridular by Mark
+Bloom, CoType Foundry, CC BY-ND 4.0: never modify or subset the file, and
+keep the credit line at the foot of the landing; Geist / Geist Mono come
+from the registry's `fontsHref`. Screens: `brand/mirror/Landing.tsx`
+(canvases in `landingCanvas.ts`, sample data in
+`lib/brand/mirror/landingData.ts`), `Upload.tsx`, `Home.tsx`, `SignIn.tsx`
+(rendered by `/login` and by `LoginModal` on Mirror), `Process.tsx`
+(rendered by `/upload-progress`). Every page puts the wordmark header and
+the h1 in the same place. The app's global `button:hover` fill out-ranks a
+single module class, so Mirror modules set hover background and colour
+explicitly.
 
 ### Local vs Cloud Deployments
 
