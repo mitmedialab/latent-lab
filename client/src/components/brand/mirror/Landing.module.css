@@ -11,7 +11,9 @@
     overflow-y: auto;
     overflow-x: hidden;
     box-sizing: border-box;
-    padding-bottom: 48px;
+    /* the mock keeps the browser's default 8px body margin around everything
+       but the pinned Research screen, which runs edge to edge */
+    padding: 8px 8px 56px;
     background: var(--am-wallpaper);
     background-attachment: fixed;
     color: var(--am-ink);
@@ -22,6 +24,14 @@
     --nav-h: 68px;
     --gl: max(16px, env(safe-area-inset-left, 0px));
     --gr: max(16px, env(safe-area-inset-right, 0px));
+}
+/* the scrollbar overlays the page like the mock's document scrollbar,
+   so it never narrows the layout */
+.page {
+    scrollbar-width: none;
+}
+:global(html[data-brand='mirror']) .page::-webkit-scrollbar {
+    display: none;
 }
 .page *,
 .page *::before,
@@ -53,7 +63,7 @@
     gap: 10px;
     font-family: var(--am-mono);
     font-size: 15px;
-    font-weight: 450;
+    font-weight: var(--w-text);
     letter-spacing: 0.08em;
     text-transform: uppercase;
     border-radius: var(--r-pill);
@@ -187,6 +197,7 @@
 }
 .tag {
     margin: 0;
+    color: var(--am-ink-dim);
     max-width: 28ch;
     text-wrap: balance;
     font-size: var(--t-statement);
@@ -209,9 +220,6 @@
     flex-wrap: wrap;
 }
 @media (max-width: 520px) {
-    .h1 {
-        font-size: 11.5vw;
-    }
     .brand {
         font-size: 18px;
     }
@@ -236,7 +244,7 @@
 
 .main {
     max-width: 1212px;
-    margin: 0 auto;
+    margin: 16px auto 0;
     padding-left: var(--gl);
     padding-right: var(--gr);
     display: grid;
@@ -266,7 +274,7 @@
 .pin {
     position: relative;
     height: calc(12 * 70vh + 100vh);
-    width: 100%;
+    margin-inline: -8px;
 }
 .pinIn {
     position: sticky;

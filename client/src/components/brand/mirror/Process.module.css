@@ -21,12 +21,21 @@
     padding-left: var(--gl);
     padding-right: var(--gr);
 }
+/* the scrollbar overlays the page like the mock's document scrollbar,
+   so it never narrows the layout */
+.screen {
+    scrollbar-width: none;
+}
+:global(html[data-brand='mirror']) .screen::-webkit-scrollbar {
+    display: none;
+}
 .screen *,
 .screen *::before,
 .screen *::after {
     box-sizing: border-box;
 }
-.screen button {
+/* low specificity, like the mock's bare `button` rule, so classes win */
+:where(.screen) button {
     font: inherit;
     color: inherit;
 }
@@ -73,7 +82,7 @@
     gap: 10px;
     font-family: var(--am-mono) !important;
     font-size: 15px;
-    font-weight: 450;
+    font-weight: var(--w-text);
     letter-spacing: 0.08em;
     text-transform: uppercase;
     border-radius: var(--r-pill);

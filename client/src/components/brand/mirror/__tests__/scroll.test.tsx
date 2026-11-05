@@ -15,19 +15,14 @@ function rule(file: string, name: string): string {
 // The app shell keeps `body { overflow: hidden }` (globals.css) for the
 // full-screen map, so a screen that grows past the viewport is clipped with
 // no way to scroll — on a laptop that cut the upload footer (and its
-// "Explore the map") off the bottom.
+// "Explore" button) off the bottom. Each screen therefore scrolls itself.
 describe('mirror screens fit the viewport', () => {
-    it('upload pins header and footer and scrolls the middle', () => {
+    it('upload is its own scroll container, footer right under the content', () => {
         const screenRule = rule('Upload.module.css', 'screen');
         expect(screenRule).toMatch(/\n\s*height:\s*100vh;/);
-        expect(screenRule).toMatch(/overflow:\s*hidden;/);
+        expect(screenRule).toMatch(/overflow-y:\s*auto;/);
         expect(screenRule).not.toMatch(/min-height/);
-
-        const grid = rule('Upload.module.css', 'grid');
-        expect(grid).toMatch(/overflow-y:\s*auto;/);
-        expect(grid).toMatch(/min-height:\s*0;/);
-        expect(rule('Upload.module.css', 'top')).toMatch(/flex:\s*none;/);
-        expect(rule('Upload.module.css', 'foot')).toMatch(/flex:\s*none;/);
+        expect(screenRule).toMatch(/box-sizing:\s*border-box;/);
     });
 
     it('landing is its own scroll container', () => {

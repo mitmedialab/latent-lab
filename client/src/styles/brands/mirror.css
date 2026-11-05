@@ -254,7 +254,7 @@ html[data-brand='mirror'] .am-pill {
     border-radius: var(--r-pill);
     font-family: var(--am-mono);
     font-size: 13px;
-    font-weight: 450;
+    font-weight: var(--w-text);
     letter-spacing: 0.09em;
     text-transform: uppercase;
     text-decoration: none;
