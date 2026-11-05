@@ -10,9 +10,7 @@ import LogoWhite from '@/assets/ll_logo_white.png';
 import styles from '@/styles/Home.module.css';
 import { ACTIVE_BRAND, type BrandSlug } from '@/lib/brand/registry';
 import BrandLogo from '@/components/brand/BrandLogo';
-import Atmosphere from '@/components/brand/mirror/Atmosphere';
-import PlatformGlyph from '@/components/brand/mirror/PlatformGlyph';
-import { PLATFORMS, PLATFORM_DISCLAIMER, PLATFORM_KEYS } from '@/lib/brand/mirror/cloud';
+import MirrorHome from '@/components/brand/mirror/Home';
 
 import InfoModal from '@/components/InfoModal';
 import GuideModal from '@/components/GuideModal';
@@ -391,6 +389,13 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
             return;
         }
 
+        await runDeleteDataset(datasetId, datasetName, isBusy);
+    };
+
+    // The delete itself, once confirmed. The Mirror home confirms inside
+    // the tile instead of a browser dialog and calls this directly.
+    const runDeleteDataset = async (datasetId: number, datasetName: string, isBusy: boolean) => {
+        if (deletingStatus) return;
         try {
             setDeletingError(null);
             setDeletingStatus(
@@ -445,7 +450,13 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
         );
         if (targets.length === 0) return;
         if (!confirm(bulkDeleteConfirmMessage(targets))) return;
+        await runBulkDelete(targets);
+    };
 
+    // The batch itself, once confirmed (the Mirror home's "Delete all my
+    // data" confirms inline and calls this with every mirror it owns).
+    const runBulkDelete = async (targets: Dataset[]) => {
+        if (deletingStatus || targets.length === 0) return;
         setDeletingError(null);
         const outcome = await deleteDatasetsSequentially(
             targets,
@@ -662,17 +673,6 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
         // Dark: deep indigo / violet glows sinking into near-black, the way
         // the landing's space tiles read. Light: the same glows as pale
         // washes on warm paper.
-        if (ACTIVE_BRAND.slug === 'mirror') {
-            // The landing's aurora: one violet glow, one cyan, a second
-            // violet, over the deep indigo — translucent, so the backdrop
-            // shows through the tile.
-            return [
-                `radial-gradient(ellipse ${r1}% ${r1 + 15}% at ${x1}% ${y1}%, hsla(${285 + (s1 % 25)}, 70%, 60%, 0.28) 0%, transparent 100%)`,
-                `radial-gradient(ellipse ${r2 + 10}% ${r2}% at ${x2}% ${y2}%, hsla(${215 + (s2 % 25)}, 80%, 62%, 0.16) 0%, transparent 100%)`,
-                `radial-gradient(ellipse ${r3}% ${r3 + 20}% at ${x3}% ${y3}%, hsla(${270 + (s3 % 25)}, 60%, 50%, 0.22) 0%, transparent 100%)`,
-                'linear-gradient(135deg, rgba(27, 20, 56, 0.86) 0%, rgba(17, 13, 40, 0.9) 55%, rgba(12, 9, 30, 0.94) 100%)',
-            ].join(', ');
-        }
         const l1 = isLight ? 78 : 30;
         const l2 = isLight ? 72 : 22;
         const l3 = isLight ? 82 : 34;
@@ -758,15 +758,65 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
     // the serif wordmark with its italic violet word, the platform band.
     // Every other brand renders byte-identically to before.
     const isMirror = ACTIVE_BRAND.slug === 'mirror';
-    const [brandFirstWord, ...brandRestWords] = ACTIVE_BRAND.displayName.split(' ');
+
+    if (isMirror) {
+        // Algorithmic Mirror has its own home screen (mirror-design/
+        // mirror-home.html): same list, polling and requests, its own
+        // tiles. Platform and filescape render the grid below unchanged.
+        return (
+            <MirrorHome
+                datasets={filteredAndSortedDatasets}
+                isLoading={isLoading}
+                backendReady={backendReady}
+                backendCheckStatus={backendCheckStatus}
+                busyStatus={deletingStatus}
+                error={deletingError}
+                onDismissError={() => setDeletingError(null)}
+                userLoggedIn={userLoggedIn}
+                isTenantUser={isTenantUser}
+                tenantSlug={tenantSlug}
+                isOwner={(d) => d.owner_id === userID || d.email === userEmail}
+                progress={datasetProgress}
+                onOpen={(d) => {
+                    if (backendReady) router.push(`/${d.slug}`);
+                }}
+                onNew={() => {
+                    if (!backendReady) return;
+                    if (userLoggedIn) router.push('/upload');
+                    else setLoginModalTriggered(true);
+                }}
+                onSignIn={() => setLoginModalTriggered(true)}
+                onSignOut={handleLogout}
+                onGuide={() => setGuideOpen(true)}
+                onAbout={() => setInfoModalTriggered(true)}
+                onSettings={() => setSettingsModalOpen(true)}
+                onRename={(d, next) => handleRenameDataset(d.id, d.name, next)}
+                onDelete={(d) =>
+                    runDeleteDataset(
+                        d.id,
+                        d.name,
+                        d.status === 'processing' || d.status === 'pending' || d.status === 'updating',
+                    )
+                }
+                onDeleteAll={runBulkDelete}
+            >
+                {infoModalTriggered && <InfoModal setInfoTriggerd={setInfoModalTriggered} />}
+                {guideOpen && <GuideModal onClose={() => setGuideOpen(false)} showUploading={!isTenantUser} />}
+                {loginModalTriggered && (
+                    <LoginModal
+                        handleCloseClick={() => setLoginModalTriggered(false)}
+                        setLoginModalTriggered={setLoginModalTriggered}
+                        homePageLogin={true}
+                        datasetID={null}
+                    />
+                )}
+                {settingsModalOpen && <AISettingsModal onClose={() => setSettingsModalOpen(false)} />}
+            </MirrorHome>
+        );
+    }
 
     return (
         <div className={styles.container}>
-            {isMirror && (
-                <div className={styles.mirrorAtmosphere} aria-hidden="true">
-                    <Atmosphere seed={5} intensity={0.8} />
-                </div>
-            )}
             {!backendReady && (
                 <div className={styles.backendCheckOverlay}>
                     <div className={styles.backendCheckSpinner}></div>
@@ -825,13 +875,7 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                     {/* The wordmark, lowercase, one line — on Mirror the
                         landing's serif with its italic violet word. */}
                     <div className={styles.headerBrandLine}>
-                        {isMirror && brandRestWords.length > 0 ? (
-                            <>
-                                {brandFirstWord} <em>{brandRestWords.join(' ')}</em>
-                            </>
-                        ) : (
-                            ACTIVE_BRAND.displayName
-                        )}
+                        {ACTIVE_BRAND.displayName}
                     </div>
                 </div>
                 {showBulkControls && (
@@ -952,26 +996,9 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                         style={{ cursor: backendReady ? 'pointer' : 'not-allowed', opacity: backendReady ? 1 : 0.5 }}
                     >
                         <span className={styles.actionEyebrow}>{UPLOAD_EYEBROW[ACTIVE_BRAND.slug]}</span>
-                        {isMirror ? (
-                            // The landing's call to action, word for word.
-                            <span className={`${styles.actionLabel} ${styles.actionCta}`}>
-                                Upload your data
-                                <svg width="15" height="9" viewBox="0 0 15 9" aria-hidden="true">
-                                    <path
-                                        d="M1 4.5 H13 M9.5 1 L13 4.5 L9.5 8"
-                                        stroke="currentColor"
-                                        strokeWidth="1.5"
-                                        fill="none"
-                                        strokeLinecap="round"
-                                        strokeLinejoin="round"
-                                    />
-                                </svg>
-                            </span>
-                        ) : (
-                            <span className={styles.actionLabel}>
-                                UPLOAD <span className={styles.actionPlus}>+</span>
-                            </span>
-                        )}
+                        <span className={styles.actionLabel}>
+                            UPLOAD <span className={styles.actionPlus}>+</span>
+                        </span>
                     </div>
                     <div
                         className={`${styles.tile} ${styles.uploadTile}`}
@@ -1171,24 +1198,6 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                         </div>
                     );
                 })
-            )}
-            {isMirror && (
-                // The landing's base band: which exports the product reads,
-                // and the non-affiliation line.
-                <footer className={styles.mirrorBand}>
-                    <div className={styles.mirrorBandLeft}>
-                        <span className={styles.mirrorBandLabel}>reads exports from</span>
-                        <div className={styles.mirrorPlatforms}>
-                            {PLATFORM_KEYS.map((k) => (
-                                <span key={k} className={styles.mirrorPlatform}>
-                                    <PlatformGlyph id={k} size={18} />
-                                    {PLATFORMS[k].name}
-                                </span>
-                            ))}
-                        </div>
-                    </div>
-                    <span className={styles.mirrorDisclaimer}>{PLATFORM_DISCLAIMER}</span>
-                </footer>
             )}
             {infoModalTriggered && <InfoModal setInfoTriggerd={setInfoModalTriggered} />}
             {guideOpen && (

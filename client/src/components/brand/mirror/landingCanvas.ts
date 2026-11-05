@@ -657,3 +657,104 @@ export function startResearchStage(st: HTMLCanvasElement, getStep: () => number)
         cancelAnimationFrame(raf);
     };
 }
+
+/* ------------------------------------------------------------------ */
+/* Home: a small sample-map preview per mirror tile.                   */
+/* ------------------------------------------------------------------ */
+
+const PREVIEWS = new Map<number, ReturnType<typeof makeMap>>();
+
+/**
+ * Draws the landing's sample-map look into a tile preview, seeded by the
+ * dataset id so each tile keeps its own picture. It is an illustration of
+ * a mirror, not the dataset's own map (the list API carries no points), so
+ * it carries no cluster names. `grow` < 1 draws a mirror still building;
+ * null draws the empty dot grid (failed or no mirror).
+ */
+export function drawTilePreview(cv: HTMLCanvasElement, seed: number, grow: number | null) {
+    const r = cv.getBoundingClientRect(),
+        d = dpr();
+    if (!r.width || !r.height) return;
+    const W = r.width,
+        H = r.height;
+    cv.width = Math.round(W * d);
+    cv.height = Math.round(H * d);
+    const c = cv.getContext('2d');
+    if (!c) return;
+    c.setTransform(d, 0, 0, d, 0, 0);
+    c.clearRect(0, 0, W, H);
+    c.fillStyle = '#232323';
+    for (let y = 18; y < H; y += 18) for (let x = 18; x < W; x += 18) c.fillRect(x, y, 1.2, 1.2);
+    if (grow === null) return;
+    let SMp = PREVIEWS.get(seed);
+    if (!SMp) {
+        SMp = makeMap(97 + ((seed * 7919) % 2147483000), 0.45 + ((seed * 37) % 55) / 100);
+        PREVIEWS.set(seed, SMp);
+    }
+    const SMx = SMp;
+    const pad = { l: 20, r: 20, t: 20, b: 20 };
+    const rot = (seed % 7) * 0.9;
+    const ca = Math.cos(rot),
+        sa = Math.sin(rot);
+    const rx = (x: number, y: number) => x * ca - y * sa;
+    const ry = (x: number, y: number) => x * sa + y * ca;
+    const xs = SMx.pts.map((p) => rx(p.x, p.y)).sort((a, b) => a - b);
+    const ys = SMx.pts.map((p) => ry(p.x, p.y)).sort((a, b) => a - b);
+    const Q = (a: number[], f: number) => a[Math.floor(f * (a.length - 1))];
+    const B = { x0: Q(xs, 0.01), x1: Q(xs, 0.99), y0: Q(ys, 0.01), y1: Q(ys, 0.99) };
+    const sx = (x: number) => pad.l + ((x - B.x0) / (B.x1 - B.x0)) * (W - pad.l - pad.r);
+    const sy = (y: number) => pad.t + ((B.y1 - y) / (B.y1 - B.y0)) * (H - pad.t - pad.b);
+    if (grow >= 1) {
+        // the dotted density terrain, as on the landing
+        const step = 8,
+            nx = Math.ceil(W / step) + 1,
+            ny = Math.ceil(H / step) + 1,
+            f = new Float32Array(nx * ny),
+            bw = Math.min(W, H) * 0.05,
+            rr = Math.ceil((bw * 2.5) / step);
+        for (let k = 0; k < SMx.pts.length; k += 2) {
+            const p = SMx.pts[k],
+                px = sx(rx(p.x, p.y)),
+                py = sy(ry(p.x, p.y)),
+                cx = Math.round(px / step),
+                cy = Math.round(py / step);
+            for (let j = Math.max(0, cy - rr); j <= Math.min(ny - 1, cy + rr); j++)
+                for (let i = Math.max(0, cx - rr); i <= Math.min(nx - 1, cx + rr); i++) {
+                    const dx = i * step - px,
+                        dy = j * step - py;
+                    f[j * nx + i] += Math.exp(-(dx * dx + dy * dy) / (2 * bw * bw));
+                }
+        }
+        let mx = 0;
+        for (let i = 0; i < f.length; i++) mx = Math.max(mx, f[i]);
+        c.save();
+        c.globalAlpha = 0.85;
+        c.strokeStyle = 'rgba(255,255,255,.3)';
+        c.lineWidth = 1.2;
+        c.setLineDash([1.2, 4.4]);
+        c.lineCap = 'round';
+        const seg: Seg = (a, b) => {
+            c.moveTo(a[0], a[1]);
+            c.lineTo(b[0], b[1]);
+        };
+        for (const t of [0.03, 0.08, 0.16, 0.3, 0.5, 0.75]) {
+            const L = t * mx;
+            c.beginPath();
+            for (let j = 0; j < ny - 1; j++)
+                for (let i = 0; i < nx - 1; i++)
+                    cell(f[j * nx + i], f[j * nx + i + 1], f[(j + 1) * nx + i + 1], f[(j + 1) * nx + i], L, i * step, j * step, step, seg);
+            c.stroke();
+        }
+        c.restore();
+    }
+    const R = W < 420 ? 0.65 : 0.8;
+    c.globalAlpha = grow >= 1 ? 0.8 : 0.6;
+    for (let q = 0; q < 3; q++) {
+        c.fillStyle = PC[q];
+        for (const p of SMx.pts) {
+            if (p.p !== q || p.t > grow) continue;
+            c.fillRect(sx(rx(p.x, p.y)) - R, sy(ry(p.x, p.y)) - R, R * 2, R * 2);
+        }
+    }
+    c.globalAlpha = 1;
+}

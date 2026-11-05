@@ -135,9 +135,13 @@
 }
 .pill:hover:not(:disabled) {
     border-color: var(--am-ink-faint);
+    /* beat the app's global button:hover fill */
+    background: #000;
+    color: var(--am-ink);
 }
 .pill.solid:hover:not(:disabled) {
     background: #fff;
+    color: #000 !important;
 }
 .pill:disabled {
     background: #000;
@@ -435,6 +439,9 @@
     line-height: var(--l-small);
     letter-spacing: var(--k-small);
     font-weight: var(--w-text);
+}
+.summary:hover:not(:disabled) {
+    background: none;
 }
 .summary:hover b {
     color: var(--am-ink);

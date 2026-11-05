@@ -1,8 +1,8 @@
 /**
- * The home screen per brand (ADR-074). On Algorithmic Mirror it wears the
- * landing: the aurora backdrop, the serif wordmark with its italic violet
- * word, the landing's call to action on the upload tile, and the "reads
- * exports from" band with the non-affiliation line. On the platform build
+ * The home screen per brand (ADR-074). On Algorithmic Mirror it is its own
+ * screen (mirror-design/mirror-home.html): the black wallpaper, the Gridular
+ * wordmark header, "Your mirrors" as glass tiles, and the privacy +
+ * non-affiliation foot. On the platform build
  * none of that renders and the copy is unchanged. The registry is mocked
  * with a switchable brand so both builds mount from one file; the
  * bulk-delete suite beside this one covers the tiles' behaviour.
@@ -107,9 +107,8 @@ async function mount() {
         </QueryClientProvider>
     );
     await waitFor(() => expect(screen.queryByText('Loading datasets...')).toBeNull());
-    await waitFor(() =>
-        expect(screen.getByText('Algorithmic Mirror: 20250708-neat-panda-wup6')).toBeInTheDocument()
-    );
+    // Mirror shows the name without the server's "Algorithmic Mirror: " prefix.
+    await waitFor(() => expect(screen.getByText(/20250708-neat-panda-wup6$/)).toBeInTheDocument());
     return utils;
 }
 
@@ -118,35 +117,44 @@ describe('home screen on the Algorithmic Mirror build', () => {
         brandRef.current = 'mirror';
     });
 
-    it('sets the wordmark as the landing headline: serif, one italic word', async () => {
+    it('is its own screen: Gridular wordmark in the header, "Mirrors" heading, no platform grid', async () => {
         const { container } = await mount();
-        const em = container.querySelector('em');
-        expect(em).not.toBeNull();
-        expect(em).toHaveTextContent('Mirror');
-        expect(em!.parentElement).toHaveTextContent('Algorithmic Mirror');
+        expect(screen.getByRole('link', { name: 'Algorithmic Mirror' })).toHaveAttribute('href', '/');
+        expect(screen.getByRole('heading', { level: 1, name: 'Mirrors' })).toBeInTheDocument();
+        expect(container.querySelector('em')).toBeNull();
+        expect(screen.queryByText('csv · sheet · folder · url')).toBeNull();
+        expect(screen.queryByPlaceholderText('Search datasets...')).toBeNull();
     });
 
-    it('draws the black wallpaper backdrop behind the grid (no aurora, no grain)', async () => {
+    it('draws the black wallpaper backdrop (no aurora, no grain)', async () => {
         const { container } = await mount();
         expect(container.querySelector('.am-atmosphere')).not.toBeNull();
         expect(container.querySelector('.am-grain')).toBeNull();
     });
 
-    it('names the three exports on the upload tile and uses the landing call to action', async () => {
+    it('shows each mirror as a tile with its display name and video count', async () => {
         await mount();
-        expect(screen.getByText('youtube · tiktok · netflix')).toBeInTheDocument();
-        expect(screen.getByText('Upload your data')).toBeInTheDocument();
-        expect(screen.queryByText(/csv · sheet · folder · url/)).toBeNull();
+        const tile = screen.getByRole('article', { name: '20250708-neat-panda-wup6' });
+        expect(within(tile).getByText('2,000')).toBeInTheDocument();
+        expect(within(tile).getByText('videos')).toBeInTheDocument();
+        // Not the signed-in viewer's mirror: no rename, no delete.
+        expect(within(tile).queryByRole('button', { name: /Rename/ })).toBeNull();
+        expect(within(tile).queryByRole('button', { name: 'Delete' })).toBeNull();
     });
 
-    it('pins the landing band at the foot: reads exports from, the three platforms, the disclaimer', async () => {
+    it('offers a new mirror, sign in, guide and about', async () => {
         await mount();
-        const band = screen.getByRole('contentinfo');
-        expect(within(band).getByText('reads exports from')).toBeInTheDocument();
-        for (const name of ['YouTube', 'TikTok', 'Netflix']) {
-            expect(within(band).getByText(name)).toBeInTheDocument();
-        }
-        expect(within(band).getByText(PLATFORM_DISCLAIMER)).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'New mirror +' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Guide' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'About' })).toBeInTheDocument();
+    });
+
+    it('closes on the privacy line and the non-affiliation line', async () => {
+        await mount();
+        const foot = screen.getByRole('contentinfo');
+        expect(within(foot).getByText(/Your files build your mirror and nothing else/)).toBeInTheDocument();
+        expect(within(foot).getByText(PLATFORM_DISCLAIMER)).toBeInTheDocument();
     });
 });
 

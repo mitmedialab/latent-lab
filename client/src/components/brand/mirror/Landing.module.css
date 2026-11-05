@@ -395,6 +395,8 @@
 }
 .prog button {
     flex: 1;
+    border-radius: 0;
+    background-color: transparent;
     height: 18px;
     border: 0;
     padding: 0;
@@ -407,6 +409,7 @@
 }
 .prog button:hover {
     background-size: 100% 5px;
+    background-color: transparent;
 }
 .prog button.g {
     margin-left: 12px;
