@@ -792,11 +792,12 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
             )}
             <div className={`${styles.tile} ${styles.double} ${styles.header}`}>
                 <div className={styles.headerTopRow}>
-                    {/* Eyebrow pill in the landing's voice: a status dot, the
-                        brand, the count of datasets on screen. */}
+                    {/* Eyebrow pill in the landing's voice: a status dot and
+                        the count of datasets on screen. The wordmark below
+                        already names the brand, so the pill does not. */}
                     <span className={styles.eyebrow}>
                         <span className={styles.eyebrowDot} aria-hidden="true" />
-                        {ACTIVE_BRAND.displayName} · {filteredAndSortedDatasets.length}{' '}
+                        {filteredAndSortedDatasets.length}{' '}
                         {filteredAndSortedDatasets.length === 1 ? 'dataset' : 'datasets'}
                     </span>
                     <div className={styles.headerActions}>
