@@ -382,7 +382,7 @@ export default function MirrorHome(p: MirrorHomeProps) {
             <div className={styles.page}>
                 <header className={styles.top}>
                     <div className={styles.crumb}>
-                        <Link href="/" className={styles.brand}>
+                        <Link href="/app" className={styles.brand}>
                             Algorithmic Mirror
                         </Link>
                         {p.isTenantUser && p.tenantSlug && (

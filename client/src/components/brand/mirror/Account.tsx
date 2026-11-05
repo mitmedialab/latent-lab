@@ -82,7 +82,7 @@ export default function MirrorAccount(p: MirrorAccountProps) {
             <div className={styles.page}>
                 <header className={styles.top}>
                     <div className={styles.crumb}>
-                        <Link href="/" className={styles.brand}>
+                        <Link href="/app" className={styles.brand}>
                             Algorithmic Mirror
                         </Link>
                     </div>
@@ -449,7 +449,7 @@ export default function MirrorAccount(p: MirrorAccountProps) {
                         <p className={styles.small}>
                             Each key gives full access to your account. Send it
                             as <code>Authorization: Bearer lk_live_…</code>.{' '}
-                            <a href="/docs/spec-api-keys">API key spec</a>
+                           
                         </p>
                     </main>
                 </div>

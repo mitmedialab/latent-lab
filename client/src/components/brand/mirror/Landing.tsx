@@ -272,7 +272,7 @@ export default function MirrorLanding({
     const scene = SCENES[step];
 
     return (
-        <div ref={pageRef} className={styles.page} id="top">
+        <div ref={pageRef} className={styles.page}>
             <div className={styles.navwrap}>
                 <nav className={styles.nav} aria-label="Main">
                     <a className={styles.brand} href="#top">
@@ -292,7 +292,7 @@ export default function MirrorLanding({
                 </nav>
             </div>
 
-            <header className={styles.hero}>
+            <header className={styles.hero} id="top">
                 <canvas ref={heroRef} className={styles.bg} aria-hidden />
                 <div className={styles.heroIn}>
                     <h1 className={styles.h1}>

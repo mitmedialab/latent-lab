@@ -119,7 +119,7 @@ describe('home screen on the Algorithmic Mirror build', () => {
 
     it('is its own screen: Gridular wordmark in the header, "Mirrors" heading, no platform grid', async () => {
         const { container } = await mount();
-        expect(screen.getByRole('link', { name: 'Algorithmic Mirror' })).toHaveAttribute('href', '/');
+        expect(screen.getByRole('link', { name: 'Algorithmic Mirror' })).toHaveAttribute('href', '/app');
         expect(screen.getByRole('heading', { level: 1, name: 'Mirrors' })).toBeInTheDocument();
         expect(container.querySelector('em')).toBeNull();
         expect(screen.queryByText('csv · sheet · folder · url')).toBeNull();
