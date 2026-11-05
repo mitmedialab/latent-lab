@@ -1,50 +1,119 @@
 /*
- * Algorithmic Mirror (ADR-074) — indigo / violet, dark only.
+ * Algorithmic Mirror (ADR-074) — Nothing-style direction (mirror-design/).
  *
- * Tokens are the handoff's (oklch), kept under their own names for the
- * brand components and mapped onto the app's --color-* variables. The
- * brand is theme-locked to dark, so there is no light block. No shadows —
- * glows only. Film grain and vignette belong to the atmospheric screens
- * (landing, upload), never the map canvas.
+ * Pure black ground, frosted-glass widgets, the platform palette
+ * (YouTube pink, TikTok green, Netflix yellow; signal red only for
+ * sensitive inferences). Gridular for headlines and numbers, Geist 545/430
+ * for text, Geist Mono for labels. The brand is theme-locked to dark, so
+ * there is no light block. No shadows. The legacy --am-* names are kept so
+ * every module that styles Mirror through them follows the new system.
  */
 
+@font-face {
+    font-family: 'Gridular';
+    /* Gridular by Mark Bloom, CoType Foundry, CC BY-ND 4.0 — used unmodified. */
+    src: url('/brand/mirror/fonts/Gridular-Regular.woff2') format('woff2');
+    font-weight: 400;
+    font-style: normal;
+    font-display: block;
+}
+
 html[data-brand='mirror'] {
-    --am-bg: oklch(0.165 0.035 280);
-    --am-bg-deep: oklch(0.125 0.04 278);
-    --am-bg-warm: oklch(0.205 0.05 285);
-    --am-fog-1: oklch(0.3 0.04 282);
-    --am-fog-2: oklch(0.44 0.045 284);
-    --am-fog-3: oklch(0.6 0.05 286);
-    --am-ink: oklch(0.95 0.01 285);
-    --am-ink-dim: oklch(0.76 0.025 286);
-    --am-ink-faint: oklch(0.58 0.035 286);
-    --am-ink-ghost: oklch(0.42 0.04 283);
-    --am-violet: oklch(0.72 0.14 300);
-    --am-cyan: oklch(0.8 0.11 230);
-    --am-amber: oklch(0.83 0.1 80);
-    --am-panel: rgba(17, 13, 40, 0.72);
+    color-scheme: dark;
 
-    --am-serif: 'Instrument Serif', ui-serif, Georgia, serif;
-    --am-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
-    --am-mono: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+    /* ---- Mirror tokens (mocks' :root) ---- */
+    --am-bg: #000000;
+    --am-bg-deep: #000000;
+    --am-bg-warm: #0d0d0d;
+    --am-fog-1: #262626;
+    --am-fog-2: #3a3a3a;
+    --am-fog-3: #4d4d4d;
+    --am-ink: #f2f2f2;
+    --am-ink-dim: #bdbdbd;
+    --am-ink-faint: #8a8a8a;
+    --am-ink-ghost: #4d4d4d;
+    /* The accent is ink: colour belongs to the platforms only. */
+    --am-violet: #f2f2f2;
+    --am-cyan: #bdbdbd;
+    --am-amber: #ffd23f;
+    --am-signal: #e5262e;
 
-    /* Platform dot colours (separable in a dense scatter) */
-    --am-youtube: #ff2d55;
-    --am-tiktok: #25f4ee;
-    --am-netflix: #ffb020;
+    /* Frosted glass widget */
+    --am-panel: rgba(28, 28, 28, 0.6);
+    --am-blur: blur(18px) saturate(1.2);
+    --am-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+
+    --am-serif: 'Gridular', 'Geist Mono', ui-monospace, monospace;
+    --am-sans: 'Geist', 'Inter Tight', Helvetica, Arial, sans-serif;
+    --am-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --f-pixel: var(--am-serif);
+    --f-body: var(--am-sans);
+    --f-mono: var(--am-mono);
+
+    /* Platform colours */
+    --am-youtube: #ff3e8e;
+    --am-tiktok: #6fe09a;
+    --am-netflix: #ffd23f;
+
+    /* Radius */
+    --r-l: 34px;
+    --r-m: 22px;
+    --r-s: 12px;
+    --r-pill: 999px;
+
+    /* Type system v2 (after Takram): three clear tiers per screen. */
+    --t-display: clamp(38px, calc(9.03px + 7.429vw), 116px);
+    --l-display: 0.9;
+    --k-display: 0.005em;
+    --t-h1: clamp(40px, calc(25.14px + 3.81vw), 80px);
+    --l-h1: 0.95;
+    --k-h1: 0.005em;
+    --t-h2: clamp(30px, calc(21.83px + 2.095vw), 52px);
+    --l-h2: 1;
+    --k-h2: 0.005em;
+    --t-h3: clamp(22px, calc(19.03px + 0.762vw), 30px);
+    --l-h3: 1.05;
+    --k-h3: 0.005em;
+    --t-num: clamp(56px, calc(41.14px + 3.81vw), 96px);
+    --l-num: 0.85;
+    --t-statement: clamp(24px, calc(18.06px + 1.524vw), 40px);
+    --l-statement: 1.05;
+    --k-statement: -0.025em;
+    --t-lead: clamp(17px, calc(15.89px + 0.286vw), 20px);
+    --l-lead: 1.35;
+    --k-lead: -0.004em;
+    --t-body: clamp(15.5px, calc(15.13px + 0.095vw), 16.5px);
+    --l-body: 1.42;
+    --k-body: 0.006em;
+    --t-title: clamp(16px, calc(15.26px + 0.19vw), 18px);
+    --l-title: 1.2;
+    --k-title: -0.01em;
+    --t-small: clamp(13px, calc(12.63px + 0.095vw), 14px);
+    --l-small: 1.35;
+    --k-small: 0.008em;
+    --t-label: 12px;
+    --l-label: 1.2;
+    --k-label: 0.09em;
+    --w-text: 545;
+    --w-read: 430;
+
+    /* A faint platform-coloured wallpaper so the glass has something to frost. */
+    --am-wallpaper: radial-gradient(42% 36% at 16% 18%, rgba(255, 62, 142, 0.11), transparent 70%),
+        radial-gradient(40% 36% at 84% 72%, rgba(111, 224, 154, 0.08), transparent 70%),
+        radial-gradient(32% 30% at 68% 8%, rgba(255, 210, 63, 0.07), transparent 70%), #000;
 
     /* ---- App tokens ---- */
     --color-body-bg: var(--am-bg);
 
-    --color-surface: oklch(0.19 0.04 282);
+    --color-surface: #141414;
     --color-surface-transparent: var(--am-panel);
-    --color-surface-transparent-light: rgba(17, 13, 40, 0.55);
-    --color-panel-gradient-start: rgba(17, 13, 40, 0.78);
-    --color-panel-gradient-end: rgba(17, 13, 40, 0.6);
-    --color-surface-secondary: oklch(0.21 0.045 283);
-    --color-surface-tertiary: oklch(0.18 0.04 281);
-    --color-surface-hover: oklch(0.25 0.045 284);
-    --color-surface-active: oklch(0.3 0.045 284);
+    --color-surface-transparent-light: rgba(28, 28, 28, 0.5);
+    --color-panel-gradient-start: rgba(28, 28, 28, 0.66);
+    --color-panel-gradient-end: rgba(28, 28, 28, 0.56);
+    --color-surface-secondary: #1a1a1a;
+    --color-surface-tertiary: #111111;
+    --color-surface-hover: #222222;
+    --color-surface-active: #2a2a2a;
 
     --color-text: var(--am-ink);
     --color-text-secondary: var(--am-ink-dim);
@@ -55,15 +124,15 @@ html[data-brand='mirror'] {
 
     --color-border: var(--am-fog-1);
     --color-border-medium: var(--am-fog-2);
-    --color-border-light: oklch(0.24 0.04 282);
+    --color-border-light: #1e1e1e;
     --color-divider: var(--am-fog-1);
 
     --color-primary: var(--am-violet);
-    --color-primary-hover: oklch(0.78 0.14 300);
+    --color-primary-hover: #ffffff;
 
     --color-button-bg: var(--am-ink);
     --color-button-text: var(--am-bg-deep);
-    --color-button-hover-bg: oklch(0.99 0.005 285);
+    --color-button-hover-bg: #ffffff;
     --color-button-hover-text: var(--am-bg-deep);
     --color-disabled: var(--am-ink-ghost);
 
@@ -81,16 +150,16 @@ html[data-brand='mirror'] {
     --color-scrollbar-thumb: var(--am-fog-1);
     --color-scrollbar-thumb-hover: var(--am-fog-2);
     --color-filter-field-bg: var(--am-bg-deep);
-    --color-histogram-bg: oklch(0.21 0.045 283);
+    --color-histogram-bg: #1a1a1a;
     --color-category-list-bg: var(--am-bg-deep);
-    --color-category-item-hover: oklch(0.25 0.045 284);
-    --color-category-action-bg: oklch(0.21 0.045 283);
-    --color-category-action-hover-bg: oklch(0.25 0.045 284);
-    --color-clear-button-bg: oklch(0.21 0.045 283);
-    --color-clear-button-hover-bg: oklch(0.25 0.045 284);
+    --color-category-item-hover: #222222;
+    --color-category-action-bg: #1a1a1a;
+    --color-category-action-hover-bg: #222222;
+    --color-clear-button-bg: #1a1a1a;
+    --color-clear-button-hover-bg: #222222;
     --color-clear-button-border: var(--am-fog-1);
-    --color-predefined-button-bg: oklch(0.21 0.045 283);
-    --color-predefined-button-hover-bg: oklch(0.25 0.045 284);
+    --color-predefined-button-bg: #1a1a1a;
+    --color-predefined-button-hover-bg: #222222;
     --color-predefined-button-text: var(--am-ink-dim);
     --color-source-item-bg: var(--am-bg-deep);
     --color-search-type-bg: rgba(255, 255, 255, 0.04);
@@ -107,7 +176,9 @@ html[data-brand='mirror'] {
 
 html[data-brand='mirror'] body {
     font-family: var(--am-sans);
+    font-weight: var(--w-text);
     -webkit-font-smoothing: antialiased;
+    background: #000;
 }
 
 /* Motion — all slow; nothing bouncy */
@@ -130,17 +201,6 @@ html[data-brand='mirror'] body {
         opacity: 1;
     }
 }
-@keyframes am-bg-pan {
-    0% {
-        transform: translate(0, 0) scale(1.04);
-    }
-    50% {
-        transform: translate(-1%, 0.7%) scale(1.05);
-    }
-    100% {
-        transform: translate(0, 0) scale(1.04);
-    }
-}
 html[data-brand='mirror'] .am-breathe {
     animation: am-breathe 6s ease-in-out infinite;
 }
@@ -149,45 +209,37 @@ html[data-brand='mirror'] .am-rise {
 }
 @media (prefers-reduced-motion: reduce) {
     html[data-brand='mirror'] .am-breathe,
-    html[data-brand='mirror'] .am-rise,
-    html[data-brand='mirror'] .am-atmosphere > .am-pan {
+    html[data-brand='mirror'] .am-rise {
         animation: none !important;
     }
 }
 
-/* Atmospheric backdrop: aurora + grain + vignette (landing, upload only) */
+/* Atmosphere: black with the faint platform wallpaper (no aurora, no grain). */
 html[data-brand='mirror'] .am-atmosphere {
     position: absolute;
     inset: 0;
     overflow: hidden;
     pointer-events: none;
-    background: radial-gradient(140% 100% at 30% 25%, var(--am-bg-warm) 0%, var(--am-bg) 45%, var(--am-bg-deep) 100%);
+    background: var(--am-wallpaper);
 }
-html[data-brand='mirror'] .am-atmosphere > .am-pan {
-    position: absolute;
-    inset: 0;
-    animation: am-bg-pan 44s ease-in-out infinite;
-}
-html[data-brand='mirror'] .am-grain {
-    position: absolute;
-    inset: -2%;
-    pointer-events: none;
-    mix-blend-mode: overlay;
-    opacity: 0.09;
-    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .7 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
-}
-html[data-brand='mirror'] .am-vignette {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    background: radial-gradient(120% 90% at 50% 40%, transparent 35%, rgba(0, 0, 0, 0.5) 100%);
+
+/* Frosted-glass widget */
+html[data-brand='mirror'] .am-glass {
+    background: var(--am-panel);
+    box-shadow: var(--am-edge);
+    -webkit-backdrop-filter: var(--am-blur);
+    backdrop-filter: var(--am-blur);
+    border-radius: var(--r-l);
+    transform: translateZ(0);
 }
 
 /* Shared bits */
 html[data-brand='mirror'] .am-mono {
     font-family: var(--am-mono);
-    font-size: 10.5px;
-    letter-spacing: 1.4px;
+    font-size: var(--t-label);
+    line-height: var(--l-label);
+    letter-spacing: var(--k-label);
+    font-weight: 450;
     text-transform: uppercase;
     color: var(--am-ink-faint);
 }
@@ -195,39 +247,49 @@ html[data-brand='mirror'] .am-pill {
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    padding: 9px 16px;
-    background: transparent;
-    color: var(--am-ink-dim);
-    border: 1px solid var(--am-fog-1);
-    border-radius: 999px;
-    font-family: var(--am-sans);
-    font-size: 12.5px;
-    font-weight: 400;
+    padding: 9px 18px;
+    background: #000;
+    color: var(--am-ink);
+    border: 1.5px solid var(--am-fog-1);
+    border-radius: var(--r-pill);
+    font-family: var(--am-mono);
+    font-size: 13px;
+    font-weight: 450;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
     text-decoration: none;
+    white-space: nowrap;
     cursor: pointer;
 }
 html[data-brand='mirror'] .am-pill:hover {
+    border-color: var(--am-fog-3);
+    background: #000;
     color: var(--am-ink);
-    border-color: var(--am-fog-2);
-    background: transparent;
 }
 html[data-brand='mirror'] .am-pill--primary {
-    padding: 14px 24px;
+    padding: 13px 24px;
     background: var(--am-ink);
-    color: var(--am-bg-deep);
-    border: none;
+    color: #000;
+    border-color: var(--am-ink);
     font-size: 15px;
-    font-weight: 500;
+    letter-spacing: 0.08em;
 }
 html[data-brand='mirror'] .am-pill--primary:hover {
-    background: oklch(0.99 0.005 285);
-    color: var(--am-bg-deep);
+    background: #fff;
+    border-color: #fff;
+    color: #000;
+}
+html[data-brand='mirror'] .am-pill:focus-visible {
+    outline: 2px solid var(--am-ink);
+    outline-offset: 3px;
 }
 html[data-brand='mirror'] .am-serif {
     font-family: var(--am-serif);
     font-weight: 400;
+    letter-spacing: 0.005em;
 }
+/* Gridular has no italic: emphasis stays upright and ink. */
 html[data-brand='mirror'] .am-serif em {
-    font-style: italic;
-    color: var(--am-violet);
+    font-style: normal;
+    color: inherit;
 }

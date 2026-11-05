@@ -126,10 +126,10 @@ describe('home screen on the Algorithmic Mirror build', () => {
         expect(em!.parentElement).toHaveTextContent('Algorithmic Mirror');
     });
 
-    it('draws the aurora backdrop behind the grid', async () => {
+    it('draws the black wallpaper backdrop behind the grid (no aurora, no grain)', async () => {
         const { container } = await mount();
         expect(container.querySelector('.am-atmosphere')).not.toBeNull();
-        expect(container.querySelector('.am-grain')).not.toBeNull();
+        expect(container.querySelector('.am-grain')).toBeNull();
     });
 
     it('names the three exports on the upload tile and uses the landing call to action', async () => {
