@@ -17,7 +17,12 @@ import TopNav from '@/components/TopNav';
 import Search from '@/components/Search';
 import Loading from '@/components/Loading';
 import Legend from '@/components/Legend';
-import MirrorClusterInspector from '@/components/brand/mirror/ClusterInspector';
+import MirrorMapHud from '@/components/brand/mirror/MapHud';
+import MirrorMapLabels from '@/components/brand/mirror/MapLabels';
+import { summarize } from '@/lib/brand/mirror/clusters';
+import { useMirrorMapStore, type MirrorPoint } from '@/stores/useMirrorMapStore';
+import { useSearchQAStore } from '@/stores/useSearchQAStore';
+import { useTimelineStore } from '@/stores/useTimelineStore';
 import { useUIPanelStore } from '@/stores/useUIPanelStore';
 import { useVisualizationConfigStore } from '@/stores/useVisualizationConfigStore';
 import { useVisualizationDataStore } from '@/stores/useVisualizationDataStore';
@@ -234,50 +239,127 @@ describe('mirror: legend', () => {
     });
 });
 
-// --- cluster inspector -------------------------------------------------------
+// --- map HUD (mirror-design/mirror-map.html) ----------------------------------
 
-describe('mirror: cluster inspector', () => {
-    it('keys on the platform while the dots are coloured by platform', () => {
-        useVisualizationDataStore.getState().initializeData(points());
-        useVisualizationSelectionStore.getState().setSelectedGroups(new Set(['YouTube']));
-        useUIPanelStore.getState().setSummaryHeight(40);
-        const { container } = render(<MirrorClusterInspector />);
+/** The points as the map formats and publishes them. */
+const mapPoints = (): MirrorPoint[] =>
+    points().map((p) => ({
+        id: p.object_id,
+        x: p.x,
+        y: p.y,
+        group: p.group,
+        date: Date.parse(p.date),
+        rawDate: Date.parse(p.date),
+        cluster_topic: p.cluster_topic,
+        cluster: p.cluster,
+    }));
 
-        expect(screen.getByText('platform')).toBeInTheDocument();
-        expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent('youtube');
-        expect(screen.getByText(/3 videos · 75% of everything/)).toBeInTheDocument();
-        expect(screen.getByText('01 of 2')).toBeInTheDocument();
-        expect(screen.getByText(/mar 2019 → sep 2026/)).toBeInTheDocument();
-        // Sits under the summary panel: 70 (its top) + 40 (its height) + 10.
-        expect((container.firstChild as HTMLElement).style.top).toBe('120px');
+const publish = (hidden: Set<string> = new Set()) => {
+    const pts = mapPoints();
+    useMirrorMapStore.getState().publish(
+        pts,
+        summarize(pts, () => true, (i) => hidden.has(pts[i].group))
+    );
+};
+
+const hudDataset = { id: 1, name: 'Algorithmic Mirror: 20250314-amber-lake-q7x2', slug: 's' } as any;
+
+describe('mirror: map HUD', () => {
+    beforeEach(() => {
+        useMirrorMapStore.getState().reset();
+        useMirrorMapStore.setState({ points: [], overview: null });
+        useTimelineStore.getState().resetTimeline();
     });
 
-    it('keys on the cluster phrase when the dots are coloured by cluster', () => {
-        useVisualizationDataStore.getState().initializeData(points());
-        useVisualizationConfigStore.getState().setColorByField('cluster', null);
-        useVisualizationSelectionStore
-            .getState()
-            .setSelectedGroups(new Set(['nature documentary series']));
-        render(<MirrorClusterInspector />);
-
-        expect(screen.getByText('cluster')).toBeInTheDocument();
-        expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent(
-            'nature documentary series'
-        );
-        expect(screen.getByText(/2 videos · 50% of everything/)).toBeInTheDocument();
-        // The split bar is back: YouTube and TikTok share this cluster.
-        expect(screen.getByText(/YouTube 50%/)).toBeInTheDocument();
-        expect(screen.getByText(/TikTok 50%/)).toBeInTheDocument();
+    it('shows the wordmark, the visible count and the biggest clusters with their split', () => {
+        publish();
+        render(<MirrorMapHud dataset={hudDataset} />);
+        expect(screen.getByRole('link', { name: 'Algorithmic Mirror' })).toBeInTheDocument();
+        expect(screen.getByText('videos in 2 clusters')).toBeInTheDocument();
+        expect(screen.getByText('Biggest clusters')).toBeInTheDocument();
+        // The list row (name, count, split bar); the Ask chip is the other.
+        expect(screen.getByRole('button', { name: /Woodworking project builds\s*2/ })).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Search or ask your mirror')).toBeInTheDocument();
+        for (const w of ['Free', 'Week', 'Month', 'Year']) {
+            expect(screen.getByRole('button', { name: w })).toBeInTheDocument();
+        }
     });
 
-    it('yields to the point panel and renders nothing with no selection', () => {
-        useVisualizationDataStore.getState().initializeData(points());
-        const { container, rerender } = render(<MirrorClusterInspector />);
-        expect(container.firstChild).toBeNull();
+    it('platform keys toggle the legend groups and never switch every platform off', () => {
+        publish();
+        render(<MirrorMapHud dataset={hudDataset} />);
+        const yt = screen.getByRole('button', { name: /YouTube/ });
+        expect(yt).toHaveAttribute('aria-pressed', 'true');
+        fireEvent.click(yt);
+        expect(useVisualizationSelectionStore.getState().selectedGroups.has('YouTube')).toBe(true);
+        fireEvent.click(screen.getByRole('button', { name: /TikTok/ }));
+        fireEvent.click(screen.getByRole('button', { name: /Netflix/ }));
+        // The last one left stays on.
+        const hidden = useVisualizationSelectionStore.getState().selectedGroups;
+        expect(PLATFORMS_ON(hidden)).toBe(1);
+    });
 
-        useVisualizationSelectionStore.getState().setSelectedGroups(new Set(['YouTube']));
-        useUIPanelStore.getState().setSelectionPanelOpen(true);
-        rerender(<MirrorClusterInspector />);
-        expect(container.firstChild).toBeNull();
+    it('picking a cluster shows its detail and asks the map to focus it', () => {
+        publish();
+        render(<MirrorMapHud dataset={hudDataset} />);
+        fireEvent.click(screen.getByRole('button', { name: /Nature documentary series\s*2/ }));
+        expect(useMirrorMapStore.getState().selectedCluster).toBe('nature documentary series');
+        expect(useMirrorMapStore.getState().camera.cmd).toEqual({ kind: 'focus', key: 'nature documentary series' });
+        expect(screen.getByRole('heading', { level: 3 })).toHaveTextContent('nature documentary series');
+        expect(screen.getByText(/50% of everything you’ve watched/)).toBeInTheDocument();
+        expect(screen.getByText('Busiest day')).toBeInTheDocument();
+        expect(screen.getByText('Nearby')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+        expect(useMirrorMapStore.getState().selectedCluster).toBeNull();
+    });
+
+    it('Ask matches cluster names live and hands the question to the chat', () => {
+        publish();
+        render(<MirrorMapHud dataset={hudDataset} />);
+        const input = screen.getByPlaceholderText('Search or ask your mirror');
+        fireEvent.change(input, { target: { value: 'woodworking' } });
+        expect(Array.from(useMirrorMapStore.getState().matchKeys)).toEqual(['woodworking project builds']);
+        fireEvent.submit(input.closest('form')!);
+        expect(useSearchQAStore.getState().pendingQuestion).toBe('woodworking');
+        expect(useUIPanelStore.getState().qaSelected).toBe(true);
+        expect(screen.getByText(/2 videos in 1 cluster, mostly on YouTube/)).toBeInTheDocument();
+    });
+
+    it('zoom and fit buttons send camera commands; settings lists names, colour and engine panels', () => {
+        publish();
+        render(<MirrorMapHud dataset={hudDataset} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+        expect(useMirrorMapStore.getState().camera.cmd).toEqual({ kind: 'in' });
+        fireEvent.click(screen.getByRole('button', { name: 'Show the whole mirror' }));
+        expect(useMirrorMapStore.getState().camera.cmd).toEqual({ kind: 'fit' });
+        fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Mono' }));
+        expect(useMirrorMapStore.getState().mono).toBe(true);
+        fireEvent.click(screen.getByRole('button', { name: 'Legend' }));
+        expect(useMirrorMapStore.getState().enginePanels.has('legend')).toBe(true);
+        // The engine's tool rail portals into this slot.
+        expect(useMirrorMapStore.getState().toolsHost).not.toBeNull();
     });
 });
+
+describe('mirror: map labels', () => {
+    it('names the biggest clusters as pills with their count; a click picks the cluster', () => {
+        publish();
+        const overview = useMirrorMapStore.getState().overview!;
+        render(
+            <MirrorMapLabels
+                clusters={overview.clusters}
+                viewState={{ target: [2.5, -2.5, 0], zoom: 5 }}
+                width={1440}
+                height={900}
+            />
+        );
+        const pill = screen.getByRole('button', { name: /WOODWORKING PROJECT BUILDS/ });
+        expect(pill).toHaveTextContent('2');
+        fireEvent.click(pill);
+        expect(useMirrorMapStore.getState().selectedCluster).toBe('woodworking project builds');
+    });
+});
+
+const PLATFORMS_ON = (hidden: Set<string | number>) =>
+    ['YouTube', 'TikTok', 'Netflix'].filter((n) => !hidden.has(n)).length;

@@ -77,13 +77,17 @@ export const createScaleFunctions = (
     // Raw-coordinate centre to frame on (the server-computed median during
     // progressive loading). When given, `data` is not consulted for the
     // centre at all — so the caller can pass [] and this stays O(1).
-    explicitCenter?: { x: number; y: number }
+    explicitCenter?: { x: number; y: number },
+    // Vertical padding when it differs from the horizontal one (the
+    // Algorithmic Mirror map leaves room for its HUD rows); defaults to
+    // `padding`.
+    paddingY: number = padding
 ) => {
     const bounds = explicitBounds ?? getClippedBounds(data);
     const xRange = bounds.xMax - bounds.xMin;
     const yRange = bounds.yMax - bounds.yMin;
     let xScale = ((windowSize.width || 0) - padding) / xRange;
-    let yScale = ((windowSize.height || 0) - padding) / yRange;
+    let yScale = ((windowSize.height || 0) - paddingY) / yRange;
     // Use uniform scaling to preserve data aspect ratio (prevents squishing on mobile)
     if (uniformScale) {
         const minScale = Math.min(xScale, yScale);

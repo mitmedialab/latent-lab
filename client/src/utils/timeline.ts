@@ -640,7 +640,9 @@ export const getTimelineWindowForIds = (
 // slider already shows for each path.
 // ---------------------------------------------------------------------------
 
-export type TimelineWindow = 'free' | 'week' | 'month';
+// 'year' is offered by the Algorithmic Mirror timeline only (ADR-074);
+// the platform bar lists free / week / month.
+export type TimelineWindow = 'free' | 'week' | 'month' | 'year';
 
 // Start of the window containing `ms`.
 export const getWindowStart = (
@@ -654,6 +656,7 @@ export const getWindowStart = (
     const make = (y: number, m: number, day: number) =>
         utc ? Date.UTC(y, m, day) : new Date(y, m, day).getTime();
     if (size === 'month') return make(year, month, 1);
+    if (size === 'year') return make(year, 0, 1);
     const date = utc ? d.getUTCDate() : d.getDate();
     const weekday = utc ? d.getUTCDay() : d.getDay();
     // getDay(): 0 = Sunday. Shift so Monday is day 0 of the week.
@@ -675,6 +678,7 @@ export const addWindows = (
     const date = utc ? d.getUTCDate() : d.getDate();
     const make = (y: number, m: number, day: number) =>
         utc ? Date.UTC(y, m, day) : new Date(y, m, day).getTime();
+    if (size === 'year') return make(year + n, 0, 1);
     return size === 'month'
         ? make(year, month + n, 1)
         : make(year, month, date + 7 * n);

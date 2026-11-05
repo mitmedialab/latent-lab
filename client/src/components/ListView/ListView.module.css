@@ -74,3 +74,9 @@
     width: 100%;
   }
 }
+
+/* Algorithmic Mirror: no tool rail on the map, the list starts at the gutter. */
+:global(html[data-brand='mirror']) .listViewContainer {
+    left: 0;
+    width: 100%;
+}

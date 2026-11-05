@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import Tooltip from '@mui/material/Tooltip';
 import styles from './Toolbar.module.css';
@@ -23,6 +24,10 @@ import { useVisualizationSelectionStore } from '@/stores/useVisualizationSelecti
 import { useTableViewStore } from '@/stores/useTableViewStore';
 import { useMetadataMap } from '@/hooks/useMetadataMap';
 import { useKioskLockdown } from '@/hooks/useKioskLockdown';
+import { ACTIVE_BRAND } from '@/lib/brand/registry';
+import { useMirrorMapStore } from '@/stores/useMirrorMapStore';
+
+const IS_MIRROR = ACTIVE_BRAND.slug === 'mirror';
 
 
 interface ToolbarProps {
@@ -38,6 +43,7 @@ const Toolbar = ({ datasetName, metadata }: ToolbarProps) => {
     // Kiosk visitors are restricted to the cursor, chat, settings, and
     // metadata-filters tools; other selection tools and panels are disabled.
     const kioskLocked = useKioskLockdown();
+    const toolsHost = useMirrorMapStore((s) => s.toolsHost);
 
     // UI Panel store
     const {
@@ -226,7 +232,7 @@ const Toolbar = ({ datasetName, metadata }: ToolbarProps) => {
         document.body.removeChild(link);
     };
 
-    return (
+    const rail = (
         <>
             <div className={styles.wrapper} data-fs-surface="toolbar">
                 <Tooltip title="Home" placement="right">
@@ -519,6 +525,13 @@ const Toolbar = ({ datasetName, metadata }: ToolbarProps) => {
             </div>
         </>
     );
+
+    // Algorithmic Mirror (ADR-074): the map has no rail; the same tools sit
+    // in the settings popover of the HUD (brand/mirror/MapHud), which hands
+    // its slot over through the store. The shortcuts above stay live either
+    // way, since this component stays mounted.
+    if (IS_MIRROR) return toolsHost ? createPortal(rail, toolsHost) : null;
+    return rail;
 };
 
 export default Toolbar;

@@ -167,3 +167,71 @@
 :global(html[data-brand='mirror']) .logoLink:hover .logo {
     filter: none;
 }
+
+/* Algorithmic Mirror: the rail portals into the map HUD's settings popover
+   (brand/mirror/MapHud), where it lies flat as a wrapping row of round
+   icon buttons — the mock's .ib look. */
+:global(html[data-brand='mirror']) :global([data-mirror-tools-slot]) .wrapper {
+    position: static;
+    z-index: auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    height: auto;
+    padding: 0;
+    background: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border: 0;
+    box-shadow: none;
+}
+
+:global(html[data-brand='mirror']) :global([data-mirror-tools-slot]) .line {
+    width: 1px;
+    height: 20px;
+    margin: 0 4px;
+}
+
+:global(html[data-brand='mirror']) :global([data-mirror-tools-slot]) .iconButton,
+:global(html[data-brand='mirror']) :global([data-mirror-tools-slot]) .selected,
+:global(html[data-brand='mirror']) :global([data-mirror-tools-slot]) .logoLink {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    margin: 0;
+    padding: 0;
+    border-radius: 50%;
+    border: 1.5px solid var(--am-fog-1);
+    background: rgba(0, 0, 0, 0.55);
+    color: var(--am-ink);
+}
+
+:global(html[data-brand='mirror']) :global([data-mirror-tools-slot]) .iconButton:hover,
+:global(html[data-brand='mirror']) :global([data-mirror-tools-slot]) .logoLink:hover {
+    background: rgba(0, 0, 0, 0.55);
+    color: var(--am-ink);
+    border-color: var(--am-ink-faint);
+    border-radius: 50%;
+}
+
+:global(html[data-brand='mirror']) :global([data-mirror-tools-slot]) .selected,
+:global(html[data-brand='mirror']) :global([data-mirror-tools-slot]) .selected:hover {
+    background: var(--am-ink);
+    color: #000;
+    border-color: var(--am-ink);
+    border-radius: 50%;
+}
+
+:global(html[data-brand='mirror']) :global([data-mirror-tools-slot]) .iconButton svg,
+:global(html[data-brand='mirror']) :global([data-mirror-tools-slot]) .selected svg {
+    width: 16px;
+    height: 16px;
+}
+
+:global(html[data-brand='mirror']) :global([data-mirror-tools-slot]) .logo {
+    width: 22px !important;
+    height: 22px !important;
+}

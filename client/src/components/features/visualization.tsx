@@ -12,7 +12,8 @@ import MetadataFilters from '@/components/MetadataFilters';
 import Qa from '@/components/Qa';
 import Search from '@/components/Search';
 import SelectionPanel from '@/components/SelectionPanel';
-import MirrorClusterInspector from '@/components/brand/mirror/ClusterInspector';
+import MirrorMapHud from '@/components/brand/mirror/MapHud';
+import MirrorEngineSlot from '@/components/brand/mirror/EngineSlot';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import ProjectionTransform from '@/components/ProjectionTransform';
 import Settings from '@/components/Settings';
@@ -978,9 +979,16 @@ export default function DatasetViz({
         );
     }
 
+    // Algorithmic Mirror (ADR-074): the map HUD replaces the engine chrome
+    // (mirror-design/mirror-map.html); the replaced parts stay mounted in
+    // MirrorEngineSlot. Other brands render them as before.
+    const IS_MIRROR = ACTIVE_BRAND.slug === 'mirror';
+    const engineChrome = (panel: Parameters<typeof MirrorEngineSlot>[0]['panel'], node: React.ReactNode) =>
+        IS_MIRROR ? <MirrorEngineSlot panel={panel}>{node}</MirrorEngineSlot> : node;
+
     return (
         <main className={styles.main}>
-            {isMobileLandscape ? (
+            {isMobileLandscape && !IS_MIRROR ? (
                 <MobileToolbar datasetName={dataset.name} metadata={metadata} />
             ) : (
                 <Toolbar
@@ -988,7 +996,7 @@ export default function DatasetViz({
                     metadata={metadata}
                 />
             )}
-            <TopNav
+            {engineChrome('topbar', <TopNav
                 selectedDataset={dataset}
                 allDatasets={datasets || []}
                 selectedDatasets={selectedDatasets}
@@ -999,7 +1007,7 @@ export default function DatasetViz({
                 processingProgress={processingProgress}
                 streamTotal={bounds?.total ?? 0}
                 isStreaming={isStreaming}
-            />
+            />)}
             {isMobileLandscape && (
                 <MobileSelection
                     sidebarObject={sidebarObject}
@@ -1058,8 +1066,8 @@ export default function DatasetViz({
                 selectedDataset={dataset}
                 allDatasets={datasets || []}
             />
-            {/* Algorithmic Mirror (ADR-074): cluster stats from the loaded points */}
-            {ACTIVE_BRAND.slug === 'mirror' && <MirrorClusterInspector />}
+            {/* Algorithmic Mirror (ADR-074): the map HUD */}
+            {IS_MIRROR && <MirrorMapHud dataset={dataset} />}
             <Sidebar
                 setSidebarObject={setSidebarObject}
                 sidebarObject={sidebarObject}
@@ -1102,15 +1110,15 @@ export default function DatasetViz({
                 onCitationClick={handleCitationClick}
                 onTopicClick={handleTopicClick}
             />
-            <Search dataset={dataset} />
-            <SummaryMap dataInView={dataInView} dataset={dataset} />
-            <BottomNav
+            {engineChrome('search', <Search dataset={dataset} />)}
+            {engineChrome('summary', <SummaryMap dataInView={dataInView} dataset={dataset} />)}
+            {engineChrome('timeline', <BottomNav
                 maxRange={minMaxYears}
                 dataset={dataset}
                 metadata={metadata}
                 metadataLoading={metadataLoading}
                 dataPoints={throttledDataPoints}
-            />
+            />)}
             {listViewSelected && (
                 <ListView
                     data={dataPoints}
@@ -1119,7 +1127,7 @@ export default function DatasetViz({
                     metadata={metadata}
                 />
             )}
-            <Legend
+            {engineChrome('legend', <Legend
                 groupByDataset={isMultiDataset}
                 allDatasets={datasets || []}
                 colorSchemes={colorSchemes}
@@ -1127,7 +1135,7 @@ export default function DatasetViz({
                 continuousRange={continuousRange}
                 sizeByData={sizeByData}
                 clusterLabels={clusterLabels}
-            />
+            />)}
             {needsDecision && <TelemetryConsent onChoose={chooseConsent} />}
         </main>
     );

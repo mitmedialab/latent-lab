@@ -375,3 +375,39 @@
     font-style: normal;
     color: var(--am-ink-faint);
 }
+
+/* Algorithmic Mirror map HUD (mirror-design/mirror-map.html): there is no
+   rail, so a drawer opens as a glass sheet over the HUD's left column —
+   under the header, above the timeline row, the panel's width. */
+:global(html[data-brand='mirror']) .panelContainer {
+    position: fixed;
+    top: 80px;
+    bottom: 16px;
+    width: 340px;
+    height: auto;
+    padding-top: 0;
+    border-right: 0;
+    border-radius: var(--r-m);
+    box-shadow: var(--am-edge);
+    transform: translateZ(0);
+    transition: left 0.35s ease-in-out;
+}
+
+:global(html[data-brand='mirror']) .panelOpen {
+    left: 16px;
+}
+
+:global(html[data-brand='mirror']) .panelClosed {
+    left: -380px;
+}
+
+@media (max-width: 700px) {
+    :global(html[data-brand='mirror']) .panelContainer {
+        top: 70px;
+        width: calc(100vw - 32px);
+    }
+
+    :global(html[data-brand='mirror']) .panelClosed {
+        left: -110vw;
+    }
+}

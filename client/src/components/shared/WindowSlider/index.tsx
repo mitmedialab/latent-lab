@@ -76,11 +76,13 @@ const WindowSlider = ({
     const month = MONTH[utc ? d.getUTCMonth() : d.getMonth()];
     const year = utc ? d.getUTCFullYear() : d.getFullYear();
     const label =
-        size === 'month'
+        size === 'year'
+            ? `${year}`
+            : size === 'month'
             ? `${month} ${year}`
             : `Week of ${month} ${utc ? d.getUTCDate() : d.getDate()}, ${year}`;
     const count = counts ? counts[index] : undefined;
-    const position = `${size === 'month' ? 'Month' : 'Week'} ${index + 1} of ${starts.length}`;
+    const position = `${size === 'year' ? 'Year' : size === 'month' ? 'Month' : 'Week'} ${index + 1} of ${starts.length}`;
 
     // Bar i is centred where the native thumb sits for value i, i.e. at
     // i / last of the thumb's travel; the viewBox spans 0..last for that.
