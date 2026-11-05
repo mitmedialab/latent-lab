@@ -618,11 +618,11 @@
    ===================================================== */
 :global(html[data-brand='mirror']) .wrapper,
 :global(html[data-brand='mirror']) .sizeByWrapper {
-	background-color: rgba(14, 11, 32, 0.7);
-	-webkit-backdrop-filter: blur(10px);
-	backdrop-filter: blur(10px);
+	background-color: rgba(0, 0, 0, 0.7);
+	-webkit-backdrop-filter: var(--am-blur);
+	backdrop-filter: var(--am-blur);
 	border: 1px solid var(--am-fog-1);
-	border-radius: 9px;
+	border-radius: var(--r-m);
 	font-family: var(--am-sans);
 }
 
@@ -633,8 +633,8 @@
 
 :global(html[data-brand='mirror']) .colorByLabel {
 	font-family: var(--am-mono);
-	font-size: 9px;
-	letter-spacing: 1px;
+	font-size: var(--t-label);
+	letter-spacing: var(--k-label);
 	text-transform: uppercase;
 	color: var(--am-ink-ghost);
 }
@@ -663,8 +663,8 @@
 	border: 1px solid var(--am-fog-1);
 	border-radius: 999px;
 	font-family: var(--am-mono);
-	font-size: 9px;
-	letter-spacing: 0.8px;
+	font-size: var(--t-label);
+	letter-spacing: var(--k-label);
 	text-transform: uppercase;
 	color: var(--am-ink-faint);
 }
@@ -701,7 +701,7 @@
 	padding: 0 12px 6px;
 	font-family: var(--am-mono);
 	font-size: 8.5px;
-	letter-spacing: 1px;
+	letter-spacing: var(--k-label);
 	text-transform: uppercase;
 	color: var(--am-ink-ghost);
 }
@@ -730,9 +730,9 @@
 	margin: 4px 12px 0;
 	padding: 3px 0;
 	font-family: var(--am-mono);
-	font-size: 9.5px;
+	font-size: var(--t-label);
 	font-weight: 400;
-	letter-spacing: 1.2px;
+	letter-spacing: var(--k-label);
 	text-transform: uppercase;
 	color: var(--am-ink-faint);
 }
@@ -778,7 +778,7 @@
 }
 
 :global(html[data-brand='mirror']) .addTopicBar {
-	background-color: rgba(14, 11, 32, 0.85);
+	background-color: rgba(0, 0, 0, 0.85);
 }
 
 :global(html[data-brand='mirror']) .tabBar {
@@ -788,8 +788,8 @@
 
 :global(html[data-brand='mirror']) .tab {
 	font-family: var(--am-mono);
-	font-size: 9.5px;
-	letter-spacing: 1px;
+	font-size: var(--t-label);
+	letter-spacing: var(--k-label);
 	text-transform: uppercase;
 	color: var(--am-ink-faint);
 }
@@ -814,7 +814,7 @@
 	border-radius: 999px;
 	font-family: var(--am-mono);
 	font-size: 8.5px;
-	letter-spacing: 0.6px;
+	letter-spacing: var(--k-label);
 	text-transform: uppercase;
 	color: var(--am-ink-faint);
 }

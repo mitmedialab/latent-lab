@@ -294,7 +294,7 @@
 /* Algorithmic Mirror (ADR-074): the sheet on the deep ground, fog hairline,
    no drop shadow. Everything inside already reads the brand tokens. */
 :global(html[data-brand='mirror']) .backdrop {
-    background-color: rgba(10, 8, 24, 0.72);
+    background-color: rgba(0, 0, 0, 0.72);
 }
 
 :global(html[data-brand='mirror']) .panel {

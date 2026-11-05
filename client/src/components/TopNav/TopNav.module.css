@@ -210,10 +210,10 @@
 :global(html[data-brand='mirror']) .contentContainer {
   padding: 10px 14px;
   background-color: var(--am-panel);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--am-fog-1);
-  border-radius: 9px;
+  -webkit-backdrop-filter: var(--am-blur);
+  backdrop-filter: var(--am-blur);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: var(--r-m);
   font-family: var(--am-sans);
 }
 
@@ -226,8 +226,10 @@
 }
 
 :global(html[data-brand='mirror']) .crumbBrand {
-  font-family: var(--am-sans);
-  color: var(--am-ink-dim);
+  font-family: var(--am-serif);
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--am-ink);
 }
 
 :global(html[data-brand='mirror']) .crumbSep {
@@ -235,17 +237,19 @@
 }
 
 :global(html[data-brand='mirror']) .datasetTypeItemText {
-  font-family: var(--am-sans);
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0.1px;
+  font-family: var(--am-mono);
+  font-size: var(--t-label);
+  font-weight: 450;
+  letter-spacing: var(--k-label);
+  text-transform: uppercase;
   color: var(--am-ink);
 }
 
 :global(html[data-brand='mirror']) .pointsCount {
   font-family: var(--am-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.6px;
+  font-size: var(--t-label);
+  letter-spacing: var(--k-label);
+  text-transform: uppercase;
   color: var(--am-ink-faint);
 }
 
@@ -254,8 +258,7 @@
 }
 
 :global(html[data-brand='mirror']) .syncIconSynced {
-  color: var(--am-cyan);
-  filter: drop-shadow(0 0 5px var(--am-cyan));
+  color: var(--am-tiktok);
 }
 
 :global(html[data-brand='mirror']) .syncIconProcessing {
@@ -268,15 +271,14 @@
 }
 
 :global(html[data-brand='mirror']) .progressFill {
-  background: var(--am-cyan);
-  box-shadow: 0 0 8px var(--am-cyan);
+  background: var(--am-ink);
 }
 
 :global(html[data-brand='mirror']) .progressText,
 :global(html[data-brand='mirror']) .loadingCaption {
   font-family: var(--am-mono);
-  font-size: 9px;
-  letter-spacing: 0.6px;
+  font-size: var(--t-label);
+  letter-spacing: var(--k-label);
   text-transform: uppercase;
   color: var(--am-ink-faint);
 }

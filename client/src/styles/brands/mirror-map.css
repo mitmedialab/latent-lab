@@ -9,15 +9,15 @@
  * deck.gl and MUI tooltips, form-control typography, focus rings and
  * scrollbars.
  *
- * The handoff's rules, applied everywhere on the map:
- *   - panels are glass over the deep indigo canvas — rgba(17,13,40,.72) +
- *     backdrop-blur(10px), hairline borders in fog-1, radius 9px, NO shadows;
- *   - glows only, on status dots and the time handle;
- *   - accents (violet, cyan, amber) never fill a surface;
- *   - mono eyebrows (JetBrains Mono 9–11px, uppercase, tracked) for labels
- *     and readouts, Instrument Sans for everything else, Instrument Serif
- *     only for the cluster phrase;
- *   - no film grain on the map (that belongs to the landing / upload).
+ * The rules (mirror-design/mirror-map.html), applied everywhere on the map:
+ *   - panels are frosted glass over the black canvas — rgba(28,28,28,.6) +
+ *     blur(18px) saturate(1.2) with a 1px rgba(255,255,255,.07) inner edge,
+ *     radius --r-m (22px), controls --r-s (12px) or pills; NO shadows;
+ *   - colour belongs to the platforms (pink / green / yellow); the accent is
+ *     ink, and red is reserved for sensitive inferences;
+ *   - Geist Mono uppercase labels at the label role (12px, .09em), Geist for
+ *     text, Gridular only for the cluster phrase and big numbers;
+ *   - no aurora and no grain.
  */
 
 /* Canvas ground. The deck.gl canvas is transparent, so this IS the map's
@@ -51,9 +51,9 @@ html[data-brand='mirror'] select option {
     color: var(--am-ink);
 }
 
-/* Keyboard focus: a thin cyan ring, never a filled surface. */
+/* Keyboard focus: an ink ring, never a filled surface. */
 html[data-brand='mirror'] :focus-visible {
-    outline: 1px solid var(--am-cyan);
+    outline: 2px solid var(--am-ink);
     outline-offset: 2px;
 }
 
@@ -62,36 +62,37 @@ html[data-brand='mirror'] :focus-visible {
    place the brand has to out-rank an inline declaration. */
 html[data-brand='mirror'] .deck-tooltip {
     max-width: 260px;
-    padding: 8px 10px !important;
-    background-color: rgba(20, 16, 44, 0.92) !important;
+    padding: 10px 14px !important;
+    background-color: rgba(0, 0, 0, 0.86) !important;
     color: var(--am-ink) !important;
-    border: 1px solid var(--am-fog-2);
-    border-radius: 9px;
+    border: 1.5px solid var(--am-fog-1);
+    border-radius: var(--r-s);
     font-family: var(--am-sans);
-    font-size: 12.5px;
-    line-height: 1.35;
+    font-size: var(--t-small);
+    line-height: var(--l-small);
+    font-weight: var(--w-read);
     text-wrap: pretty;
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
 }
 
 /* MUI tooltips (the tool rail's labels): a mono readout on the deep
    surface, no shadow. */
 html[data-brand='mirror'] .MuiTooltip-tooltip {
-    padding: 6px 9px;
-    background: rgba(14, 11, 32, 0.92);
+    padding: 6px 12px;
+    background: rgba(0, 0, 0, 0.9);
     color: var(--am-ink-dim);
     border: 1px solid var(--am-fog-1);
-    border-radius: 6px;
+    border-radius: var(--r-pill);
     font-family: var(--am-mono);
-    font-size: 9.5px;
+    font-size: var(--t-label);
     font-weight: 400;
-    letter-spacing: 1px;
+    letter-spacing: var(--k-label);
     text-transform: uppercase;
     box-shadow: none;
 }
 html[data-brand='mirror'] .MuiTooltip-arrow {
-    color: rgba(14, 11, 32, 0.92);
+    color: rgba(0, 0, 0, 0.9);
 }
 
 /* Scrollbars: thin, fog-coloured, no track. */
@@ -115,7 +116,7 @@ html[data-brand='mirror'] .react-datepicker {
     background: var(--am-bg-deep);
     color: var(--am-ink);
     border: 1px solid var(--am-fog-1);
-    border-radius: 9px;
+    border-radius: var(--r-m);
     font-family: var(--am-sans);
 }
 html[data-brand='mirror'] .react-datepicker__header {

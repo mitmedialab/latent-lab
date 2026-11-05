@@ -422,21 +422,21 @@
   background-color: transparent;
   border: 1px solid var(--am-fog-1);
   border-bottom: none;
-  border-radius: 9px 9px 0 0;
+  border-radius: var(--r-m) var(--r-m) 0 0;
   font-family: var(--am-mono);
-  font-size: 9.5px;
+  font-size: var(--t-label);
   font-weight: 400;
-  letter-spacing: 1.2px;
+  letter-spacing: var(--k-label);
   text-transform: uppercase;
   color: var(--am-ink-faint);
 }
 
 :global(html[data-brand='mirror']) .sidebarSection,
 :global(html[data-brand='mirror']) .promptSection {
-  background-color: rgba(14, 11, 32, 0.6);
+  background-color: rgba(0, 0, 0, 0.6);
   border: 1px solid var(--am-fog-1);
   border-top: none;
-  border-radius: 0 0 9px 9px;
+  border-radius: 0 0 var(--r-m) var(--r-m);
 }
 
 :global(html[data-brand='mirror']) .workbenchHeader,
@@ -450,7 +450,7 @@
 }
 
 :global(html[data-brand='mirror']) .workbenchImageCover {
-  background-image: linear-gradient(rgba(14, 11, 32, 0) 30%, rgba(14, 11, 32, 0.92));
+  background-image: linear-gradient(rgba(0, 0, 0, 0) 30%, rgba(0, 0, 0, 0.92));
 }
 
 :global(html[data-brand='mirror']) .workbenchTitle {
@@ -508,7 +508,7 @@
 :global(html[data-brand='mirror']) .promptTextarea {
   background-color: var(--am-bg-deep);
   border: 1px solid var(--am-fog-1);
-  border-radius: 8px;
+  border-radius: var(--r-s);
   font-family: var(--am-mono);
   color: var(--am-ink-dim);
 }

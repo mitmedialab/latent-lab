@@ -277,7 +277,7 @@
    sheet; the rest re-point the shared classes.
    ===================================================== */
 :global(html[data-brand='mirror']) .infoBackground {
-  background-color: rgba(10, 8, 24, 0.72);
+  background-color: rgba(0, 0, 0, 0.72);
   backdrop-filter: blur(20px);
 }
 

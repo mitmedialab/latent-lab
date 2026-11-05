@@ -85,7 +85,7 @@
    dim ink, the status as a mono readout.
    ===================================================== */
 :global(html[data-brand='mirror']) .initLoading {
-  background-color: rgba(10, 8, 24, 0.72);
+  background-color: rgba(0, 0, 0, 0.72);
 }
 
 :global(html[data-brand='mirror']) .loadingContainer {
@@ -107,14 +107,14 @@
 }
 
 :global(html[data-brand='mirror']) .header em {
-  font-style: italic;
+  font-style: normal;
   color: var(--am-violet);
 }
 
 :global(html[data-brand='mirror']) .loading {
   font-family: var(--am-mono);
-  font-size: 10.5px;
-  letter-spacing: 1.4px;
+  font-size: var(--t-label);
+  letter-spacing: var(--k-label);
   text-transform: uppercase;
   color: var(--am-ink-faint);
 }

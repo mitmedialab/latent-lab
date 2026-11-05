@@ -269,10 +269,10 @@
    ===================================================== */
 :global(html[data-brand='mirror']) .panelInner {
     background: var(--am-panel);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
-    border: 1px solid var(--am-fog-1);
-    border-radius: 9px;
+    -webkit-backdrop-filter: var(--am-blur);
+    backdrop-filter: var(--am-blur);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: var(--r-m);
     font-family: var(--am-sans);
 }
 
@@ -283,9 +283,9 @@
 
 :global(html[data-brand='mirror']) .sectionTitle {
     font-family: var(--am-mono);
-    font-size: 10.5px;
+    font-size: var(--t-label);
     font-weight: 400;
-    letter-spacing: 1.4px;
+    letter-spacing: var(--k-label);
     text-transform: uppercase;
     color: var(--am-ink-faint);
 }
@@ -332,7 +332,7 @@
 :global(html[data-brand='mirror']) .imageCover {
     height: 132px;
     border-radius: 6px;
-    background-image: linear-gradient(rgba(14, 11, 32, 0) 30%, rgba(14, 11, 32, 0.92));
+    background-image: linear-gradient(rgba(0, 0, 0, 0) 30%, rgba(0, 0, 0, 0.92));
 }
 
 :global(html[data-brand='mirror']) .title {
