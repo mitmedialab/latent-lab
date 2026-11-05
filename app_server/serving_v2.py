@@ -995,6 +995,49 @@ def thumbnails_pending(session: Session, dataset_id: int) -> bool:
     return row is not None
 
 
+def missing_topics_warning(session: Session, dataset) -> Optional[str]:
+    """A complete dataset whose selected topic producer(s) have no ``ready``
+    set, although it has items to label: the map draws no labels and
+    "Color by: Cluster" paints every point grey, while status says
+    complete. Names the producer(s) and the root job failure when one is
+    recorded, so the tile / API does not read as a plain success."""
+    from shared.ingest.engine import resolve_topic_modes
+    from shared.jobs.status import root_failure
+
+    settings = getattr(dataset, "settings", None) or {}
+    missing = []
+    for producer in resolve_topic_modes(settings):
+        ready = (
+            session.query(TopicSet.id)
+            .filter(
+                TopicSet.dataset_id == dataset.id,
+                TopicSet.producer == producer,
+                TopicSet.state == "ready",
+            )
+            .first()
+        )
+        if ready is None:
+            missing.append(producer)
+    if not missing:
+        return None
+    # Topic builds need at least two embedded items; a one-item dataset
+    # legitimately has none.
+    if (
+        session.query(Item.id)
+        .filter(Item.dataset_id == dataset.id, Item.lifecycle == "active")
+        .limit(2)
+        .count()
+        < 2
+    ):
+        return None
+    names = " / ".join(p.replace("_", "-") for p in missing)
+    text = f"no {names} topics were built"
+    failure = root_failure(session, dataset.id)
+    if failure:
+        text += f" ({failure['kind']} failed: {failure['error']})"
+    return text + "; reprocess the dataset to rebuild them"
+
+
 def get_progress(session: Session, dataset) -> dict:
     """The home tile's /progress document for a v2 dataset, read from the
     job table instead of the legacy processor's in-memory map (which never
@@ -1026,6 +1069,15 @@ def get_progress(session: Session, dataset) -> dict:
     status = getattr(dataset, "status", None)
     base = {"total_steps": V2_PROGRESS_TOTAL_STEPS, "engine": "v2", "jobs": totals}
     if status == "complete":
+        warning = missing_topics_warning(session, dataset)
+        if warning:
+            return {
+                **base,
+                "step": V2_PROGRESS_TOTAL_STEPS,
+                "progress": 100,
+                "message": f"Complete, but {warning}",
+                "warnings": [warning],
+            }
         return {**base, "step": V2_PROGRESS_TOTAL_STEPS, "progress": 100, "message": "Complete"}
     if status == "error":
         from shared.jobs.status import root_failure

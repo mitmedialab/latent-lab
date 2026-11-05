@@ -19,6 +19,8 @@ from sqlalchemy.orm import Session
 
 from shared.database.v2.models import EmbeddingSpace, TopicNode, TopicSet
 
+from .topic_labels import unique_label
+
 logger = logging.getLogger(__name__)
 
 BRANCHING = 8
@@ -79,6 +81,15 @@ def build_depth_tree(
         .all()
     )
     current = [n for n in current if n.embedding]
+    # Every label already in the set (leaves included): a parent that
+    # repeats a leaf's name — or another parent's — would violate
+    # uq_topic_canonical and abort the build.
+    seen_labels = {
+        text
+        for (text,) in session.query(TopicNode.canonical_text).filter(
+            TopicNode.topic_set_id == topic_set.id
+        )
+    }
     created = 0
     level = 0
     while len(current) > BRANCHING:
@@ -95,7 +106,9 @@ def build_depth_tree(
                 next_level.append(children[0])
                 continue
             names = [ch.canonical_text for ch in children]
-            label = _llm_label_group(names)
+            label = unique_label(
+                _llm_label_group(names), seen_labels, fallback=f"group {level}.{c + 1}"
+            )
             import numpy as np
 
             centroid = np.mean(

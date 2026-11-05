@@ -687,6 +687,23 @@ def topics_rebuild(session: Session, payload: dict) -> dict:
     session.add(topic_set)
     session.commit()
 
+    try:
+        return _rebuild_into(session, dataset_id, topic_set, prior, space, generation)
+    except Exception as exc:
+        from shared.analysis.topic_sets import abandon_topic_set
+
+        abandon_topic_set(session, topic_set.id, exc)
+        raise
+
+
+def _rebuild_into(
+    session: Session,
+    dataset_id: int,
+    topic_set: TopicSet,
+    prior: Optional[TopicSet],
+    space: EmbeddingSpace,
+    generation: int,
+) -> dict:
     items = (
         session.query(Item)
         .filter(Item.dataset_id == dataset_id, Item.lifecycle == "active")
