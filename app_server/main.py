@@ -2434,13 +2434,25 @@ def reprocess_dataset(
             weight_class="cpu",
             force=True,
         )
+        # A failed earlier topic build left no ready set: rebuild it on the
+        # new layout, and let finalize wait for it.
+        from shared.ingest.engine import schedule_missing_topic_sets
+
+        topic_jobs = schedule_missing_topic_sets(
+            session,
+            dataset.id,
+            space.id,
+            dataset.settings or {},
+            depends_on=[fit_job.id],
+            batch_label=f"refit-gen{gen}",
+        )
         enqueue_job(
             session,
             "finalize_ingest",
             dataset_id=dataset.id,
             payload={"dataset_id": dataset.id, "batch": f"refit-gen{gen}"},
             key_inputs={"dataset_id": dataset.id, "batch": f"refit-gen{gen}"},
-            depends_on=[fit_job.id],
+            depends_on=[fit_job.id] + topic_jobs,
             force=True,
         )
         return {

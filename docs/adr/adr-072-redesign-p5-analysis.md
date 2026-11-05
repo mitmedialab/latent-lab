@@ -123,6 +123,46 @@ extraction sees chunks and anchoring sees points. The CSV door,
 live sync, re-ingest, and migration all route through it — migrated
 datasets get their analysis regenerated (D4) by construction.
 
+### Post-review: a failed topic build must stay recoverable
+
+A production CSV dataset (1,081 items, repetitive "<episode> · <time>"
+titles) reached `complete` with no labels and a grey "Color by: Cluster"
+map. Four defects compounded:
+
+1. **Duplicate cluster labels aborted the build.** The LLM labels one
+   cluster at a time and sees nothing of its siblings, so two clusters
+   came back as "daily show segments" and the insert hit
+   `uq_topic_canonical`. Every producer now passes labels through
+   `shared/analysis/topic_labels.unique_label` (collision → " (2)",
+   " (3)", …, kept within 80 chars; blank → a per-cluster fallback), and
+   the top-down prompt carries each sample's lead text beside its title
+   (`_lead_texts`), so labels depend on more than the title column.
+2. **The partial set was left behind, with no record of why.**
+   `shared/analysis/topic_sets.abandon_topic_set` is the one failure
+   path for `topics_top_down` and `topics_rebuild`: roll back, drop the
+   set's committed nodes, park the set as `failed` with the error in
+   `params.error`. Serving reads only `ready` sets; the next successful
+   build is still numbered off the last READY generation.
+3. **`/reprocess` could not recover it.** The reingest replayed unchanged
+   content, nothing was "touched", so `schedule_batch_followups` never
+   enqueued a topic job and `finalize_ingest` flipped the dataset to
+   `complete`. `schedule_missing_topic_sets` now enqueues a full build
+   for every selected producer that has no `ready` set (when the dataset
+   has items), gated like the rest, and finalize waits on it; both
+   `schedule_batch_followups` and the no-retained-batches refit branch of
+   `/reprocess` call it. Idempotent: a ready set means no work.
+4. **"Complete" hid the gap.** `serving_v2.get_progress` answers a
+   complete dataset without its topic set(s) with `Complete, but no
+   top-down topics were built (topics_top_down failed: …); reprocess the
+   dataset to rebuild them` plus a `warnings` list; a one-item dataset
+   (nothing to cluster) is not warned about.
+
+Tests: `tests/test_topic_labels.py` (pure), `tests/test_topics_recovery.py`
+(pgvector Postgres: duplicate and blank labels, failed-build parking for
+both producers, the unchanged-replay rescheduling and its idempotence, a
+fail-then-recover run through the real queue, tree-label uniqueness, the
+progress warning).
+
 ## Consequences
 
 - The three-store topic split (topic/reduced_topic, cluster_label,

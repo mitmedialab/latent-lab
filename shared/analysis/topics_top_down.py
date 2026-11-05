@@ -25,6 +25,8 @@ from typing import List
 from sqlalchemy.orm import Session
 
 from shared.database.v2.models import (
+    Chunk,
+    ChunkSet,
     EmbeddingSpace,
     Item,
     ItemEmbedding,
@@ -36,10 +38,40 @@ from shared.database.v2.models import (
 from shared.events import append_event
 from shared.jobs import step
 
+from .topic_labels import unique_label
+from .topic_sets import abandon_topic_set
+
 logger = logging.getLogger(__name__)
 
 MID_DIMS = 30
 SAMPLE_PER_CLUSTER = 8
+LEAD_TEXT_CHARS = 200
+
+
+def _lead_texts(session: Session, item_ids: List[int]) -> dict:
+    """The first text chunk of each item's ACTIVE chunk set, by item id —
+    the lead text the cluster prompt shows beside the title. Labels built
+    from titles alone collapse on repetitive titles ("<episode> · <time>"),
+    which is how two clusters came back with the same label."""
+    if not item_ids:
+        return {}
+    rows = (
+        session.query(ChunkSet.item_id, Chunk.text)
+        .join(Chunk, Chunk.chunk_set_id == ChunkSet.id)
+        .filter(
+            ChunkSet.item_id.in_(item_ids),
+            ChunkSet.status == "active",
+            Chunk.modality == "text",
+            Chunk.text.isnot(None),
+        )
+        .order_by(ChunkSet.item_id, ChunkSet.id, Chunk.ordinal)
+        .all()
+    )
+    leads: dict = {}
+    for item_id, text in rows:
+        if item_id not in leads and text and text.strip():
+            leads[item_id] = " ".join(text.split())[:LEAD_TEXT_CHARS]
+    return leads
 
 
 def _llm_label_cluster(samples: List[dict]) -> str:
@@ -161,21 +193,55 @@ def topics_top_down(session: Session, payload: dict) -> dict:
         params={"method": "kmeans_mid_dim", "k": int(k), "mid_dims": int(X.shape[1])},
     )
     session.add(topic_set)
-    session.flush()
+    # Committed up front so a failed build leaves a 'failed' set carrying
+    # its error (abandon_topic_set) rather than nothing — the trail the
+    # operator needs when a map comes up without labels.
+    session.commit()
+    try:
+        return _build_top_down(
+            session, dataset_id, topic_set, prior, items, labels, centroids, int(k)
+        )
+    except Exception as exc:
+        abandon_topic_set(session, topic_set.id, exc)
+        raise
 
+
+def _build_top_down(
+    session: Session,
+    dataset_id: int,
+    topic_set: TopicSet,
+    prior,
+    items,
+    labels,
+    centroids,
+    k: int,
+) -> dict:
     from shared.analysis.projection import get_promoted_projection
 
     projection = get_promoted_projection(session, dataset_id, "item")
+    leads = _lead_texts(
+        session,
+        [
+            m.id
+            for c in range(k)
+            for m in [it for it, l in zip(items, labels) if l == c][:SAMPLE_PER_CLUSTER]
+        ],
+    )
+    seen_labels: set = set()
     created = 0
-    for c in range(int(k)):
+    for c in range(k):
         members = [it for it, l in zip(items, labels) if l == c]
         if not members:
             continue
         samples = [
-            {"title": m.title or m.native_id, "text": None}
+            {"title": m.title or m.native_id, "text": leads.get(m.id)}
             for m in members[:SAMPLE_PER_CLUSTER]
         ]
-        label = _llm_label_cluster(samples)
+        # Two clusters may come back with the same label (the LLM sees one
+        # cluster at a time); uq_topic_canonical would abort the build.
+        label = unique_label(
+            _llm_label_cluster(samples), seen_labels, fallback=f"cluster {c + 1}"
+        )
         node = TopicNode(
             topic_set_id=topic_set.id,
             canonical_text=label,

@@ -248,7 +248,20 @@ behavior:
   promotion at `POST /v2/dataset/{id}/projection/{pid}/promote` applies
   retention (`LATENTLAB_GENERATION_RETENTION[_DAYS]`, default 2/90).
   Legacy `/topics` endpoints serve v2 datasets (producer in
-  `extraction_method`, `member_count` now on the wire).
+  `extraction_method`, `member_count` now on the wire). **A failed topic
+  build stays recoverable** (ADR-072 §Post-review): cluster / group labels
+  go through `topic_labels.unique_label` before insert (two clusters
+  labelled alike used to hit `uq_topic_canonical` and abort the build),
+  the top-down prompt shows each sample's lead text beside its title, a
+  build that raises parks its set as `failed` with the error in
+  `params.error` (`topic_sets.abandon_topic_set`; never a stray
+  `building` set), `schedule_missing_topic_sets` enqueues a full build
+  for any selected producer without a `ready` set even when a replay
+  (`reingest`, re-sync, refit) touched nothing — so `/reprocess` rebuilds
+  the topics instead of "completing" a label-less map — and
+  `serving_v2.get_progress` says `Complete, but no … topics were built
+  (<root failure>)` with a `warnings` list when that still happens.
+  Tests: `tests/test_topic_labels.py`, `tests/test_topics_recovery.py`.
 - **Delete-while-processing**: the homescreen tile's delete button renders
   in every status (busy tiles get a stop-and-delete confirm; 'deleting'
   tiles go unclickable). `DELETE /dataset/{id}` marks 'deleting' first, and

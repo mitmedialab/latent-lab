@@ -28,7 +28,7 @@ callers that don't run the worker pool.
 import dataclasses
 import datetime
 import logging
-from typing import List, Optional
+from typing import List, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
@@ -528,6 +528,86 @@ def resolve_topic_modes(dataset_settings: Optional[dict]) -> tuple:
     return modes or ("top_down",)
 
 
+def _has_ready_topic_set(session: Session, dataset_id: int, producer: str) -> bool:
+    from shared.database.v2.models import TopicSet as _TopicSet
+
+    return (
+        session.query(_TopicSet.id)
+        .filter(
+            _TopicSet.dataset_id == dataset_id,
+            _TopicSet.producer == producer,
+            _TopicSet.state == "ready",
+        )
+        .first()
+        is not None
+    )
+
+
+def _has_active_items(session: Session, dataset_id: int) -> bool:
+    return (
+        session.query(Item.id)
+        .filter(Item.dataset_id == dataset_id, Item.lifecycle == "active")
+        .first()
+        is not None
+    )
+
+
+TOPIC_BUILD_KIND = {"top_down": "topics_top_down", "bottom_up": "topics_rebuild"}
+
+
+def schedule_missing_topic_sets(
+    session: Session,
+    dataset_id: int,
+    space_id: int,
+    dataset_settings: Optional[dict],
+    depends_on: List[int],
+    batch_label: str,
+    producers: Optional[Sequence[str]] = None,
+) -> List[int]:
+    """Enqueue a FULL build for every selected topic producer that has no
+    ``ready`` set, when the dataset has items to label. Returns the job ids.
+
+    This is the recovery leg: a topic build that failed (a parked
+    ``topics_top_down`` / ``topics_rebuild``) leaves the dataset with
+    embeddings, a layout and no labels, and a replay of unchanged content
+    (``reingest``, a live re-sync, a refit) touches nothing — so the
+    per-batch scheduling above never re-enqueued the build and
+    ``/reprocess`` "completed" the dataset without topics. Idempotent: a
+    ready set means nothing to do.
+
+    ``producers`` narrows the check to the given ones (callers that already
+    scheduled incremental work for a producer leave it out); default: the
+    dataset's resolved topic modes."""
+    modes = list(producers) if producers is not None else list(resolve_topic_modes(dataset_settings))
+    jobs: List[int] = []
+    for producer in modes:
+        kind = TOPIC_BUILD_KIND.get(producer)
+        if kind is None or _has_ready_topic_set(session, dataset_id, producer):
+            continue
+        if not _has_active_items(session, dataset_id):
+            break
+        job = enqueue(
+            session,
+            kind,
+            dataset_id=dataset_id,
+            payload={
+                "dataset_id": dataset_id,
+                "space_id": space_id,
+                "settings": dataset_settings or {},
+            },
+            key_inputs={"dataset_id": dataset_id, "kind": kind, "batch": batch_label},
+            depends_on=list(depends_on),
+            weight_class="cpu",
+            force=True,
+        )
+        logger.info(
+            f"dataset {dataset_id}: no ready {producer} topic set — {kind} "
+            f"enqueued as job {job.id} ({batch_label})"
+        )
+        jobs.append(job.id)
+    return jobs
+
+
 def schedule_batch_followups(
     session: Session,
     dataset_id: int,
@@ -585,6 +665,7 @@ def schedule_batch_followups(
     # so extraction sees chunks and anchoring sees points.
     topic_modes = resolve_topic_modes(dataset_settings)
     touched = result.touched()
+    scheduled_producers: set = set()
     if "bottom_up" in topic_modes and (touched or result.retracted):
         import hashlib as _hashlib
         import json as _json
@@ -613,19 +694,9 @@ def schedule_batch_followups(
             force=True,
         )
         followups.append(topics_job.id)
+        scheduled_producers.add("bottom_up")  # topics_update creates the set
     if "top_down" in topic_modes and (touched or result.retracted):
-        from shared.database.v2.models import TopicSet as _TopicSet
-
-        has_ready = (
-            session.query(_TopicSet.id)
-            .filter(
-                _TopicSet.dataset_id == dataset_id,
-                _TopicSet.producer == "top_down",
-                _TopicSet.state == "ready",
-            )
-            .first()
-            is not None
-        )
+        has_ready = _has_ready_topic_set(session, dataset_id, "top_down")
         if has_ready:
             # Streaming assign: later batches join the nearest existing
             # cluster (and retracted items leave theirs) instead of waiting
@@ -658,25 +729,21 @@ def schedule_batch_followups(
                 force=True,
             )
             followups.append(assign_job.id)
-        elif touched:
-            topics_job = enqueue(
-                session,
-                "topics_top_down",
-                dataset_id=dataset_id,
-                payload={
-                    "dataset_id": dataset_id,
-                    "space_id": space_id,
-                    "settings": dataset_settings or {},
-                },
-                key_inputs={
-                    "dataset_id": dataset_id, "kind": "topics_top_down",
-                    "batch": batch_label,
-                },
-                depends_on=deps + followups,
-                weight_class="cpu",
-                force=True,
-            )
-            followups.append(topics_job.id)
+            scheduled_producers.add("top_down")
+    # Producers the batch gave no work to but that have no ready set (a
+    # failed earlier build, replayed unchanged content): full build now,
+    # gated like the rest, so the dataset never completes without topics.
+    followups.extend(
+        schedule_missing_topic_sets(
+            session,
+            dataset_id,
+            space_id,
+            dataset_settings,
+            depends_on=deps + followups,
+            batch_label=batch_label,
+            producers=[m for m in topic_modes if m not in scheduled_producers],
+        )
+    )
 
     # Thumbnails / atlases for items that carry image chunks (phase E):
     # one cheap job per batch that touched items; a no-op for text-only
