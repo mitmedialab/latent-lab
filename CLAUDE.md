@@ -434,9 +434,14 @@ commit and HEAD keeps its previous content until the next delta sync or a
 `is_file_in_database(..., dataset=)`) are source-aware too: a live-URL
 dataset's objects carry the adapter's `link_for` URL (the GitHub blob URL
 for git), not `file://`, and matching on `file://` was what made every
-re-delivered file a second copy plus a full re-embed. Tests:
+re-delivered file a second copy plus a full re-embed. The same check is
+what lets the legacy drain dispatch a URL source's `modified_files` leg
+(a git diff `M`) with the new files (`utils/live_dispatch.files_to_ingest`):
+`process_queue` finds the existing object by its link and replaces it, so
+an edited article reaches the map; a local folder's modified events
+(watchdog fires on every save) stay undispatched, as before. Tests:
 `tests/test_live_source_full_state_legacy.py`,
-`tests/test_git_sync_lost_sha.py`.
+`tests/test_git_sync_lost_sha.py`, `tests/test_live_dispatch.py`.
 
 ### Author-level chunking for git sources (ADR-058)
 

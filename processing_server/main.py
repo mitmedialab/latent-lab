@@ -56,6 +56,7 @@ from shared.live_sources import build_adapter, working_tree_path
 from parallel_processor import initialize_parallel_processor, get_parallel_processor
 from process_exit import arm_exit_watchdog, exit_for_restart, supervisor_restarts
 from dataset_processor import file_deletion, process_reducer
+from utils.live_dispatch import files_to_ingest
 from utils.clustering import run_kmeans_clustering, run_all_clustering
 from utils.data import is_supported_extension
 from utils.database import update_object_title_in_database, update_cluster_topic_for_reduced_objects, update_kmeans_cluster_assignments
@@ -1256,17 +1257,28 @@ async def main():
                             )
                             continue
 
-                        if changes["new_files"]:
-                            logger.info(f"New files detected for dataset {dataset_id}: {len(changes['new_files'])} files")
+                        # A URL source's modified leg (a git diff 'M')
+                        # rides with the new files: process_queue finds the
+                        # existing object by its link and replaces it, so
+                        # the edit reaches the map (utils/live_dispatch.py;
+                        # a local folder's modified events stay undispatched).
+                        to_ingest = files_to_ingest(changes, live_dataset.source_type)
+                        if to_ingest:
+                            n_mod = len(to_ingest) - len(changes["new_files"])
+                            logger.info(
+                                f"New files detected for dataset {dataset_id}: "
+                                f"{len(changes['new_files'])} files"
+                                + (f" (+{n_mod} modified)" if n_mod else "")
+                            )
                             # Submit live folder update for processing
                             await parallel_processor.submit_dataset_for_processing(
-                                dataset_id, changes["new_files"]
+                                dataset_id, to_ingest
                             )
                             await notify_clients(
                                 json.dumps({
                                     "type": "new_files",
                                     "dataset_id": dataset_id,
-                                    "new_files": changes["new_files"]
+                                    "new_files": to_ingest
                                 })
                             )
 
