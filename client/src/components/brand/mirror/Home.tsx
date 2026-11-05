@@ -45,9 +45,11 @@ export interface MirrorHomeProps {
     onOpen: (d: Dataset) => void;
     onNew: () => void;
     onSignIn: () => void;
+    /** Unused here since the redesign: sign out lives on the account view. */
     onSignOut: () => void;
     onGuide: () => void;
     onAbout: () => void;
+    /** Unused here since the redesign: AI settings live on the account view. */
     onSettings?: () => void;
     onRename: (d: Dataset, next: string) => Promise<void>;
     onDelete: (d: Dataset) => Promise<void>;
@@ -399,21 +401,11 @@ export default function MirrorHome(p: MirrorHomeProps) {
                                 About
                             </button>
                         )}
-                        {!p.isTenantUser && p.onSettings && (
-                            <button type="button" className={styles.opt} onClick={p.onSettings} disabled={!p.backendReady}>
-                                AI settings
-                            </button>
-                        )}
                         {!p.isTenantUser &&
                             (p.userLoggedIn ? (
-                                <>
-                                    <button type="button" onClick={p.onSignOut} disabled={!p.backendReady}>
-                                        Sign out
-                                    </button>
-                                    <Link href="/account" className={`${styles.pill} ${styles.navPill}`}>
-                                        Account
-                                    </Link>
-                                </>
+                                <Link href="/account" className={`${styles.pill} ${styles.navPill}`}>
+                                    Account
+                                </Link>
                             ) : (
                                 <button type="button" className={`${styles.pill} ${styles.navPill}`} onClick={p.onSignIn} disabled={!p.backendReady}>
                                     Sign in

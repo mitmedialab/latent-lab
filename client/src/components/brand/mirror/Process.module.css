@@ -194,6 +194,7 @@
     font-weight: var(--w-read);
 }
 .id {
+    font-weight: var(--w-read);
     color: var(--am-ink-faint);
     display: flex;
     gap: 10px;

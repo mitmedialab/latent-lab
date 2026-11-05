@@ -1336,8 +1336,8 @@ be its own scroll container: the app shell keeps `body { overflow: hidden }`
 (`globals.css`, for the map), so a root at `min-height: 100vh` grows past
 the window and is clipped with no way to scroll (the Mirror upload footer
 and its "Explore the map" vanished on laptops). Use `height: 100dvh` with
-`overflow-y: auto`, or pin header/footer and scroll the middle as
-`mirror/Upload.module.css` does; `brand/*/__tests__` pin both.
+`overflow-y: auto` (every Mirror screen does this; their scrollbars overlay
+the page so they never narrow the layout); `brand/*/__tests__` pin it.
 
 **Mirror map chrome.** The map view on a Mirror build carries the same
 Nothing-style system as its landing and upload screens, restyle only — every

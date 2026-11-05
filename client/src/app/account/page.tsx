@@ -10,13 +10,17 @@ import { ACTIVE_BRAND } from '@/lib/brand/registry';
  */
 
 import { useEffect, useState } from 'react';
-import { useSession } from 'next-auth/react';
+import { signOut, useSession } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/form/input';
 import { Icon } from '@/components/ui/icons';
 import { BASE_URL } from '@/constants';
 import { useTenantSession } from '@/hooks/useTenantSession';
+import MirrorAccount from '@/components/brand/mirror/Account';
+import GuideModal from '@/components/GuideModal';
+import InfoModal from '@/components/InfoModal';
+import AISettingsModal from '@/components/AISettingsModal';
 
 interface ApiKeyListItem {
     id: number;
@@ -48,6 +52,10 @@ export default function AccountPage() {
     const [newExpiry, setNewExpiry] = useState<number | null>(DEFAULT_EXPIRY_DAYS);
     const [creating, setCreating] = useState(false);
     const [justCreated, setJustCreated] = useState<CreateResponse | null>(null);
+    // Algorithmic Mirror's account view (mirror-design/mirror-home.html #account).
+    const isMirror = ACTIVE_BRAND.slug === 'mirror';
+    const [mirrorCount, setMirrorCount] = useState<number | null>(null);
+    const [mirrorModal, setMirrorModal] = useState<'guide' | 'about' | 'settings' | null>(null);
 
     // Redirect to /login if unauthenticated. The API-key endpoints
     // require a session cookie, so we don't even try the call until we
@@ -83,8 +91,26 @@ export default function AccountPage() {
         }
     }, [sessionStatus]);
 
+    // Mirror shows how many mirrors the account owns (the same list the
+    // home screen reads).
+    useEffect(() => {
+        if (!isMirror || sessionStatus !== 'authenticated') return;
+        const id = session?.user?.id;
+        const email = session?.user?.email;
+        fetch(`${BASE_URL}/dataset`, { credentials: 'include' })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((list: Array<{ owner_id?: string; email?: string }> | null) => {
+                if (Array.isArray(list)) setMirrorCount(list.filter((d) => d.owner_id === id || d.email === email).length);
+            })
+            .catch(() => {});
+    }, [isMirror, sessionStatus, session?.user?.id, session?.user?.email]);
+
     const handleCreate = async () => {
         if (!newName.trim()) return;
+        await createKey(newName.trim(), newExpiry);
+    };
+
+    const createKey = async (name: string, expiresInDays: number | null) => {
         try {
             setCreating(true);
             setError(null);
@@ -93,8 +119,8 @@ export default function AccountPage() {
                 credentials: 'include',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    name: newName.trim(),
-                    expires_in_days: newExpiry,
+                    name,
+                    expires_in_days: expiresInDays,
                 }),
             });
             if (!r.ok) {
@@ -116,6 +142,11 @@ export default function AccountPage() {
 
     const handleRevoke = async (id: number) => {
         if (!confirm('Revoke this key? Calls using it will start to 401.')) return;
+        await revokeKey(id);
+    };
+
+    // The revoke itself; Mirror confirms inside the key's row instead.
+    const revokeKey = async (id: number) => {
         try {
             setError(null);
             const r = await fetch(`${BASE_URL}/v1/auth/api-keys/${id}`, {
@@ -145,6 +176,37 @@ export default function AccountPage() {
             <main className="flex min-h-screen items-center justify-center bg-black text-white">
                 <Icon name="loading" size={32} className="animate-spin" />
             </main>
+        );
+    }
+
+    if (isMirror && !isTenantUser) {
+        return (
+            <MirrorAccount
+                email={session?.user?.email}
+                mirrors={mirrorCount}
+                keys={keys}
+                loadingKeys={loading}
+                error={error}
+                justCreated={justCreated}
+                onDismissCreated={() => setJustCreated(null)}
+                onCreate={async (name, days) => {
+                    setNewName(name);
+                    setNewExpiry(days);
+                    await createKey(name, days);
+                }}
+                onRevoke={revokeKey}
+                onSignOut={async () => {
+                    await signOut({ redirect: false });
+                    router.push('/');
+                }}
+                onGuide={() => setMirrorModal('guide')}
+                onAbout={() => setMirrorModal('about')}
+                onSettings={() => setMirrorModal('settings')}
+            >
+                {mirrorModal === 'guide' && <GuideModal onClose={() => setMirrorModal(null)} showUploading />}
+                {mirrorModal === 'about' && <InfoModal setInfoTriggerd={() => setMirrorModal(null)} />}
+                {mirrorModal === 'settings' && <AISettingsModal onClose={() => setMirrorModal(null)} />}
+            </MirrorAccount>
         );
     }
 
