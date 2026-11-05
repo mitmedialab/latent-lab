@@ -691,6 +691,22 @@ const Visualization = ({
 
     const windowSize = useWindowSize();
     const [viewState, setViewState] = useState<ViewState>(initialViewState);
+    // deck.gl inverts the view matrix on every pan/zoom and in our viewport
+    // filter; a NaN/Infinity zoom or target (e.g. bounds from an empty or
+    // unloaded dataset) makes that matrix singular and unproject() returns
+    // null, which crashed the map. Deck only ever sees a finite view.
+    const safeViewState = useMemo<ViewState>(() => {
+        const vs = viewState as ViewState & { target?: number[]; zoom?: number };
+        const finite = (n: unknown) => typeof n === 'number' && Number.isFinite(n);
+        const zoomOk = finite(vs.zoom);
+        const targetOk = Array.isArray(vs.target) && vs.target.slice(0, 2).every(finite);
+        if (zoomOk && targetOk) return viewState;
+        return {
+            ...viewState,
+            zoom: zoomOk ? vs.zoom : initialViewState.zoom,
+            target: targetOk ? vs.target : [0, 0, 0],
+        } as ViewState;
+    }, [viewState]);
     // Latest viewState for event handlers (onClick fly-to). Handlers read the
     // ref so the big data-layer props memo doesn't have to depend on the whole
     // viewState object — that dependency rebuilt it on every pan/zoom frame.
@@ -1330,9 +1346,15 @@ const Visualization = ({
                 // this includes them, which is strictly more complete.
                 const viewports = (deck as any)?.getViewports?.();
                 const vp = viewports && viewports[0];
-                if (!vp) return;
-                const [ax, ay] = vp.unproject([0, 0]);
-                const [bx, by] = vp.unproject([vp.width, vp.height]);
+                if (!vp || !vp.width || !vp.height) return;
+                // unproject returns null when the view matrix can't be
+                // inverted (a 0-size canvas, or no data yet so no bounds).
+                const a = vp.unproject([0, 0]);
+                const b = vp.unproject([vp.width, vp.height]);
+                if (!a || !b) return;
+                const [ax, ay] = a;
+                const [bx, by] = b;
+                if (![ax, ay, bx, by].every(Number.isFinite)) return;
                 const xLo = Math.min(ax, bx);
                 const xHi = Math.max(ax, bx);
                 const yLo = Math.min(ay, by);
@@ -5848,7 +5870,7 @@ const selectedSisterPointsLayer = useMemo(() => {
                 controller={true}
                 layers={inputLayers}
                 views={view}
-                viewState={viewState}
+                viewState={safeViewState}
                 onViewStateChange={({ viewState: nextViewState, interactionState }: ViewStateChangeParameters) => {
                     // Drop any stale transition props from the emitted viewState
                     // before storing it. Otherwise a transitionInterpolator left
@@ -5905,7 +5927,13 @@ const selectedSisterPointsLayer = useMemo(() => {
                         autoCenteredRef.current = false;
                         autoCenterTargetRef.current = null;
                     }
-                    setViewState(rest as ViewState);
+                    {
+                        const next = rest as ViewState & { target?: number[]; zoom?: number };
+                        const ok =
+                            Number.isFinite(next.zoom as number) &&
+                            (!Array.isArray(next.target) || next.target.slice(0, 2).every(Number.isFinite));
+                        if (ok) setViewState(rest as ViewState);
+                    }
 
                     // map.interaction telemetry: only user-driven pans/zooms
                     // count (programmatic fly-to / search transitions set
@@ -6054,7 +6082,7 @@ const selectedSisterPointsLayer = useMemo(() => {
             <SelectionConnector
                 deckRef={visualizationRef}
                 selectedPointWorldPos={selectedPointWorldPos}
-                viewState={viewState}
+                viewState={safeViewState}
             />
         </div>
     );
