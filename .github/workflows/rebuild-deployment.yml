@@ -8,7 +8,8 @@
 #      own GITHUB_TOKEN (the repo is private; the box keeps no credential) —
 #      and hard-resets the checkout to it
 #   2. stops and removes every container
-#   3. `docker system prune -a --volumes -f`  (images, networks, volumes, cache)
+#   3. `docker system prune -a -f`  (images, networks, build cache — NOT the
+#      named volumes, see NOTE)
 #   4. `make run <env>` — `cloud` for latentlab, latentlabdev and mirror,
 #      `filescape` for filescape
 # then polls the public URL until it answers (warning only, never fails the run).
@@ -34,9 +35,16 @@
 #   click wait for an admin's approval; otherwise anyone with write access
 #   can trigger it. Runs for the same target never overlap (concurrency).
 #
-# NOTE  Step 3 is deliberately destructive: anything in a Docker volume on
-#   that box is gone after a rebuild. `.env` lives on disk and is gitignored,
-#   so it survives the reset in step 1.
+# NOTE  Step 3 removes every image, network and the build cache, but keeps
+#   the named volumes: `live_sources_data` holds push-mode batches that are
+#   kept forever for replay (ADR-053), `telemetry_events_data` the kiosk
+#   telemetry, `parser_models` the parser's model cache, and `git_repos_data`
+#   the live git working trees. `--volumes` used to wipe all of them on every
+#   rebuild (with every container stopped in step 2, no volume is "in use"),
+#   which lost replay history and forced every git dataset to re-clone and
+#   re-sync. A volume that must go is removed by hand on the box
+#   (`docker volume rm <name>`). `.env` lives on disk and is gitignored, so it
+#   survives the reset in step 1.
 
 name: Rebuild deployment
 
@@ -153,8 +161,10 @@ jobs:
             docker rm $ids
           fi
 
-          # 3. nuke docker
-          docker system prune -a --volumes -f
+          # 3. remove images, networks and the build cache — keep the named
+          #    volumes (see NOTE at the top)
+          docker system prune -a -f
+          docker volume ls
 
           # 4. rebuild
           make run "$MAKE_ENV"
