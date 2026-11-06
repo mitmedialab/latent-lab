@@ -4,8 +4,10 @@
  * the upload screen's help show, so the three never disagree.
  *
  * Checked against each service's flow in November 2026 (Google Takeout,
- * TikTok "Download your data", Netflix "Viewing activity", Claude
- * Settings → Privacy). Menu labels move; when one changes, change it here.
+ * TikTok, Netflix, Amazon, Spotify, Letterboxd, Apple Health, Meta,
+ * Google My Ad Center, LinkedIn, Claude), from the services' help pages
+ * where they exist and from export guides where they do not. Menu labels
+ * move; when one changes, change it here.
  * The file names are the ones the server's parsers read
  * (app_server/main.py parse_youtube_* / parse_tiktok_* / parse_netflix_*).
  */
@@ -13,7 +15,8 @@ import type { PlatformKey } from './cloud';
 
 export interface DownloadLink {
     label: string;
-    href: string;
+    /** Omitted where there is no page to open (an app on the phone). */
+    href?: string;
 }
 
 export interface PlatformDownload {
@@ -32,12 +35,19 @@ export interface PlatformDownload {
     note?: string;
 }
 
-/** Another export worth requesting, which the mirror does not read (yet). */
+/**
+ * Another export worth requesting, which the mirror does not read (yet):
+ * a trace you left (orders, listening, health) or what a platform wrote
+ * about you (its ad profile).
+ */
 export interface OtherDownload {
     name: string;
+    group: 'traces' | 'profiles';
     wait: string;
     start: DownloadLink;
     steps: string[];
+    /** The file (or page) worth keeping. */
+    file: string;
     note: string;
 }
 
@@ -96,17 +106,146 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
     },
 ];
 
+export const OTHER_DOWNLOAD_GROUPS: Record<OtherDownload['group'], string> = {
+    traces: 'Your traces',
+    profiles: 'What platforms wrote about you',
+};
+
 export const OTHER_DOWNLOADS: OtherDownload[] = [
     {
+        name: 'Amazon',
+        group: 'traces',
+        wait: 'Usually a few days; up to a month',
+        start: {
+            label: 'Request your data',
+            href: 'https://www.amazon.com/hz/privacy-central/data-requests/preview.html',
+        },
+        steps: [
+            'Sign in on a computer and open Account → Data and privacy → Request your data.',
+            'Choose Your Orders, or Request all your data to also get the products you viewed and searched for.',
+            'Submit, then click Confirm data request in the email Amazon sends; nothing starts until you do.',
+            'When the "Your data is ready" email arrives, download the .zip and unzip it.',
+        ],
+        file: 'Order History.csv (older exports: Retail.OrderHistory.1.csv)',
+        note: 'Each Amazon site is a separate account: amazon.co.jp and amazon.co.uk need their own request.',
+    },
+    {
+        name: 'Chrome history and searches',
+        group: 'traces',
+        wait: 'A few hours to 2 days',
+        start: { label: 'takeout.google.com', href: 'https://takeout.google.com/' },
+        steps: [
+            'Open Google Takeout, click Deselect all and tick Chrome (browser history must be syncing to your Google account).',
+            'For your searches, also tick My Activity and keep only Search under its options.',
+            'Click Next step, then Create export, and download the .zip when Google emails you.',
+        ],
+        file: 'Chrome › History.json (every page you visited, searches included)',
+        note: 'Location history is no longer in Takeout: Google Maps keeps Timeline on your phone.',
+    },
+    {
+        name: 'Spotify',
+        group: 'traces',
+        wait: 'Account data about 5 days; extended history up to 30',
+        start: { label: 'spotify.com/account/privacy', href: 'https://www.spotify.com/account/privacy/' },
+        steps: [
+            'Open your account privacy page and scroll to Download your data.',
+            'Tick Account data (the last year) and, for every play since you joined, Extended streaming history. Request each.',
+            'Confirm each request from the email Spotify sends, then download from the next email.',
+        ],
+        file: 'StreamingHistory_music_*.json (extended: Streaming_History_Audio_*.json)',
+        note: 'The plays carry the minute you listened, so they show when you sleep as well as what you like.',
+    },
+    {
+        name: 'Letterboxd',
+        group: 'traces',
+        wait: 'Instant',
+        start: { label: 'letterboxd.com/data/export', href: 'https://letterboxd.com/data/export/' },
+        steps: [
+            'Sign in on the website and open Settings → Data → Export your data.',
+            'A .zip downloads straight away; unzip it.',
+        ],
+        file: 'diary.csv, ratings.csv, reviews.csv, watched.csv',
+        note: 'Dates, ratings and your own reviews: taste in your words, next to what Netflix saw you watch.',
+    },
+    {
+        name: 'Apple Health',
+        group: 'traces',
+        wait: 'A few minutes, on the phone',
+        start: { label: 'the Health app on your iPhone' },
+        steps: [
+            'Open the Health app and tap your profile picture.',
+            'Tap Export All Health Data, then Export. Keep the app open and the phone unlocked until it finishes.',
+            'Save export.zip to Files or AirDrop it to your computer, then unzip it.',
+        ],
+        file: 'apple_health_export › export.xml',
+        note: 'Health data is among the most sensitive there is. It is all or nothing: you cannot pick categories.',
+    },
+    {
         name: 'Claude',
+        group: 'traces',
         wait: 'Minutes; the link lasts 24 hours',
         start: { label: 'claude.ai/settings', href: 'https://claude.ai/settings' },
         steps: [
             'On claude.ai or Claude Desktop (not the phone app), click your initials and open Settings.',
-            'Open Privacy and click Export data.',
-            'Download the file from the email within 24 hours; after that, request a new one.',
+            'Open Privacy and click Export data, then download the file from the email within 24 hours.',
         ],
-        note: 'Your conversations, as JSON. Algorithmic Mirror does not read this file yet.',
+        file: 'conversations.json',
+        note: 'Your conversations. What Claude remembers about you is separate: see Claude memory.',
+    },
+    {
+        name: 'Instagram and Facebook',
+        group: 'profiles',
+        wait: 'Usually hours; up to a few days',
+        start: { label: 'accountscenter.instagram.com', href: 'https://accountscenter.instagram.com/' },
+        steps: [
+            'In Instagram, open Settings → Accounts Center → Your information and permissions → Export your information.',
+            'Choose your Instagram account, Some of your information, and tick Ads information.',
+            'Set the date range to All time and the format to JSON, then create the export.',
+            'Download it from the same page when Meta tells you it is ready.',
+        ],
+        file: 'ads_information › advertisers_using_your_activity_or_information.json',
+        note: 'Who uploaded a list with you on it. Accounts Center → Ad preferences shows the categories Meta uses to reach you.',
+    },
+    {
+        name: 'Google My Ad Center',
+        group: 'profiles',
+        wait: 'Instant, a page to read',
+        start: { label: 'myadcenter.google.com', href: 'https://myadcenter.google.com/' },
+        steps: [
+            'Open My Ad Center signed in to your Google account.',
+            'Open the section that lists your profile information: the age, gender, relationship, income, education and industry Google uses for ads.',
+            'There is no download: take a screenshot or copy the page.',
+        ],
+        file: 'the page itself',
+        note: 'Google’s guess, which you can turn off. Compare it with what the others think.',
+    },
+    {
+        name: 'LinkedIn',
+        group: 'profiles',
+        wait: 'Usually within a day; up to 72 hours',
+        start: {
+            label: 'LinkedIn help: download your data',
+            href: 'https://www.linkedin.com/help/linkedin/answer/50191',
+        },
+        steps: [
+            'Open Me → Settings & Privacy → Data privacy → Get a copy of your data.',
+            'Choose the larger data archive and request it.',
+            'Download the .zip from the email LinkedIn sends.',
+        ],
+        file: 'Ad_Targeting.csv',
+        note: 'How LinkedIn sorts you for advertisers: age, degree, seniority, skills.',
+    },
+    {
+        name: 'Claude memory',
+        group: 'profiles',
+        wait: 'Instant',
+        start: { label: 'claude.ai/settings', href: 'https://claude.ai/settings' },
+        steps: [
+            'Open Settings and find your memory (under Capabilities, or its own Memory page).',
+            'Open View and edit your memory and copy it, or ask Claude to write out its memory of you word for word.',
+        ],
+        file: 'the memory text',
+        note: 'What an assistant chose to remember about you, in its own words.',
     },
 ];
 

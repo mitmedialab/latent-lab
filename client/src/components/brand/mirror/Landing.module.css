@@ -761,15 +761,32 @@
 .dlNote a {
     color: var(--am-ink);
 }
-.dlMore {
+/* .h2's little sibling, for the sub-section under it */
+.h3 {
+    font-family: var(--am-serif);
+    font-weight: 400;
+    margin: 0;
+    font-size: var(--t-h3);
+    line-height: var(--l-h3);
+    letter-spacing: var(--k-h3);
+}
+.dlGroup {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-    gap: 16px;
-    align-items: start;
+    gap: 12px;
+}
+.dlGroup > .cap {
+    padding: 8px 10px 0;
+}
+.dlOther .dlStart {
+    text-decoration: none;
+}
+.dlOther a.dlStart {
+    text-decoration: underline;
 }
 .dlTips {
     margin: 0;
-    padding: 12px 10px 0 1.4em;
+    padding: 8px 10px 0 calc(10px + 1.4em);
+    max-width: 72ch;
     display: grid;
     gap: 10px;
     color: var(--am-ink-dim);
@@ -778,9 +795,6 @@
     font-weight: var(--w-read);
 }
 @media (max-width: 860px) {
-    .dlMore {
-        grid-template-columns: 1fr;
-    }
     .dl,
     .dlOther {
         padding: 24px 22px 26px;

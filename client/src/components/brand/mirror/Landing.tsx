@@ -8,6 +8,7 @@ import { PLATFORM_DISCLAIMER } from '@/lib/brand/mirror/cloud';
 import {
     DOWNLOAD_CHECKED,
     DOWNLOAD_TIPS,
+    OTHER_DOWNLOAD_GROUPS,
     OTHER_DOWNLOADS,
     PLATFORM_DOWNLOADS,
 } from '@/lib/brand/mirror/downloadGuide';
@@ -541,43 +542,87 @@ export default function MirrorLanding({
                             </article>
                         ))}
                     </div>
-                    <div className={styles.dlMore}>
-                        <ul className={styles.dlTips}>
-                            {DOWNLOAD_TIPS.map((tip) => (
-                                <li key={tip}>{tip}</li>
-                            ))}
-                        </ul>
-                        {OTHER_DOWNLOADS.map((o) => (
-                            <article
-                                key={o.name}
-                                className={styles.dlOther}
-                                aria-label={`${o.name} export`}
-                            >
-                                <header className={styles.dlHead}>
-                                    <span className={styles.cap}>
-                                        More of your data
-                                    </span>
-                                    <b>{o.name}</b>
-                                    <span className={styles.cap}>{o.wait}</span>
-                                </header>
-                                <ol className={styles.dlSteps}>
-                                    {o.steps.map((step) => (
-                                        <li key={step}>{step}</li>
-                                    ))}
-                                </ol>
-                                <p className={styles.dlNote}>
-                                    {o.note}{' '}
-                                    <a
-                                        href={o.start.href}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                    >
-                                        {o.start.label}
-                                    </a>
-                                </p>
-                            </article>
+                    <ul className={styles.dlTips}>
+                        {DOWNLOAD_TIPS.map((tip) => (
+                            <li key={tip}>{tip}</li>
                         ))}
+                    </ul>
+
+                    <div className={styles.sh} id="more-data">
+                        <h3 className={styles.h3}>More of your data</h3>
+                        <span className={styles.cap}>
+                            Not read by the mirror yet
+                        </span>
                     </div>
+                    <p className={styles.dlLead}>
+                        Your watch history is one trace among many. These are
+                        the others you can ask for, and the profiles platforms
+                        have already written about you.
+                    </p>
+                    {(
+                        Object.keys(OTHER_DOWNLOAD_GROUPS) as Array<
+                            keyof typeof OTHER_DOWNLOAD_GROUPS
+                        >
+                    ).map((group) => (
+                        <section
+                            key={group}
+                            className={styles.dlGroup}
+                            aria-labelledby={`dl-group-${group}`}
+                        >
+                            <span
+                                className={styles.cap}
+                                id={`dl-group-${group}`}
+                            >
+                                {OTHER_DOWNLOAD_GROUPS[group]}
+                            </span>
+                            <div className={styles.three}>
+                                {OTHER_DOWNLOADS.filter(
+                                    (o) => o.group === group
+                                ).map((o) => (
+                                    <article
+                                        key={o.name}
+                                        className={styles.dlOther}
+                                        aria-label={`${o.name} export`}
+                                    >
+                                        <header className={styles.dlHead}>
+                                            <b>{o.name}</b>
+                                            <span className={styles.cap}>
+                                                {o.wait}
+                                            </span>
+                                        </header>
+                                        {o.start.href ? (
+                                            <a
+                                                className={styles.dlStart}
+                                                href={o.start.href}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                            >
+                                                {o.start.label} <Arrow />
+                                            </a>
+                                        ) : (
+                                            <span className={styles.dlStart}>
+                                                {o.start.label}
+                                            </span>
+                                        )}
+                                        <ol className={styles.dlSteps}>
+                                            {o.steps.map((step) => (
+                                                <li key={step}>{step}</li>
+                                            ))}
+                                        </ol>
+                                        <div className={styles.dlFile}>
+                                            <span className={styles.cap}>
+                                                Keep
+                                            </span>
+                                            <code>{o.file}</code>
+                                        </div>
+                                        <p className={styles.dlNote}>
+                                            {o.note}
+                                        </p>
+                                    </article>
+                                ))}
+                            </div>
+                        </section>
+                    ))}
 
                     <div className={styles.sh} id="team">
                         <h2 className={styles.h2}>People</h2>
