@@ -259,6 +259,8 @@
     gap: 16px;
     flex-wrap: wrap;
     padding: 48px 10px 8px;
+    /* #how, #download, #team: land below the sticky nav, not under it */
+    scroll-margin-top: var(--nav-h);
 }
 .h2 {
     font-family: var(--am-serif);
@@ -657,5 +659,130 @@
     .step,
     .prog button {
         transition: none;
+    }
+}
+
+/* how to download your data: one glass card per platform, then tips and
+   the other exports the mirror does not read yet */
+.dlLead {
+    margin: 0;
+    padding: 0 10px 8px;
+    max-width: 60ch;
+    color: var(--am-ink-dim);
+    font-size: var(--t-lead);
+    line-height: var(--l-lead);
+    letter-spacing: var(--k-lead);
+    font-weight: var(--w-read);
+}
+.dl,
+.dlOther {
+    display: grid;
+    align-content: start;
+    gap: 18px;
+    padding: 28px 28px 30px;
+    min-width: 0;
+    border-radius: var(--r-m);
+    background: var(--am-panel);
+    box-shadow: var(--am-edge);
+    -webkit-backdrop-filter: var(--am-blur);
+    backdrop-filter: var(--am-blur);
+    transform: translateZ(0);
+}
+.dlHead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 12px;
+}
+.dlHead b {
+    font-family: var(--am-serif);
+    font-weight: 400;
+    font-size: var(--t-h3);
+    line-height: var(--l-h3);
+    letter-spacing: var(--k-h3);
+}
+.dlHead .cap:last-child {
+    margin-left: auto;
+}
+.dlDot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    align-self: center;
+    flex: none;
+}
+.dlStart {
+    justify-self: start;
+    font-family: var(--am-mono);
+    font-size: 13px;
+    letter-spacing: 0.04em;
+    color: var(--am-ink);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    overflow-wrap: anywhere;
+}
+.dlSteps {
+    margin: 0;
+    padding: 0 0 0 1.4em;
+    display: grid;
+    gap: 10px;
+    color: var(--am-ink-dim);
+    font-size: var(--t-body);
+    line-height: var(--l-body);
+    letter-spacing: var(--k-body);
+    font-weight: var(--w-read);
+}
+.dlSteps li::marker {
+    font-family: var(--am-mono);
+    color: var(--am-ink-faint);
+}
+.dlFile {
+    display: grid;
+    gap: 4px;
+    padding: 14px 16px;
+    border-radius: var(--r-s);
+    border: 1.5px solid var(--am-fog-1);
+}
+.dlFile code {
+    font-family: var(--am-mono);
+    font-size: 15px;
+    color: var(--am-ink);
+    overflow-wrap: anywhere;
+}
+.dlFile small,
+.dlNote {
+    margin: 0;
+    color: var(--am-ink-faint);
+    font-size: var(--t-small);
+    line-height: var(--l-small);
+    letter-spacing: var(--k-small);
+    font-weight: var(--w-read);
+}
+.dlNote a {
+    color: var(--am-ink);
+}
+.dlMore {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 16px;
+    align-items: start;
+}
+.dlTips {
+    margin: 0;
+    padding: 12px 10px 0 1.4em;
+    display: grid;
+    gap: 10px;
+    color: var(--am-ink-dim);
+    font-size: var(--t-body);
+    line-height: var(--l-body);
+    font-weight: var(--w-read);
+}
+@media (max-width: 860px) {
+    .dlMore {
+        grid-template-columns: 1fr;
+    }
+    .dl,
+    .dlOther {
+        padding: 24px 22px 26px;
     }
 }

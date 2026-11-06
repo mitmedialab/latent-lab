@@ -42,7 +42,12 @@ function Section({ section }: { section: GuideSection }) {
                 <ul className={styles.links}>
                     {section.links.map((link) => (
                         <li key={link.href}>
-                            <a href={link.href} target="_blank" rel="noopener noreferrer">
+                            <a
+                                href={link.href}
+                                {...(/^https?:/.test(link.href)
+                                    ? { target: '_blank', rel: 'noopener noreferrer' }
+                                    : {})}
+                            >
                                 {link.title}
                             </a>
                             <span>{link.meta}</span>

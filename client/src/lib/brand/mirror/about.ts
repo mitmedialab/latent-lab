@@ -7,6 +7,7 @@
  * this file. Nothing here promises what the engine does not do.
  */
 import { PLATFORM_DISCLAIMER } from './cloud';
+import { PLATFORM_DOWNLOADS } from './downloadGuide';
 
 /** One processing stage, as the landing's "How it works" lists them. */
 export interface MirrorStage {
@@ -77,26 +78,13 @@ export const MIRROR_ABOUT = {
     },
     reads: {
         heading: 'What it reads',
-        exports: [
-            {
-                platform: 'YouTube',
-                file: 'watch-history.json or .html',
-                how: 'Google Takeout → YouTube and YouTube Music → history → JSON',
-                wait: 'about 2 days',
-            },
-            {
-                platform: 'TikTok',
-                file: 'user_data.json or the TXT export',
-                how: 'Settings and privacy → Account → Download your data → JSON',
-                wait: 'about 4 days',
-            },
-            {
-                platform: 'Netflix',
-                file: 'ViewingActivity.csv',
-                how: 'Account → Profile → Viewing activity → Download all',
-                wait: 'instant',
-            },
-        ] as MirrorExport[],
+        // The same steps as the landing's "How to download your data".
+        exports: PLATFORM_DOWNLOADS.map((d) => ({
+            platform: d.name,
+            file: d.file,
+            how: d.steps.join(' '),
+            wait: d.wait.toLowerCase(),
+        })) as MirrorExport[],
         note: 'One file per platform; any one of the three is enough to build a map.',
     },
     privacy: {

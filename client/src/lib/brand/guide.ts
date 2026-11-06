@@ -17,6 +17,7 @@
 import type { BrandSlug, BrandSpec } from './registry';
 import { PLATFORM_DISCLAIMER } from './mirror/cloud';
 import { MIRROR_ABOUT } from './mirror/about';
+import { PLATFORM_DOWNLOADS } from './mirror/downloadGuide';
 
 export interface GuideTip {
     /** Short lead-in, rendered bold. */
@@ -170,9 +171,9 @@ export const GUIDE_REGISTRY: Record<BrandSlug, GuideContent> = {
             intro:
                 'Every platform has to give you a copy of your own watch history. Request ' +
                 'it, upload it here, and Algorithmic Mirror turns it into a map.',
-            tips: MIRROR_ABOUT.reads.exports.map((e) => ({
-                title: `${e.platform} (${e.wait}).`,
-                body: `${e.how}. You get ${e.file}.`,
+            tips: PLATFORM_DOWNLOADS.map((d) => ({
+                title: `${d.name} (${d.wait.toLowerCase()}).`,
+                body: `${d.steps.join(' ')} Upload ${d.file}.`,
             })).concat([
                 {
                     title: 'Upload.',
@@ -191,6 +192,13 @@ export const GUIDE_REGISTRY: Record<BrandSlug, GuideContent> = {
             outro:
                 'Your files build your mirror and nothing else. It is private to your ' +
                 'account, and you can delete it, and the files, at any time.',
+            links: [
+                {
+                    title: 'How to download your data',
+                    href: '/#download',
+                    meta: 'The same steps on the start page, with links to each service.',
+                },
+            ],
         },
         viewing: {
             label: 'Exploring your mirror',

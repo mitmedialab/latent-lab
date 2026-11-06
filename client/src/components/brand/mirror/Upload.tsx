@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import {
@@ -9,6 +9,7 @@ import {
     PLATFORM_KEYS,
     type PlatformKey,
 } from '@/lib/brand/mirror/cloud';
+import { PLATFORM_DOWNLOADS } from '@/lib/brand/mirror/downloadGuide';
 import styles from './Upload.module.css';
 
 /**
@@ -50,12 +51,12 @@ const ACCEPT: Record<
     },
     tiktok: {
         exts: ['.json', '.txt'],
-        expected: 'user_data.json',
+        expected: 'user_data_tiktok.json',
         alt: 'Watch History.txt',
     },
     netflix: {
         exts: ['.csv', '.numbers'],
-        expected: 'ViewingActivity.csv',
+        expected: 'NetflixViewingHistory.csv',
         alt: '.numbers',
     },
 };
@@ -306,58 +307,41 @@ export default function MirrorUpload({
                                         <b>How to request your export</b>
                                     </button>
                                     <span className={styles.cap}>
-                                        youtube ≈ 2 days · tiktok ≈ 4 days ·
+                                        youtube ≤ 2 days · tiktok 1–4 days ·
                                         netflix instant
                                     </span>
                                 </div>
                                 {helpOpen && (
                                     <dl ref={helpBody}>
-                                        <dt>
-                                            <i
-                                                className={styles.dot}
-                                                style={{
-                                                    background: COLOR.youtube,
-                                                }}
-                                            />
-                                            YouTube
-                                        </dt>
+                                        {PLATFORM_DOWNLOADS.map((d) => (
+                                            <Fragment key={d.key}>
+                                                <dt>
+                                                    <i
+                                                        className={styles.dot}
+                                                        style={{
+                                                            background:
+                                                                COLOR[d.key],
+                                                        }}
+                                                    />
+                                                    {d.name}
+                                                </dt>
+                                                <dd>
+                                                    <a
+                                                        href={d.start.href}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                    >
+                                                        {d.start.label}
+                                                    </a>
+                                                    . {d.steps.slice(1).join(' ')}{' '}
+                                                    Upload <code>{d.file}</code>.
+                                                </dd>
+                                            </Fragment>
+                                        ))}
                                         <dd>
-                                            Google Takeout → select only YouTube
-                                            and YouTube Music → history → choose
-                                            JSON. You&rsquo;ll get{' '}
-                                            <code>watch-history.json</code> (or
-                                            the HTML version; both work).
-                                        </dd>
-                                        <dt>
-                                            <i
-                                                className={styles.dot}
-                                                style={{
-                                                    background: COLOR.tiktok,
-                                                }}
-                                            />
-                                            TikTok
-                                        </dt>
-                                        <dd>
-                                            Settings and privacy → Account →
-                                            Download your data → JSON. The
-                                            archive contains{' '}
-                                            <code>user_data.json</code> (a TXT
-                                            export also works).
-                                        </dd>
-                                        <dt>
-                                            <i
-                                                className={styles.dot}
-                                                style={{
-                                                    background: COLOR.netflix,
-                                                }}
-                                            />
-                                            Netflix
-                                        </dt>
-                                        <dd>
-                                            Account → Profile → Viewing activity
-                                            → Download all. You&rsquo;ll get{' '}
-                                            <code>ViewingActivity.csv</code>{' '}
-                                            immediately.
+                                            <a href="/#download">
+                                                Step-by-step guide
+                                            </a>
                                         </dd>
                                     </dl>
                                 )}

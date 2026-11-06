@@ -5,6 +5,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSession } from 'next-auth/react';
 
 import { PLATFORM_DISCLAIMER } from '@/lib/brand/mirror/cloud';
+import {
+    DOWNLOAD_CHECKED,
+    DOWNLOAD_TIPS,
+    OTHER_DOWNLOADS,
+    PLATFORM_DOWNLOADS,
+} from '@/lib/brand/mirror/downloadGuide';
 import { SCENES, startHeroMirror, startResearchStage } from './landingCanvas';
 import styles from './Landing.module.css';
 
@@ -284,6 +290,7 @@ export default function MirrorLanding({
                     <div className={styles.links}>
                         <a href="#research">Research</a>
                         <a href="#how">How it works</a>
+                        <a href="#download">Download your data</a>
                         <a href="#team">People</a>
                         {/* signed in: every Mirror wordmark leads here, so
                             the way back to the mirrors is on this page */}
@@ -332,6 +339,9 @@ export default function MirrorLanding({
                                 Explore a sample map
                             </Link>
                         )}
+                        <a href="#download" className={styles.pill}>
+                            How to get your data
+                        </a>
                     </div>
                 </div>
             </header>
@@ -470,6 +480,102 @@ export default function MirrorLanding({
                                 <b>{h.title}</b>
                                 <p>{h.body}</p>
                             </div>
+                        ))}
+                    </div>
+
+                    <div className={styles.sh} id="download">
+                        <h2 className={styles.h2}>
+                            How to download your data
+                        </h2>
+                        <span className={styles.cap}>
+                            Steps checked {DOWNLOAD_CHECKED}
+                        </span>
+                    </div>
+                    <p className={styles.dlLead}>
+                        Every platform has to give you a copy of your own
+                        data. Request it from each one, wait for the file,
+                        then upload the one file named below.
+                    </p>
+                    <div className={styles.three}>
+                        {PLATFORM_DOWNLOADS.map((d) => (
+                            <article
+                                key={d.key}
+                                className={styles.dl}
+                                aria-labelledby={`dl-${d.key}`}
+                            >
+                                <header className={styles.dlHead}>
+                                    <i
+                                        className={styles.dlDot}
+                                        style={{
+                                            background: `var(--am-${d.key})`,
+                                        }}
+                                        aria-hidden
+                                    />
+                                    <b id={`dl-${d.key}`}>{d.name}</b>
+                                    <span className={styles.cap}>{d.wait}</span>
+                                </header>
+                                <a
+                                    className={styles.dlStart}
+                                    href={d.start.href}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    {d.start.label} <Arrow />
+                                </a>
+                                <ol className={styles.dlSteps}>
+                                    {d.steps.map((step) => (
+                                        <li key={step}>{step}</li>
+                                    ))}
+                                </ol>
+                                <div className={styles.dlFile}>
+                                    <span className={styles.cap}>
+                                        Upload this file
+                                    </span>
+                                    <code>{d.file}</code>
+                                    <small>in {d.where}</small>
+                                    {d.alt && <small>Also works: {d.alt}</small>}
+                                </div>
+                                {d.note && (
+                                    <p className={styles.dlNote}>{d.note}</p>
+                                )}
+                            </article>
+                        ))}
+                    </div>
+                    <div className={styles.dlMore}>
+                        <ul className={styles.dlTips}>
+                            {DOWNLOAD_TIPS.map((tip) => (
+                                <li key={tip}>{tip}</li>
+                            ))}
+                        </ul>
+                        {OTHER_DOWNLOADS.map((o) => (
+                            <article
+                                key={o.name}
+                                className={styles.dlOther}
+                                aria-label={`${o.name} export`}
+                            >
+                                <header className={styles.dlHead}>
+                                    <span className={styles.cap}>
+                                        More of your data
+                                    </span>
+                                    <b>{o.name}</b>
+                                    <span className={styles.cap}>{o.wait}</span>
+                                </header>
+                                <ol className={styles.dlSteps}>
+                                    {o.steps.map((step) => (
+                                        <li key={step}>{step}</li>
+                                    ))}
+                                </ol>
+                                <p className={styles.dlNote}>
+                                    {o.note}{' '}
+                                    <a
+                                        href={o.start.href}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                    >
+                                        {o.start.label}
+                                    </a>
+                                </p>
+                            </article>
                         ))}
                     </div>
 

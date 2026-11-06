@@ -84,3 +84,13 @@ describe('Mirror upload', () => {
         expect(screen.getByText(/waiting in Your mirrors/)).toBeInTheDocument();
     });
 });
+
+describe('the download steps', () => {
+    it('name a file the upload screen accepts for each platform', async () => {
+        const { PLATFORM_DOWNLOADS } = await import('@/lib/brand/mirror/downloadGuide');
+        const { detectPlatform } = await import('../Upload');
+        for (const d of PLATFORM_DOWNLOADS) {
+            expect(detectPlatform(new File([''], d.file))).toBe(d.key);
+        }
+    });
+});
