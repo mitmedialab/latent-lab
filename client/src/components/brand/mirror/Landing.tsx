@@ -11,6 +11,7 @@ import {
     OTHER_DOWNLOAD_GROUPS,
     OTHER_DOWNLOADS,
     PLATFORM_DOWNLOADS,
+    type OtherDownload,
 } from '@/lib/brand/mirror/downloadGuide';
 import { SCENES, startHeroMirror, startResearchStage } from './landingCanvas';
 import styles from './Landing.module.css';
@@ -205,6 +206,52 @@ function PixelIcon({ rows }: { rows: string[] }) {
 
 function Arrow() {
     return <span aria-hidden>→</span>;
+}
+
+/** One export the mirror does not read yet: a dot for a trace, a ring for an inference. */
+function OtherCard({ o }: { o: OtherDownload }) {
+    const ring = o.group === 'profiles';
+    return (
+        <article
+            className={styles.dl}
+            aria-label={`${o.name} export`}
+            style={{ '--dl-color': o.color } as React.CSSProperties}
+        >
+            <header className={styles.dlHead}>
+                <i
+                    className={`${styles.dlDot}${ring ? ` ${styles.dlRing}` : ''}`}
+                    style={ring ? { borderColor: o.color } : { background: o.color }}
+                    aria-hidden
+                />
+                <b>{o.name}</b>
+                <span className={styles.cap}>{o.wait}</span>
+            </header>
+            {o.start.href ? (
+                <a
+                    className={styles.dlStart}
+                    href={o.start.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    {o.start.label} <Arrow />
+                </a>
+            ) : (
+                <span className={`${styles.dlStart} ${styles.dlStartPlain}`}>
+                    {o.start.label}
+                </span>
+            )}
+            <ol className={styles.dlSteps}>
+                {o.steps.map((step) => (
+                    <li key={step}>{step}</li>
+                ))}
+            </ol>
+            <div className={styles.dlFile}>
+                <span className={styles.cap}>Keep</span>
+                <code>{o.file}</code>
+            </div>
+            <p className={styles.dlNote}>{o.note}</p>
+        </article>
+    );
 }
 
 export default function MirrorLanding({
@@ -486,7 +533,7 @@ export default function MirrorLanding({
 
                     <div className={styles.sh} id="download">
                         <h2 className={styles.h2}>
-                            How to download your data
+                            How to Download Your Data
                         </h2>
                         <span className={styles.cap}>
                             Steps checked {DOWNLOAD_CHECKED}
@@ -495,14 +542,30 @@ export default function MirrorLanding({
                     <p className={styles.dlLead}>
                         Every platform has to give you a copy of your own
                         data. Request it from each one, wait for the file,
-                        then upload the one file named below.
+                        and keep the one file named on its card.
                     </p>
+
+                    <div className={styles.sub} id="traces">
+                        <h3 className={styles.h3}>
+                            {OTHER_DOWNLOAD_GROUPS.traces}
+                        </h3>
+                        <p>
+                            What you watched, bought, played and searched. The
+                            three watch histories build your mirror; the mirror
+                            does not read the others yet.
+                        </p>
+                    </div>
                     <div className={styles.three}>
                         {PLATFORM_DOWNLOADS.map((d) => (
                             <article
                                 key={d.key}
                                 className={styles.dl}
                                 aria-labelledby={`dl-${d.key}`}
+                                style={
+                                    {
+                                        '--dl-color': `var(--am-${d.key})`,
+                                    } as React.CSSProperties
+                                }
                             >
                                 <header className={styles.dlHead}>
                                     <i
@@ -541,88 +604,37 @@ export default function MirrorLanding({
                                 )}
                             </article>
                         ))}
+                        {OTHER_DOWNLOADS.filter((o) => o.group === 'traces').map(
+                            (o) => (
+                                <OtherCard key={o.name} o={o} />
+                            )
+                        )}
                     </div>
+
+                    <div className={styles.sub} id="inferences">
+                        <h3 className={styles.h3}>
+                            {OTHER_DOWNLOAD_GROUPS.profiles}
+                        </h3>
+                        <p>
+                            What platforms have already concluded about you:
+                            the profiles they show advertisers and the memory
+                            an assistant keeps. Ringed, because they are
+                            written about you, not by you.
+                        </p>
+                    </div>
+                    <div className={styles.three}>
+                        {OTHER_DOWNLOADS.filter(
+                            (o) => o.group === 'profiles'
+                        ).map((o) => (
+                            <OtherCard key={o.name} o={o} />
+                        ))}
+                    </div>
+
                     <ul className={styles.dlTips}>
                         {DOWNLOAD_TIPS.map((tip) => (
                             <li key={tip}>{tip}</li>
                         ))}
                     </ul>
-
-                    <div className={styles.sh} id="more-data">
-                        <h3 className={styles.h3}>More of your data</h3>
-                        <span className={styles.cap}>
-                            Not read by the mirror yet
-                        </span>
-                    </div>
-                    <p className={styles.dlLead}>
-                        Your watch history is one trace among many. These are
-                        the others you can ask for, and the profiles platforms
-                        have already written about you.
-                    </p>
-                    {(
-                        Object.keys(OTHER_DOWNLOAD_GROUPS) as Array<
-                            keyof typeof OTHER_DOWNLOAD_GROUPS
-                        >
-                    ).map((group) => (
-                        <section
-                            key={group}
-                            className={styles.dlGroup}
-                            aria-labelledby={`dl-group-${group}`}
-                        >
-                            <span
-                                className={styles.cap}
-                                id={`dl-group-${group}`}
-                            >
-                                {OTHER_DOWNLOAD_GROUPS[group]}
-                            </span>
-                            <div className={styles.three}>
-                                {OTHER_DOWNLOADS.filter(
-                                    (o) => o.group === group
-                                ).map((o) => (
-                                    <article
-                                        key={o.name}
-                                        className={styles.dlOther}
-                                        aria-label={`${o.name} export`}
-                                    >
-                                        <header className={styles.dlHead}>
-                                            <b>{o.name}</b>
-                                            <span className={styles.cap}>
-                                                {o.wait}
-                                            </span>
-                                        </header>
-                                        {o.start.href ? (
-                                            <a
-                                                className={styles.dlStart}
-                                                href={o.start.href}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                            >
-                                                {o.start.label} <Arrow />
-                                            </a>
-                                        ) : (
-                                            <span className={styles.dlStart}>
-                                                {o.start.label}
-                                            </span>
-                                        )}
-                                        <ol className={styles.dlSteps}>
-                                            {o.steps.map((step) => (
-                                                <li key={step}>{step}</li>
-                                            ))}
-                                        </ol>
-                                        <div className={styles.dlFile}>
-                                            <span className={styles.cap}>
-                                                Keep
-                                            </span>
-                                            <code>{o.file}</code>
-                                        </div>
-                                        <p className={styles.dlNote}>
-                                            {o.note}
-                                        </p>
-                                    </article>
-                                ))}
-                            </div>
-                        </section>
-                    ))}
 
                     <div className={styles.sh} id="team">
                         <h2 className={styles.h2}>People</h2>

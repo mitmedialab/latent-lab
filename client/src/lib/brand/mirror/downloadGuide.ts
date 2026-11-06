@@ -43,6 +43,8 @@ export interface PlatformDownload {
 export interface OtherDownload {
     name: string;
     group: 'traces' | 'profiles';
+    /** The card's dot (traces) or ring (inferences). */
+    color: string;
     wait: string;
     start: DownloadLink;
     steps: string[];
@@ -107,13 +109,14 @@ export const PLATFORM_DOWNLOADS: PlatformDownload[] = [
 ];
 
 export const OTHER_DOWNLOAD_GROUPS: Record<OtherDownload['group'], string> = {
-    traces: 'Your traces',
-    profiles: 'What platforms wrote about you',
+    traces: 'Your Traces',
+    profiles: 'Your Inferences',
 };
 
 export const OTHER_DOWNLOADS: OtherDownload[] = [
     {
         name: 'Amazon',
+        color: '#FF8C42',
         group: 'traces',
         wait: 'Usually a few days; up to a month',
         start: {
@@ -131,6 +134,7 @@ export const OTHER_DOWNLOADS: OtherDownload[] = [
     },
     {
         name: 'Chrome history and searches',
+        color: '#4C9DFF',
         group: 'traces',
         wait: 'A few hours to 2 days',
         start: { label: 'takeout.google.com', href: 'https://takeout.google.com/' },
@@ -144,6 +148,7 @@ export const OTHER_DOWNLOADS: OtherDownload[] = [
     },
     {
         name: 'Spotify',
+        color: '#C6F05A',
         group: 'traces',
         wait: 'Account data about 5 days; extended history up to 30',
         start: { label: 'spotify.com/account/privacy', href: 'https://www.spotify.com/account/privacy/' },
@@ -157,6 +162,7 @@ export const OTHER_DOWNLOADS: OtherDownload[] = [
     },
     {
         name: 'Letterboxd',
+        color: '#33D1C4',
         group: 'traces',
         wait: 'Instant',
         start: { label: 'letterboxd.com/data/export', href: 'https://letterboxd.com/data/export/' },
@@ -169,6 +175,7 @@ export const OTHER_DOWNLOADS: OtherDownload[] = [
     },
     {
         name: 'Apple Health',
+        color: '#F5A3FF',
         group: 'traces',
         wait: 'A few minutes, on the phone',
         start: { label: 'the Health app on your iPhone' },
@@ -182,6 +189,7 @@ export const OTHER_DOWNLOADS: OtherDownload[] = [
     },
     {
         name: 'Claude',
+        color: '#D97757',
         group: 'traces',
         wait: 'Minutes; the link lasts 24 hours',
         start: { label: 'claude.ai/settings', href: 'https://claude.ai/settings' },
@@ -194,6 +202,7 @@ export const OTHER_DOWNLOADS: OtherDownload[] = [
     },
     {
         name: 'Instagram and Facebook',
+        color: '#A98BFF',
         group: 'profiles',
         wait: 'Usually hours; up to a few days',
         start: { label: 'accountscenter.instagram.com', href: 'https://accountscenter.instagram.com/' },
@@ -208,6 +217,7 @@ export const OTHER_DOWNLOADS: OtherDownload[] = [
     },
     {
         name: 'Google My Ad Center',
+        color: '#4C9DFF',
         group: 'profiles',
         wait: 'Instant, a page to read',
         start: { label: 'myadcenter.google.com', href: 'https://myadcenter.google.com/' },
@@ -221,6 +231,7 @@ export const OTHER_DOWNLOADS: OtherDownload[] = [
     },
     {
         name: 'LinkedIn',
+        color: '#5EE0FF',
         group: 'profiles',
         wait: 'Usually within a day; up to 72 hours',
         start: {
@@ -237,6 +248,7 @@ export const OTHER_DOWNLOADS: OtherDownload[] = [
     },
     {
         name: 'Claude memory',
+        color: '#D97757',
         group: 'profiles',
         wait: 'Instant',
         start: { label: 'claude.ai/settings', href: 'https://claude.ai/settings' },

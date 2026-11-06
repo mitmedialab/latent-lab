@@ -674,8 +674,7 @@
     letter-spacing: var(--k-lead);
     font-weight: var(--w-read);
 }
-.dl,
-.dlOther {
+.dl {
     display: grid;
     align-content: start;
     gap: 18px;
@@ -683,7 +682,8 @@
     min-width: 0;
     border-radius: var(--r-m);
     background: var(--am-panel);
-    box-shadow: var(--am-edge);
+    /* the source's color along the top edge, beside its dot or ring */
+    box-shadow: var(--am-edge), inset 0 3px 0 var(--dl-color, transparent);
     -webkit-backdrop-filter: var(--am-blur);
     backdrop-filter: var(--am-blur);
     transform: translateZ(0);
@@ -770,18 +770,30 @@
     line-height: var(--l-h3);
     letter-spacing: var(--k-h3);
 }
-.dlGroup {
+/* a subsection under a section head: Your Traces / Your Inferences */
+.sub {
     display: grid;
-    gap: 12px;
+    gap: 8px;
+    padding: 24px 10px 4px;
+    scroll-margin-top: var(--nav-h);
 }
-.dlGroup > .cap {
-    padding: 8px 10px 0;
+.sub p {
+    margin: 0;
+    max-width: 60ch;
+    color: var(--am-ink-dim);
+    font-size: var(--t-body);
+    line-height: var(--l-body);
+    letter-spacing: var(--k-body);
+    font-weight: var(--w-read);
 }
-.dlOther .dlStart {
+/* an inference is written about you: a ring, not a filled dot */
+.dlRing {
+    background: transparent;
+    border: 2px solid;
+    box-sizing: border-box;
+}
+.dlStartPlain {
     text-decoration: none;
-}
-.dlOther a.dlStart {
-    text-decoration: underline;
 }
 .dlTips {
     margin: 0;
@@ -795,8 +807,7 @@
     font-weight: var(--w-read);
 }
 @media (max-width: 860px) {
-    .dl,
-    .dlOther {
+    .dl {
         padding: 24px 22px 26px;
     }
 }
