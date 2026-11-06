@@ -360,16 +360,24 @@ export default function MirrorLanding({
                         Mirror
                     </h1>
                     <p className={styles.tag}>
-                        Ever wonder what determines what you see on TikTok,
-                        YouTube, or Netflix?
+                        Ever wonder how algorithms see you?
                     </p>
                     <p className={styles.lead}>
-                        MIT Media Lab, Synthetic Society Lab and Oxford
-                        Child-centred AI Lab are researching how algorithms
-                        create hidden profiles of young people based on their
-                        online activity. Built on Latent Lab, we&rsquo;ve
-                        developed Algorithmic Mirror that reveals how platforms
-                        might categorize our digital traces.
+                        Built on Latent Lab and developed at the MIT Media
+                        Lab, Oxford&rsquo;s Synthetic Society Lab and
+                        Oxford&rsquo;s Child-Centred AI Lab, the tool uses
+                        large language model&ndash;based sentence embeddings
+                        to reimagine how online activity might be categorized
+                        and interpreted.
+                    </p>
+                    <p className={styles.lead}>
+                        It constructs mirrors of algorithmic judgment based on
+                        actual media use. By turning opaque inferences into
+                        interactive spatial metaphors, the tool invites
+                        reflection on how adolescents&rsquo; online footprints
+                        may be silently transformed into profiles, and how
+                        exploring such mirrors might alter one&rsquo;s sense of
+                        self.
                     </p>
                     <div className={styles.ctas}>
                         <Link
