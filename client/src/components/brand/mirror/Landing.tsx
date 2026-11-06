@@ -618,8 +618,7 @@ export default function MirrorLanding({
                         <p>
                             What platforms have already concluded about you:
                             the profiles they show advertisers and the memory
-                            an assistant keeps. Ringed, because they are
-                            written about you, not by you.
+                            an assistant keeps.
                         </p>
                     </div>
                     <div className={styles.three}>
