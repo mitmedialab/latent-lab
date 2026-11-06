@@ -1030,7 +1030,15 @@ videos" from the first second instead of a bare `pending` for the hour a
 real export takes), and runs every synchronous stage via
 `asyncio.to_thread` — it used to block the processing server's event loop,
 which also serves `/progress` and the WebSocket (the browser's 1006
-reconnect loop during a build). `YOUTUBE_API_KEY` / `TMDB_API_TOKEN` unset
+reconnect loop during a build). The TikTok scrape
+(`algorithmic_mirror/tiktok_pipeline.py`) favours speed over completeness:
+`domcontentloaded` with images / media / fonts blocked, 12 s per page, 8 at a
+time, a 15-minute budget for the stage (`TIKTOK_PAGE_TIMEOUT_MS`,
+`TIKTOK_CONCURRENCY`, `TIKTOK_ENRICH_BUDGET_SEC`), and a video left without
+a caption is dropped (TikTok throttles server IPs; the old 30 s
+`networkidle` loads plus a blocking oEmbed call took hours and stalled the
+event loop that serves `/progress`; oEmbed no longer returns titles —
+`tests/test_mirror_tiktok_enrichment.py`). `YOUTUBE_API_KEY` / `TMDB_API_TOKEN` unset
 is a warning, not a failure (the terms those services and the TikTok
 lookup put on an operator are in `docs/third-party-terms.md`).
 Harmonisation calls the deployment's
