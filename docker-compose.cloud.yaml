@@ -332,12 +332,19 @@ services:
       # already set this; cloud was missing it.
       - PARSER_VISION_EMBEDS=${PARSER_VISION_EMBEDS:-false}
       # Dataset ready / failed emails (shared/email_tasks/main.py): sent only
-      # when SENDGRID_API_KEY and that email's SendGrid template id are set.
+      # with the SendGrid template ids set, else (Algorithmic Mirror) as a
+      # plain message through SendGrid or SMTP — the same providers as the
+      # password reset, so SMTP_* must reach this service too.
       - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-${NEXTAUTH_URL:-}}
       - EMAIL_FROM=${EMAIL_FROM:-}
       - EMAIL_FROM_NAME=${EMAIL_FROM_NAME:-}
       - SENDGRID_SUCCESS_TEMPLATE_ID=${SENDGRID_SUCCESS_TEMPLATE_ID:-}
       - SENDGRID_ERROR_TEMPLATE_ID=${SENDGRID_ERROR_TEMPLATE_ID:-}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_SECURITY=${SMTP_SECURITY:-}
       # Brands the default From name ("Team @ <app>", ADR-074).
       - LATENTLAB_APP=${LATENTLAB_APP:-platform}
     volumes:

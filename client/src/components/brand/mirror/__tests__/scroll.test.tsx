@@ -42,7 +42,7 @@ describe('mirror screens fit the viewport', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'How to request your export' }));
         expect(scrollIntoView).toHaveBeenCalledTimes(1);
-        expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByText('Google Takeout', { exact: false }).closest('dl'));
+        expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole('link', { name: 'Step-by-step guide' }).closest('dl'));
         Element.prototype.scrollIntoView = original;
     });
 });

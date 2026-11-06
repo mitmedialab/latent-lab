@@ -22,6 +22,7 @@ from shared.app_registry import (
     get_active_app,
     get_active_surface,
 )
+from shared.email_tasks.sender import email_configured
 
 router = APIRouter(prefix="/app", tags=["app"])
 
@@ -48,4 +49,7 @@ def get_active_app_meta() -> dict:
         # (Algorithmic Mirror). Deploy-time config; null = the link is not
         # rendered, so it is never a dead end.
         "sample_dataset_slug": (os.getenv("MIRROR_SAMPLE_DATASET_SLUG") or "").strip() or None,
+        # Whether this deployment can send mail (SendGrid or SMTP), so the
+        # Mirror upload screen only promises "we'll email you" when it can.
+        "email_notifications": email_configured(),
     }

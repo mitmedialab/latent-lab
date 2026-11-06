@@ -23,7 +23,6 @@ const base = {
     onCreate: async () => {},
     onSignOut: () => {},
     onGuide: () => {},
-    onAbout: () => {},
     onSettings: () => {},
 };
 

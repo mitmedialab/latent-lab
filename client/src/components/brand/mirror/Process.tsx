@@ -50,7 +50,7 @@ export default function MirrorProcess({ slug, sending, percent, empty, secondsLe
             <div className={styles.page}>
                 <header className={styles.top}>
                     <div className={styles.crumb}>
-                        <Link href="/app" className={styles.brand}>
+                        <Link href="/" className={styles.brand}>
                             Algorithmic Mirror
                         </Link>
                     </div>

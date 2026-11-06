@@ -323,7 +323,7 @@ class ParallelDatasetProcessor:
                         check_session, dataset_id
                     )
                 if still_exists is not None:
-                    send_error_email(still_exists.owner_email)
+                    send_error_email(still_exists.owner_email, still_exists.notes)
                 else:
                     logger.info(
                         f"Dataset {dataset_id} no longer exists — skipping error email"

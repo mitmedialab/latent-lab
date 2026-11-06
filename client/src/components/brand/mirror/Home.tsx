@@ -48,7 +48,6 @@ export interface MirrorHomeProps {
     /** Unused here since the redesign: sign out lives on the account view. */
     onSignOut: () => void;
     onGuide: () => void;
-    onAbout: () => void;
     /** Unused here since the redesign: AI settings live on the account view. */
     onSettings?: () => void;
     onRename: (d: Dataset, next: string) => Promise<void>;
@@ -382,7 +381,7 @@ export default function MirrorHome(p: MirrorHomeProps) {
             <div className={styles.page}>
                 <header className={styles.top}>
                     <div className={styles.crumb}>
-                        <Link href="/app" className={styles.brand}>
+                        <Link href="/" className={styles.brand}>
                             Algorithmic Mirror
                         </Link>
                         {p.isTenantUser && p.tenantSlug && (
@@ -396,11 +395,6 @@ export default function MirrorHome(p: MirrorHomeProps) {
                         <button type="button" className={styles.opt} onClick={p.onGuide} disabled={!p.backendReady}>
                             Guide
                         </button>
-                        {!p.isTenantUser && (
-                            <button type="button" className={styles.opt} onClick={p.onAbout} disabled={!p.backendReady}>
-                                About
-                            </button>
-                        )}
                         {!p.isTenantUser &&
                             (p.userLoggedIn ? (
                                 <Link href="/account" className={`${styles.pill} ${styles.navPill}`}>

@@ -14,6 +14,7 @@ from shared.ai_client import get_chat_completion_response, get_chat_model
 from algorithmic_mirror.netflix_pipeline import process_netflix_df
 from algorithmic_mirror.youtube_pipeline import process_youtube_df
 from algorithmic_mirror.tiktok_pipeline import process_tiktok_df_async
+from algorithmic_mirror.text_cleanup import clean_text, is_placeholder
 
 logger = get_logger()
 
@@ -27,21 +28,23 @@ def harmonize_text(title, text, model=None):
     "gpt-4o" to whatever provider was configured, which on an Anthropic
     deployment was a 404 for every single row."""
     model = model or get_chat_model()
+    # One plain English phrase in the style of a short video title, so a
+    # caption, a synopsis and a YouTube description all read alike and the
+    # map clusters by subject, not by platform (the Mirror study's target
+    # style; a text-only platform classifier fell from 0.80 to 0.71).
     system_prompt = (
-        "You are a helpful assistant specialized in summarizing descriptions of media content from a variety of platforms. "
-        "Regardless of the platform (YouTube, TikTok, Netflix, etc), your goal is to produce a concise 2-3 sentence summary focused on the main content and themes. "
-        "Do not begin your summary with phrases like 'This video', 'The video', 'This movie', 'In this video', 'The content', or similar. "
-        "Start directly with describing the content itself. "
-        "Avoid referencing the platform, any promotional content, emojis, or calls to action. "
-        "Do not reference this being a video, episode, or movie. "
-        "Write in neutral, clear English suitable for knowledge graphs and semantic embeddings."
+        "You rewrite descriptions of media people watched into one plain English phrase "
+        "of about 4 to 15 words, like a short, descriptive video title. "
+        "Translate anything that is not English. "
+        "Name the subject directly; never say 'video', 'episode', 'movie' or 'this'. "
+        "Fold the meaning of hashtags into the phrase and drop the tags themselves, "
+        "emoji, @handles, calls to action and platform words (YouTube, TikTok, Netflix, "
+        "Shorts, creator jargon). "
+        "Keep public figures, bands, shows and brands by name; replace private people "
+        "and small creators with a generic role such as 'a creator duo' or 'a high-school girl'. "
+        "Reply with the phrase only."
     )
-    user_prompt = (
-        f"Title: {title}\n\n"
-        "Description:\n"
-        f"{text}\n\n"
-        "Please summarize the content in 2-3 sentences, starting directly with the core subject matter in the description."
-    )
+    user_prompt = f"Title: {title}\n\nDescription:\n{text}"
     try:
         summary = get_chat_completion_response(
             model=model,
@@ -49,10 +52,10 @@ def harmonize_text(title, text, model=None):
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}
             ],
-            temperature=0.7,
-            max_tokens=150
+            temperature=0.3,
+            max_tokens=60
         )
-        return summary.strip()
+        return clean_text(summary.strip().strip('"'))
     except Exception as e:
         raise HarmonizationError(f"{title!r}: {e}") from e
 
@@ -77,7 +80,8 @@ def _harmonize_batch(records, model):
         for future in as_completed(futures):
             i = futures[future]
             try:
-                texts[i] = future.result()
+                # an empty rewrite keeps the (cleaned) raw text
+                texts[i] = future.result() or records[i].get("text") or ""
             except Exception as e:
                 failures += 1
                 first_error = first_error or str(e)
@@ -153,6 +157,18 @@ async def algorithmic_preprocessing_pipeline(sparse_dataset, report=None):
 
     # --- Combine Results (preserving original order if needed) ---
     out_df = pd.concat([processed_youtube_df, processed_tiktok_df, processed_netflix_df], ignore_index=True)
+
+    # --- One cleanup for every platform, then drop rows that say nothing ---
+    # (hashtags, @handles, emoji, bracket tags, Netflix season boilerplate,
+    # platform words: text_cleanup.py). Runs before the rewrite so no
+    # handle reaches the chat model.
+    if not out_df.empty:
+        out_df["title"] = out_df["title"].map(clean_text)
+        out_df["text"] = out_df["text"].map(clean_text)
+        empty = out_df["title"].map(is_placeholder) & out_df["text"].map(is_placeholder)
+        if empty.any():
+            logger.info(f"Dropped {int(empty.sum())} rows with no content (placeholder titles)")
+        out_df = out_df[~empty].reset_index(drop=True)
 
     # --- Harmonize All Text Columns ---
     chat_model = get_chat_model()

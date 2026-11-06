@@ -2,8 +2,16 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSession } from 'next-auth/react';
 
 import { PLATFORM_DISCLAIMER } from '@/lib/brand/mirror/cloud';
+import {
+    DOWNLOAD_TIPS,
+    OTHER_DOWNLOAD_GROUPS,
+    OTHER_DOWNLOADS,
+    PLATFORM_DOWNLOADS,
+    type OtherDownload,
+} from '@/lib/brand/mirror/downloadGuide';
 import { SCENES, startHeroMirror, startResearchStage } from './landingCanvas';
 import styles from './Landing.module.css';
 
@@ -199,11 +207,59 @@ function Arrow() {
     return <span aria-hidden>→</span>;
 }
 
+/** One export the mirror does not read yet: a dot for a trace, a ring for an inference. */
+function OtherCard({ o }: { o: OtherDownload }) {
+    const ring = o.group === 'profiles';
+    return (
+        <article
+            className={styles.dl}
+            aria-label={`${o.name} export`}
+            style={{ '--dl-color': o.color } as React.CSSProperties}
+        >
+            <header className={styles.dlHead}>
+                <i
+                    className={`${styles.dlDot}${ring ? ` ${styles.dlRing}` : ''}`}
+                    style={ring ? { borderColor: o.color } : { background: o.color }}
+                    aria-hidden
+                />
+                <b>{o.name}</b>
+                <span className={styles.cap}>{o.wait}</span>
+            </header>
+            {o.start.href ? (
+                <a
+                    className={styles.dlStart}
+                    href={o.start.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    {o.start.label} <Arrow />
+                </a>
+            ) : (
+                <span className={`${styles.dlStart} ${styles.dlStartPlain}`}>
+                    {o.start.label}
+                </span>
+            )}
+            <ol className={styles.dlSteps}>
+                {o.steps.map((step) => (
+                    <li key={step}>{step}</li>
+                ))}
+            </ol>
+            <div className={styles.dlFile}>
+                <span className={styles.cap}>Keep</span>
+                <code>{o.file}</code>
+            </div>
+            <p className={styles.dlNote}>{o.note}</p>
+        </article>
+    );
+}
+
 export default function MirrorLanding({
     sampleDatasetSlug,
 }: {
     sampleDatasetSlug: string | null;
 }) {
+    const { status: sessionStatus } = useSession();
+    const signedIn = sessionStatus === 'authenticated';
     const pageRef = useRef<HTMLDivElement>(null);
     const heroRef = useRef<HTMLCanvasElement>(null);
     const stageRef = useRef<HTMLCanvasElement>(null);
@@ -281,12 +337,15 @@ export default function MirrorLanding({
                     <div className={styles.links}>
                         <a href="#research">Research</a>
                         <a href="#how">How it works</a>
+                        <a href="#download">Download your data</a>
                         <a href="#team">People</a>
+                        {/* signed in: every Mirror wordmark leads here, so
+                            the way back to the mirrors is on this page */}
                         <Link
-                            href="/login"
+                            href={signedIn ? '/app' : '/login'}
                             className={`${styles.pill} ${styles.navPill}`}
                         >
-                            Sign in
+                            {signedIn ? 'Your mirrors' : 'Sign in'}
                         </Link>
                     </div>
                 </nav>
@@ -301,16 +360,18 @@ export default function MirrorLanding({
                         Mirror
                     </h1>
                     <p className={styles.tag}>
-                        Ever wonder what determines what you see on TikTok,
-                        YouTube, or Netflix?
+                        Ever wonder how algorithms see you?
                     </p>
                     <p className={styles.lead}>
-                        MIT Media Lab, Synthetic Society Lab and Oxford
-                        Child-centred AI Lab are researching how algorithms
-                        create hidden profiles of young people based on their
-                        online activity. We&rsquo;ve developed Algorithmic
-                        Mirror that reveals how platforms might categorize our
-                        digital traces.
+                        Built on Latent Lab and developed at the MIT Media
+                        Lab, Oxford&rsquo;s Synthetic Society Lab and
+                        Oxford&rsquo;s Child-Centred AI Lab, the tool
+                        constructs mirrors of algorithmic judgment based on
+                        actual media use. By turning opaque inferences into
+                        interactive spatial metaphors, the tool invites
+                        reflection on how online footprints may be silently
+                        transformed into profiles, and how exploring such
+                        mirrors might alter one&rsquo;s sense of self.
                     </p>
                     <div className={styles.ctas}>
                         <Link
@@ -327,6 +388,9 @@ export default function MirrorLanding({
                                 Explore a sample map
                             </Link>
                         )}
+                        <a href="#download" className={styles.pill}>
+                            How to get your data
+                        </a>
                     </div>
                 </div>
             </header>
@@ -467,6 +531,107 @@ export default function MirrorLanding({
                             </div>
                         ))}
                     </div>
+
+                    <div className={styles.sh} id="download">
+                        <h2 className={styles.h2}>
+                            How to Download Your Data
+                        </h2>
+                    </div>
+                    <p className={styles.dlLead}>
+                        Every platform has to give you a copy of your own
+                        data. Request it from each one, wait for the file,
+                        and keep the one file named on its card.
+                    </p>
+
+                    <div className={styles.sub} id="traces">
+                        <h3 className={styles.h3}>
+                            {OTHER_DOWNLOAD_GROUPS.traces}
+                        </h3>
+                        <p>
+                            What you watched, bought, played and searched. The
+                            three watch histories build your mirror; the mirror
+                            does not read the others yet.
+                        </p>
+                    </div>
+                    <div className={styles.three}>
+                        {PLATFORM_DOWNLOADS.map((d) => (
+                            <article
+                                key={d.key}
+                                className={styles.dl}
+                                aria-labelledby={`dl-${d.key}`}
+                                style={
+                                    {
+                                        '--dl-color': `var(--am-${d.key})`,
+                                    } as React.CSSProperties
+                                }
+                            >
+                                <header className={styles.dlHead}>
+                                    <i
+                                        className={styles.dlDot}
+                                        style={{
+                                            background: `var(--am-${d.key})`,
+                                        }}
+                                        aria-hidden
+                                    />
+                                    <b id={`dl-${d.key}`}>{d.name}</b>
+                                    <span className={styles.cap}>{d.wait}</span>
+                                </header>
+                                <a
+                                    className={styles.dlStart}
+                                    href={d.start.href}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                >
+                                    {d.start.label} <Arrow />
+                                </a>
+                                <ol className={styles.dlSteps}>
+                                    {d.steps.map((step) => (
+                                        <li key={step}>{step}</li>
+                                    ))}
+                                </ol>
+                                <div className={styles.dlFile}>
+                                    <span className={styles.cap}>
+                                        Upload this file
+                                    </span>
+                                    <code>{d.file}</code>
+                                    <small>in {d.where}</small>
+                                    {d.alt && <small>Also works: {d.alt}</small>}
+                                </div>
+                                {d.note && (
+                                    <p className={styles.dlNote}>{d.note}</p>
+                                )}
+                            </article>
+                        ))}
+                        {OTHER_DOWNLOADS.filter((o) => o.group === 'traces').map(
+                            (o) => (
+                                <OtherCard key={o.name} o={o} />
+                            )
+                        )}
+                    </div>
+
+                    <div className={styles.sub} id="inferences">
+                        <h3 className={styles.h3}>
+                            {OTHER_DOWNLOAD_GROUPS.profiles}
+                        </h3>
+                        <p>
+                            What platforms have already concluded about you:
+                            the profiles they show advertisers and the memory
+                            an assistant keeps.
+                        </p>
+                    </div>
+                    <div className={styles.three}>
+                        {OTHER_DOWNLOADS.filter(
+                            (o) => o.group === 'profiles'
+                        ).map((o) => (
+                            <OtherCard key={o.name} o={o} />
+                        ))}
+                    </div>
+
+                    <ul className={styles.dlTips}>
+                        {DOWNLOAD_TIPS.map((tip) => (
+                            <li key={tip}>{tip}</li>
+                        ))}
+                    </ul>
 
                     <div className={styles.sh} id="team">
                         <h2 className={styles.h2}>People</h2>

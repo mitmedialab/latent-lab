@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useBrand } from '@/lib/brand/BrandProvider';
-import { getGuide, type GuideSection } from '@/lib/brand/guide';
+import { getGuide, type GuideSection, type GuideTab } from '@/lib/brand/guide';
 import styles from './GuideModal.module.css';
 
-export type GuideTab = 'viewing' | 'uploading';
+export type { GuideTab };
 
 interface GuideModalProps {
     onClose: () => void;
@@ -24,7 +24,11 @@ function Section({ section }: { section: GuideSection }) {
     return (
         <>
             <h3 className={styles.sectionTitle}>{section.title}</h3>
-            <p className={styles.intro}>{section.intro}</p>
+            {(Array.isArray(section.intro) ? section.intro : [section.intro]).map((para) => (
+                <p key={para} className={styles.intro}>
+                    {para}
+                </p>
+            ))}
             <ul className={styles.tips}>
                 {section.tips.map((tip) => (
                     <li key={tip.title} className={styles.tip}>
@@ -34,6 +38,23 @@ function Section({ section }: { section: GuideSection }) {
                 ))}
             </ul>
             {section.outro && <p className={styles.outro}>{section.outro}</p>}
+            {section.links && section.links.length > 0 && (
+                <ul className={styles.links}>
+                    {section.links.map((link) => (
+                        <li key={link.href}>
+                            <a
+                                href={link.href}
+                                {...(/^https?:/.test(link.href)
+                                    ? { target: '_blank', rel: 'noopener noreferrer' }
+                                    : {})}
+                            >
+                                {link.title}
+                            </a>
+                            <span>{link.meta}</span>
+                        </li>
+                    ))}
+                </ul>
+            )}
         </>
     );
 }
@@ -49,13 +70,20 @@ function Section({ section }: { section: GuideSection }) {
 export default function GuideModal({
     onClose,
     showUploading = true,
-    initialTab = 'viewing',
+    initialTab,
 }: GuideModalProps) {
     const brand = useBrand();
     const guide = getGuide(brand);
     const closeRef = useRef<HTMLButtonElement>(null);
+    const order: GuideTab[] = (
+        guide.order ?? (['viewing', 'uploading', 'about'] as GuideTab[])
+    ).filter(
+        (id) =>
+            (id !== 'uploading' || showUploading) &&
+            (id !== 'about' || !!guide.about),
+    );
     const [tab, setTab] = useState<GuideTab>(
-        showUploading ? initialTab : 'viewing',
+        initialTab && order.includes(initialTab) ? initialTab : order[0],
     );
 
     useEffect(() => {
@@ -69,11 +97,14 @@ export default function GuideModal({
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [onClose]);
 
-    const tabs: Array<{ id: GuideTab; label: string }> = [
-        { id: 'viewing', label: guide.viewing.label },
-        ...(showUploading ? [{ id: 'uploading' as const, label: guide.uploading.label }] : []),
-    ];
-    const section = tab === 'uploading' ? guide.uploading : guide.viewing;
+    const sectionFor = (id: GuideTab): GuideSection =>
+        id === 'uploading'
+            ? guide.uploading
+            : id === 'about' && guide.about
+              ? guide.about
+              : guide.viewing;
+    const tabs = order.map((id) => ({ id, label: sectionFor(id).label }));
+    const section = sectionFor(tab);
 
     return (
         <div

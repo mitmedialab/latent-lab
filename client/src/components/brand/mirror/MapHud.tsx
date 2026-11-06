@@ -471,7 +471,7 @@ export default function MirrorMapHud({ dataset }: Props) {
         <>
             <div className={styles.ground} aria-hidden="true" />
             <header className={styles.hdr}>
-                <Link className={styles.brand} href="/app">
+                <Link className={styles.brand} href="/">
                     Algorithmic Mirror
                 </Link>
                 <span className={styles.sr}>{displayDatasetName(dataset.name)}</span>

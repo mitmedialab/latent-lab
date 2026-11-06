@@ -62,8 +62,8 @@ describe('InfoModal', () => {
         expect(heading.querySelector('em')).toHaveTextContent('reflection');
         expect(screen.getByText(MIRROR_ABOUT.lead)).toBeInTheDocument();
         // What it is, the five stages, the three exports, privacy, links.
-        expect(screen.getByText(/research instrument of the MIT Media Lab and the Oxford/)).toBeInTheDocument();
-        expect(screen.getByText('This map shows what you watched, not who you are.')).toBeInTheDocument();
+        expect(screen.getByText(/uses the engine of Latent Lab to reveal the hidden profiling/)).toBeInTheDocument();
+        expect(screen.getByText(/constructs mirrors of algorithmic judgment/)).toBeInTheDocument();
         for (const stage of MIRROR_ABOUT.how.stages) {
             expect(screen.getByText(`${stage.name}.`)).toBeInTheDocument();
         }

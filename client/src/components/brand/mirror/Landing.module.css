@@ -259,6 +259,8 @@
     gap: 16px;
     flex-wrap: wrap;
     padding: 48px 10px 8px;
+    /* #how, #download, #team: land below the sticky nav, not under it */
+    scroll-margin-top: var(--nav-h);
 }
 .h2 {
     font-family: var(--am-serif);
@@ -657,5 +659,155 @@
     .step,
     .prog button {
         transition: none;
+    }
+}
+
+/* how to download your data: one glass card per platform, then tips and
+   the other exports the mirror does not read yet */
+.dlLead {
+    margin: 0;
+    padding: 0 10px 8px;
+    max-width: 60ch;
+    color: var(--am-ink-dim);
+    font-size: var(--t-lead);
+    line-height: var(--l-lead);
+    letter-spacing: var(--k-lead);
+    font-weight: var(--w-read);
+}
+.dl {
+    display: grid;
+    align-content: start;
+    gap: 18px;
+    padding: 28px 28px 30px;
+    min-width: 0;
+    border-radius: var(--r-m);
+    background: var(--am-panel);
+    /* the source's color along the top edge, beside its dot or ring */
+    box-shadow: var(--am-edge), inset 0 3px 0 var(--dl-color, transparent);
+    -webkit-backdrop-filter: var(--am-blur);
+    backdrop-filter: var(--am-blur);
+    transform: translateZ(0);
+}
+.dlHead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 12px;
+}
+.dlHead b {
+    font-family: var(--am-serif);
+    font-weight: 400;
+    font-size: var(--t-h3);
+    line-height: var(--l-h3);
+    letter-spacing: var(--k-h3);
+}
+.dlHead .cap:last-child {
+    margin-left: auto;
+}
+.dlDot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    align-self: center;
+    flex: none;
+}
+.dlStart {
+    justify-self: start;
+    font-family: var(--am-mono);
+    font-size: 13px;
+    letter-spacing: 0.04em;
+    color: var(--am-ink);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    overflow-wrap: anywhere;
+}
+.dlSteps {
+    margin: 0;
+    padding: 0 0 0 1.4em;
+    display: grid;
+    gap: 10px;
+    color: var(--am-ink-dim);
+    font-size: var(--t-body);
+    line-height: var(--l-body);
+    letter-spacing: var(--k-body);
+    font-weight: var(--w-read);
+}
+.dlSteps li::marker {
+    font-family: var(--am-mono);
+    color: var(--am-ink-faint);
+}
+.dlFile {
+    display: grid;
+    gap: 4px;
+    padding: 14px 16px;
+    border-radius: var(--r-s);
+    border: 1.5px solid var(--am-fog-1);
+}
+.dlFile code {
+    font-family: var(--am-mono);
+    font-size: 15px;
+    color: var(--am-ink);
+    overflow-wrap: anywhere;
+}
+.dlFile small,
+.dlNote {
+    margin: 0;
+    color: var(--am-ink-faint);
+    font-size: var(--t-small);
+    line-height: var(--l-small);
+    letter-spacing: var(--k-small);
+    font-weight: var(--w-read);
+}
+.dlNote a {
+    color: var(--am-ink);
+}
+/* .h2's little sibling, for the sub-section under it */
+.h3 {
+    font-family: var(--am-serif);
+    font-weight: 400;
+    margin: 0;
+    font-size: var(--t-h3);
+    line-height: var(--l-h3);
+    letter-spacing: var(--k-h3);
+}
+/* a subsection under a section head: Your Traces / Your Inferences */
+.sub {
+    display: grid;
+    gap: 8px;
+    padding: 24px 10px 4px;
+    scroll-margin-top: var(--nav-h);
+}
+.sub p {
+    margin: 0;
+    max-width: 60ch;
+    color: var(--am-ink-dim);
+    font-size: var(--t-body);
+    line-height: var(--l-body);
+    letter-spacing: var(--k-body);
+    font-weight: var(--w-read);
+}
+/* an inference is written about you: a ring, not a filled dot */
+.dlRing {
+    background: transparent;
+    border: 2px solid;
+    box-sizing: border-box;
+}
+.dlStartPlain {
+    text-decoration: none;
+}
+.dlTips {
+    margin: 0;
+    padding: 8px 10px 0 calc(10px + 1.4em);
+    max-width: 72ch;
+    display: grid;
+    gap: 10px;
+    color: var(--am-ink-dim);
+    font-size: var(--t-body);
+    line-height: var(--l-body);
+    font-weight: var(--w-read);
+}
+@media (max-width: 860px) {
+    .dl {
+        padding: 24px 22px 26px;
     }
 }

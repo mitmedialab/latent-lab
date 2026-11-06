@@ -15,10 +15,17 @@ import { BASE_URL } from '@/constants';
 import { detectColumnTypes } from '@/utils/table';
 import { generateRandomSlug } from '@/utils/slugs';
 import { serverDetail } from '@/lib/serverDetail';
+import { ACTIVE_BRAND } from '@/lib/brand/registry';
 
 interface SheetSubmitValues {
     sheetUrl: string;
     sheetName: string;
+}
+
+/** Bytes of the social-media upload sent so far (Algorithmic Mirror). */
+export interface UploadProgress {
+    loaded: number;
+    total: number;
 }
 
 type ErrorType =
@@ -40,6 +47,13 @@ export function useDatasetUpload() {
     // else — the deployment gate's 404, say — is not).
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [errorStatus, setErrorStatus] = useState<number | null>(null);
+
+    // The Mirror upload shows how far the POST has got, then — instead of
+    // jumping to the progress page — a "we'll email you" confirmation that
+    // names the new mirror's slug.
+    const [uploadProgress, setUploadProgress] =
+        useState<UploadProgress | null>(null);
+    const [uploadedSlug, setUploadedSlug] = useState<string | null>(null);
 
     const [socialMediaFiles, setSocialMediaFiles] = useState<{
         tiktok?: File;
@@ -222,10 +236,25 @@ export function useDatasetUpload() {
             xhr.withCredentials = true;
             xhr.open('POST', endpoint, true);
 
+            setUploadProgress({ loaded: 0, total: 0 });
+            xhr.upload.onprogress = (e) => {
+                if (e.lengthComputable) {
+                    setUploadProgress({ loaded: e.loaded, total: e.total });
+                }
+            };
+
             xhr.onload = () => {
                 if (xhr.status === 200) {
                     console.log('Merge successful!', xhr.responseText);
-                    router.push(`/upload-progress?slug=${slug}`);
+                    setUploadProgress(null);
+                    if (ACTIVE_BRAND.slug === 'mirror') {
+                        // The build takes up to an hour: confirm in place
+                        // and let the visitor leave (they get an email).
+                        setUploadedSlug(slug);
+                        setIsLoading(false);
+                    } else {
+                        router.push(`/upload-progress?slug=${slug}`);
+                    }
                 } else {
                     console.error('Error merging files:', xhr.responseText);
                     // A dataset is owned by the account that created it, so
@@ -244,6 +273,7 @@ export function useDatasetUpload() {
                     } else {
                         setErrorType('unknown');
                     }
+                    setUploadProgress(null);
                     setIsLoading(false);
                 }
             };
@@ -251,6 +281,7 @@ export function useDatasetUpload() {
             xhr.onerror = () => {
                 console.error('Network/server error');
                 setErrorType('unknown');
+                setUploadProgress(null);
                 setIsLoading(false);
             };
 
@@ -272,5 +303,7 @@ export function useDatasetUpload() {
         handleFolderUpload,
         handleSocialMediaFileDrop,
         handleSocialMediaProceed,
+        uploadProgress,
+        uploadedSlug,
     };
 }

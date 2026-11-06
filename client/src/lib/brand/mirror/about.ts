@@ -7,6 +7,7 @@
  * this file. Nothing here promises what the engine does not do.
  */
 import { PLATFORM_DISCLAIMER } from './cloud';
+import { PLATFORM_DOWNLOADS } from './downloadGuide';
 
 /** One processing stage, as the landing's "How it works" lists them. */
 export interface MirrorStage {
@@ -40,12 +41,15 @@ export const MIRROR_ABOUT = {
     what: {
         heading: 'What it is',
         paragraphs: [
-            'Algorithmic Mirror is a research instrument of the MIT Media Lab and the Oxford ' +
-                'Internet Institute, built on the Latent Lab engine from the Media Lab’s Viral ' +
-                'Communications group. It reads the watch-history exports every platform must give ' +
-                'you and lays each video out on one map: clustered by meaning, named by a language ' +
-                'model, with a timeline and a search.',
-            'This map shows what you watched, not who you are.',
+            'Algorithmic Mirror uses the engine of Latent Lab to reveal the hidden profiling ' +
+                'practices of social media platforms. Developed in collaboration with Oxford’s ' +
+                'Synthetic Society Lab and Oxford’s Child-Centred AI Lab, the tool uses large ' +
+                'language model–based sentence embeddings to reimagine how online activity might ' +
+                'be categorized and interpreted.',
+            'The project constructs mirrors of algorithmic judgment based on actual media use. ' +
+                'By turning opaque inferences into interactive spatial metaphors, the tool invites ' +
+                'reflection on how adolescents’ online footprints may be silently transformed ' +
+                'into profiles, and how exploring such mirrors might alter one’s sense of self.',
         ],
     },
     how: {
@@ -74,26 +78,13 @@ export const MIRROR_ABOUT = {
     },
     reads: {
         heading: 'What it reads',
-        exports: [
-            {
-                platform: 'YouTube',
-                file: 'watch-history.json or .html',
-                how: 'Google Takeout → YouTube and YouTube Music → history → JSON',
-                wait: 'about 2 days',
-            },
-            {
-                platform: 'TikTok',
-                file: 'user_data.json or the TXT export',
-                how: 'Settings and privacy → Account → Download your data → JSON',
-                wait: 'about 4 days',
-            },
-            {
-                platform: 'Netflix',
-                file: 'ViewingActivity.csv',
-                how: 'Account → Profile → Viewing activity → Download all',
-                wait: 'instant',
-            },
-        ] as MirrorExport[],
+        // The same steps as the landing's "How to download your data".
+        exports: PLATFORM_DOWNLOADS.map((d) => ({
+            platform: d.name,
+            file: d.file,
+            how: d.steps.join(' '),
+            wait: d.wait.toLowerCase(),
+        })) as MirrorExport[],
         note: 'One file per platform; any one of the three is enough to build a map.',
     },
     privacy: {

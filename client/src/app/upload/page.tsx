@@ -61,29 +61,43 @@ const ALL_UPLOAD_METHODS = [
  * publishes the same allowlist it enforces, so the tab set here is exactly
  * what an upload will be accepted through.
  */
-async function fetchAllowedUploadMethods(): Promise<string[]> {
+interface UploadAppMeta {
+    allowedUploadMethods: string[];
+    /** The deployment can send mail, so Mirror may promise an email. */
+    emailNotifications: boolean;
+}
+
+const DEFAULT_META: UploadAppMeta = {
+    allowedUploadMethods: ALL_UPLOAD_METHODS,
+    emailNotifications: false,
+};
+
+async function fetchAppMeta(): Promise<UploadAppMeta> {
     try {
         const response = await fetch(`${BASE_URL}/v1/app`, {
             headers: { 'Content-Type': 'application/json' },
             cache: 'no-store',
         });
-        if (!response.ok) return ALL_UPLOAD_METHODS;
+        if (!response.ok) return DEFAULT_META;
         const data = await response.json();
-        return Array.isArray(data?.allowed_upload_methods)
-            ? data.allowed_upload_methods
-            : ALL_UPLOAD_METHODS;
+        return {
+            allowedUploadMethods: Array.isArray(data?.allowed_upload_methods)
+                ? data.allowed_upload_methods
+                : ALL_UPLOAD_METHODS,
+            emailNotifications: data?.email_notifications === true,
+        };
     } catch {
-        return ALL_UPLOAD_METHODS;
+        return DEFAULT_META;
     }
 }
 
 export default async function UploadPage() {
     // Default to false and ensure page always renders
-    const [liveFoldersAvailable, availability, allowedUploadMethods] =
+    const [liveFoldersAvailable, availability, meta] =
         await Promise.all([
             checkLiveFoldersAvailability().catch(() => false),
             checkGenerateAvailability().catch(() => ({ available: false })),
-            fetchAllowedUploadMethods().catch(() => ALL_UPLOAD_METHODS),
+            fetchAppMeta().catch(() => DEFAULT_META),
         ]);
 
     return (
@@ -91,7 +105,8 @@ export default async function UploadPage() {
             <UploadPageClient
                 liveFoldersAvailable={liveFoldersAvailable}
                 generateAvailable={availability.available}
-                allowedUploadMethods={allowedUploadMethods}
+                allowedUploadMethods={meta.allowedUploadMethods}
+                emailNotifications={meta.emailNotifications}
             />
         </Suspense>
     );

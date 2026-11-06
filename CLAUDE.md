@@ -855,7 +855,10 @@ and each Uploading tab says what that deployment actually does with an
 upload — since ADR-077 nothing a user uploads is public unless an
 administrator publishes it, so the guide never promises otherwise. Tenant
 users (ADR-053) get the guide without the Uploading tab
-(`showUploading={false}`); `initialTab` opens it on either tab. The look
+(`showUploading={false}`); `initialTab` opens it on either tab. A brand
+may add an **About** tab and set the tab `order`: Mirror folds its About
+sheet into the guide (Downloading your data · Exploring your mirror ·
+About, from `lib/brand/mirror/about.ts`) and has no separate About button. The look
 is `GuideModal.module.css`: the platform block speaks the home screen's /
 landing's design language through `--g-*` tokens (mirroring `--home-*`,
 light theme overridden once on the backdrop) and each other brand
@@ -1027,7 +1030,21 @@ videos" from the first second instead of a bare `pending` for the hour a
 real export takes), and runs every synchronous stage via
 `asyncio.to_thread` — it used to block the processing server's event loop,
 which also serves `/progress` and the WebSocket (the browser's 1006
-reconnect loop during a build). `YOUTUBE_API_KEY` / `TMDB_API_TOKEN` unset
+reconnect loop during a build). TikTok captions come from oEmbed
+(`algorithmic_mirror/tiktok_pipeline.py`: `tiktok.com/oembed?url=
+https://www.tiktok.com/video/<id>`, one request per unique ID, 8 at a time,
+retries on 429/5xx, a 15-minute budget — `TIKTOK_CONCURRENCY`,
+`TIKTOK_REQUEST_TIMEOUT_SEC`, `TIKTOK_ENRICH_BUDGET_SEC`), not a headless
+browser per video (TikTok throttled that into hours); @handles are cut
+there, the creator name is never kept, and a video with no caption
+(deleted / private) is dropped. Every row then goes through
+`text_cleanup.clean_text` (hashtags, emoji, @handles, bracket tags,
+Netflix season boilerplate, platform words; placeholder rows dropped) and
+the harmonisation rewrite produces ONE short English phrase (translated,
+private people → generic roles, public figures kept), the style a
+text-only platform classifier found least platform-revealing.
+Tests: `tests/test_mirror_tiktok_enrichment.py`,
+`tests/test_mirror_text_cleanup.py`. `YOUTUBE_API_KEY` / `TMDB_API_TOKEN` unset
 is a warning, not a failure (the terms those services and the TikTok
 lookup put on an operator are in `docs/third-party-terms.md`).
 Harmonisation calls the deployment's
@@ -1050,7 +1067,13 @@ PII-free; real TikTok exports carry phone numbers and IPs) in
 on its own by `.github/workflows/mirror-upload.yml` (deps missing → fail,
 not skip). The client (`useDatasetUpload.handleSocialMediaProceed`) shows a
 4xx's string `detail` as the toast (`lib/serverDetail.ts`); a 401 sends the
-visitor to sign in. Behind nginx, an HTML error page signed
+visitor to sign in. The Mirror upload screen shows the POST's byte progress
+(`xhr.upload.onprogress`) and, once accepted, confirms in place instead of
+jumping to `/upload-progress`; it promises an email only when `GET /v1/app`
+says `email_notifications` (a provider is configured). The ready / failed
+mail for a Mirror dataset (`notes` marker) goes out as a plain message
+through `sender.send_email` when the SendGrid templates are unset
+(`tests/test_mirror_ready_email.py`). Behind nginx, an HTML error page signed
 `nginx/1.x` on this POST is nginx's own (body spool to
 `client_body_temp_path`, `client_max_body_size`) — see
 `nginx/example.mirror.conf`.

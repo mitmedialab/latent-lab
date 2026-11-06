@@ -1,128 +1,180 @@
-import pandas as pd
-import requests
+"""TikTok enrichment for Algorithmic Mirror: a caption per video, from oEmbed.
+
+A TikTok export carries only a date and a link per video. TikTok's public
+oEmbed endpoint (the one websites use to embed a video) answers
+``https://www.tiktok.com/oembed?url=https://www.tiktok.com/video/<id>``
+with JSON holding the video's caption (``title``), the creator's display
+name and a thumbnail, with no login or key. One small request per unique
+video ID, eight at a time: the hand-run study did 22,231 IDs in about 25
+minutes, 17,708 with a caption (the rest deleted or private: 400/404).
+
+This replaced a headless browser per video (30 s network-idle loads, five at
+a time, which TikTok throttled into hours for a 2,000-video export, plus a
+blocking oEmbed call that froze the event loop serving /progress).
+
+Privacy: @handles are cut from the caption here, before the text goes to the
+harmonisation model, and the creator's name is never kept.
+A video with no caption (deleted, private, empty) is dropped rather than
+entering the map as filler.
+
+Tunable: ``TIKTOK_CONCURRENCY`` (8), ``TIKTOK_REQUEST_TIMEOUT_SEC`` (10),
+``TIKTOK_ENRICH_BUDGET_SEC`` (900; 0 = none) — videos the budget does not
+reach are dropped.
+"""
+
 import asyncio
-from playwright.async_api import async_playwright
-from asyncio import Semaphore
+import os
+import re
+import time
 from datetime import datetime
 
-async def fetch_tiktok_metadata(row, browser, sem, logger):
-    link = row['link']
-    date = row['date']
-    title = row['title'] if pd.notna(row['title']) else ""
-    text = row['text'] if pd.notna(row['text']) else ""
-    image = row['image'] if pd.notna(row['image']) else ""
-    group = row['group']
+import aiohttp
+import pandas as pd
 
-    async with sem:
+from algorithmic_mirror.text_cleanup import strip_handles
+
+COLUMNS = ["title", "text", "date", "link", "image", "group"]
+OEMBED = "https://www.tiktok.com/oembed"
+_VIDEO_ID = re.compile(r"/(?:video|v)/(\d{6,})")
+_RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, "") or default)
+    except ValueError:
+        return default
+
+
+def _settings():
+    return (
+        max(1, _env_int("TIKTOK_CONCURRENCY", 8)),
+        max(1, _env_int("TIKTOK_REQUEST_TIMEOUT_SEC", 10)),
+        _env_int("TIKTOK_ENRICH_BUDGET_SEC", 900),
+    )
+
+
+def _now() -> float:
+    # Its own seam, so a test can move the clock without moving asyncio's.
+    return time.monotonic()
+
+
+def video_id(link) -> str:
+    """The numeric video ID in any TikTok link (tiktokv share links included)."""
+    m = _VIDEO_ID.search(link) if isinstance(link, str) else None
+    return m.group(1) if m else ""
+
+
+def _text(value) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _format_date(date):
+    try:
+        return datetime.strptime(date, "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return date
+
+
+async def fetch_caption(session, vid, timeout, attempts=3):
+    """``(caption, thumbnail)`` for one video ID; ``("", "")`` when TikTok has
+    none (deleted, private) or keeps failing."""
+    params = {"url": f"https://www.tiktok.com/video/{vid}"}
+    for attempt in range(attempts):
         try:
-            page = await browser.new_page()
-            await page.goto(link, wait_until="networkidle", timeout=30000)
-            video_url = page.url
+            async with session.get(
+                OEMBED, params=params, timeout=aiohttp.ClientTimeout(total=timeout)
+            ) as r:
+                if r.status == 200:
+                    data = await r.json(content_type=None)
+                    return (
+                        strip_handles(_text(data.get("title"))),
+                        _text(data.get("thumbnail_url")),
+                    )
+                if r.status not in _RETRY_STATUSES:
+                    return "", ""
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            pass
+        await asyncio.sleep(0.5 * 2 ** attempt)
+    return "", ""
 
-            # Try oEmbed
-            oembed_title, oembed_thumbnail = "", ""
-            try:
-                oembed_api = f"https://www.tiktok.com/oembed?url={video_url}"
-                r = requests.get(oembed_api, timeout=10)
-                if r.ok:
-                    o = r.json()
-                    oembed_title = o.get("title", "").strip()
-                    oembed_thumbnail = o.get("thumbnail_url", "").strip()
-                    logger.info(f"[TikTok] oEmbed success for: {video_url}")
-            except Exception as e:
-                logger.warning(f"[TikTok] oEmbed error for '{video_url}': {e}")
 
-            # Scrape meta tags with Playwright
-            og_description = ""
-            og_image = ""
-            try:
-                meta_desc = await page.query_selector("meta[property='og:description']")
-                if meta_desc:
-                    og_description = (await meta_desc.get_attribute("content") or "").strip()
-                meta_img = await page.query_selector("meta[property='og:image']")
-                if meta_img:
-                    og_image = (await meta_img.get_attribute("content") or "").strip()
-            except Exception as e:
-                logger.warning(f"[TikTok] Playwright meta scrape error: {e}")
-
-            await page.close()
-
-            # Fallback for date formatting
-            try:
-                dt = datetime.strptime(date, "%Y-%m-%d %H:%M:%S")
-                date_time = dt.strftime("%Y-%m-%d %H:%M:%S")
-            except Exception:
-                date_time = date
-
-            # Compose best fields
-            best_title = title or oembed_title
-            best_img = image or oembed_thumbnail or og_image
-            raw_desc = text or og_description or oembed_title
-
-            logger.info(f"[TikTok] Processed: {video_url}")
-
-            return {
-                "title": best_title,
-                "text": raw_desc,  # <-- No AI summarization, just pass raw scraped description
-                "date": date_time,
-                "link": video_url,
-                "image": best_img,
-                "group": group
-            }
-
-        except Exception as e:
-            logger.error(f"[TikTok] Playwright error for '{link}': {e}")
-            return {
-                "title": title,
-                "text": "No description available",
-                "date": date,
-                "link": link,
-                "image": image,
-                "group": group
-            }
-
-async def process_tiktok_df_async(df, logger, concurrency=5, on_progress=None):
-    """``on_progress(done, total)`` (async) is awaited after every completed
-    video — this is the slowest stage of a Mirror build (a headless page
-    load per video), so it is the one the tile most needs to hear from."""
-    logger.info(f"Starting TikTok Playwright pipeline with {len(df)} rows (concurrency={concurrency})")
-    sem = Semaphore(concurrency)
-    rows = df.to_dict('records')
-    results = []
+async def process_tiktok_df_async(df, logger, concurrency=None, on_progress=None, session=None):
+    """Caption every TikTok row oEmbed can, within the time budget; rows left
+    without one are dropped. ``on_progress(done, total)`` (async) is awaited
+    as unique videos finish, reached or not, so the tile keeps moving."""
+    default_concurrency, timeout, budget = _settings()
+    concurrency = concurrency or default_concurrency
+    rows = df.to_dict("records")
     if not rows:
-        return pd.DataFrame(results, columns=["title", "text", "date", "link", "image", "group"])
+        return pd.DataFrame([], columns=COLUMNS)
 
-    async with async_playwright() as pw:
-        browser = await pw.chromium.launch(headless=True)
-        tasks = [
-            fetch_tiktok_metadata(row, browser, sem, logger)
-            for row in rows
-        ]
-        for coro in asyncio.as_completed(tasks):
-            try:
-                results.append(await coro)
-            except Exception as e:
-                logger.error(f"[TikTok] Task failed: {e}")
+    ids = sorted({video_id(r.get("link")) for r in rows} - {""})
+    logger.info(
+        f"TikTok enrichment (oEmbed): {len(rows)} views, {len(ids)} unique videos, "
+        f"{concurrency} at a time, budget {budget or 'none'} s"
+    )
+    started = _now()
+    deadline = started + budget if budget > 0 else None
+    sem = asyncio.Semaphore(concurrency)
+    found = {}
+    done = 0
+
+    async def one(sess, vid):
+        async with sem:
+            if deadline is not None and _now() > deadline:
+                return vid, ("", "")
+            return vid, await fetch_caption(sess, vid, timeout)
+
+    async def run(sess):
+        nonlocal done
+        for coro in asyncio.as_completed([one(sess, v) for v in ids]):
+            vid, result = await coro
+            found[vid] = result
+            done += 1
             if on_progress is not None:
                 try:
-                    await on_progress(len(results), len(rows))
+                    await on_progress(done, len(ids))
                 except Exception as e:
                     logger.warning(f"[TikTok] progress callback failed: {e}")
-        await browser.close()
 
-    logger.info("TikTok Playwright pipeline complete.")
-    return pd.DataFrame(results, columns=["title", "text", "date", "link", "image", "group"])
+    if session is not None:
+        await run(session)
+    else:
+        async with aiohttp.ClientSession(headers={"User-Agent": "AlgorithmicMirror/1.0"}) as sess:
+            await run(sess)
 
-def process_tiktok_df(df, logger, concurrency=5):
-    """
-    Universal entry point. If in a running event loop (Jupyter, FastAPI, etc), 
-    must be awaited! Otherwise safe to call from sync code.
-    """
+    results = []
+    for r in rows:
+        caption, thumb = found.get(video_id(r.get("link")), ("", ""))
+        text = strip_handles(_text(r.get("text"))) or caption
+        title = strip_handles(_text(r.get("title"))) or caption
+        if not (text or title):
+            continue
+        results.append({
+            "title": title,
+            "text": text or title,
+            "date": _format_date(r.get("date")),
+            "link": r.get("link"),
+            "image": _text(r.get("image")) or thumb,
+            "group": r.get("group"),
+        })
+
+    with_caption = sum(1 for v in found.values() if v[0])
+    logger.info(
+        f"TikTok enrichment done in {_now() - started:.0f} s: {with_caption}/{len(ids)} videos "
+        f"had a caption; {len(results)}/{len(rows)} views kept"
+    )
+    return pd.DataFrame(results, columns=COLUMNS)
+
+
+def process_tiktok_df(df, logger, concurrency=None):
+    """Synchronous entry point; inside an event loop await
+    ``process_tiktok_df_async`` instead."""
     try:
-        loop = asyncio.get_running_loop()
-        # If this line runs, we're in an event loop (Jupyter/FastAPI)
-        # Must be called from async code! So error is raised if called from sync
-        raise RuntimeError("process_tiktok_df must be called as 'await process_tiktok_df_async(...)' inside an async context.")
+        asyncio.get_running_loop()
     except RuntimeError:
-        # Not in an event loop, safe to run synchronously
         return asyncio.run(process_tiktok_df_async(df, logger, concurrency=concurrency))
+    raise RuntimeError(
+        "process_tiktok_df must be awaited as process_tiktok_df_async(...) inside an event loop."
+    )
