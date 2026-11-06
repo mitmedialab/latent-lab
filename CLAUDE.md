@@ -855,7 +855,10 @@ and each Uploading tab says what that deployment actually does with an
 upload — since ADR-077 nothing a user uploads is public unless an
 administrator publishes it, so the guide never promises otherwise. Tenant
 users (ADR-053) get the guide without the Uploading tab
-(`showUploading={false}`); `initialTab` opens it on either tab. The look
+(`showUploading={false}`); `initialTab` opens it on either tab. A brand
+may add an **About** tab and set the tab `order`: Mirror folds its About
+sheet into the guide (Downloading your data · Exploring your mirror ·
+About, from `lib/brand/mirror/about.ts`) and has no separate About button. The look
 is `GuideModal.module.css`: the platform block speaks the home screen's /
 landing's design language through `--g-*` tokens (mirroring `--home-*`,
 light theme overridden once on the backdrop) and each other brand
@@ -1050,7 +1053,13 @@ PII-free; real TikTok exports carry phone numbers and IPs) in
 on its own by `.github/workflows/mirror-upload.yml` (deps missing → fail,
 not skip). The client (`useDatasetUpload.handleSocialMediaProceed`) shows a
 4xx's string `detail` as the toast (`lib/serverDetail.ts`); a 401 sends the
-visitor to sign in. Behind nginx, an HTML error page signed
+visitor to sign in. The Mirror upload screen shows the POST's byte progress
+(`xhr.upload.onprogress`) and, once accepted, confirms in place instead of
+jumping to `/upload-progress`; it promises an email only when `GET /v1/app`
+says `email_notifications` (a provider is configured). The ready / failed
+mail for a Mirror dataset (`notes` marker) goes out as a plain message
+through `sender.send_email` when the SendGrid templates are unset
+(`tests/test_mirror_ready_email.py`). Behind nginx, an HTML error page signed
 `nginx/1.x` on this POST is nginx's own (body spool to
 `client_body_temp_path`, `client_max_body_size`) — see
 `nginx/example.mirror.conf`.
