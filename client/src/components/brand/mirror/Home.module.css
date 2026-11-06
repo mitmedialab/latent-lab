@@ -119,7 +119,8 @@
     background: #fff;
     color: #000 !important;
 }
-.pill:disabled {
+.pill:disabled,
+.pill:disabled:hover {
     background: #000;
     color: var(--am-ink-ghost) !important;
     border-color: var(--am-fog-1);
@@ -203,7 +204,9 @@
 .links > button:not(.pill):hover:not(:disabled) {
     color: var(--am-ink) !important;
 }
-.links > button:disabled {
+.links > button:disabled,
+.links > button:disabled:hover {
+    background: transparent;
     cursor: not-allowed;
     opacity: 0.5;
 }
@@ -315,7 +318,10 @@
     padding: 0;
     width: 100%;
 }
-.pv:disabled {
+.pv:disabled,
+.pv:disabled:hover {
+    /* the app's global button:hover:disabled fill is light on Mirror */
+    background: #000;
     cursor: default;
 }
 .pv canvas {
@@ -940,4 +946,10 @@
 .rowPlain p b {
     color: var(--am-ink);
     font-weight: 600;
+}
+.ico:disabled,
+.ico:disabled:hover {
+    background: #000;
+    color: var(--am-ink-ghost);
+    cursor: not-allowed;
 }
