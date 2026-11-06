@@ -8,6 +8,8 @@ import { Icon } from '@/components/ui/icons';
 import { BASE_URL } from '@/constants';
 import { useUploadWithProgress } from '@/hooks/useUploadWithProgress';
 import { useUploadStore } from '@/stores/useUploadStore';
+import { ACTIVE_BRAND } from '@/lib/brand/registry';
+import MirrorProcess from '@/components/brand/mirror/Process';
 import { UploadCSVFormData } from '@/types/UploadFormData';
 import {
     CSVMetaDataFields,
@@ -109,6 +111,21 @@ export default function UploadProgressClient() {
             clearInterval(id);
         };
     }, [slug, router]);
+
+    // Algorithmic Mirror wears its own processing screen (mirror-design/
+    // mirror-process.html); the upload, poll and redirects above are shared.
+    if (ACTIVE_BRAND.slug === 'mirror') {
+        return (
+            <MirrorProcess
+                slug={slug}
+                sending={dataToUpload.length > 0}
+                percent={progress}
+                empty={isFallback && !slug}
+                secondsLeft={secondsLeft}
+                onHome={() => router.push('/app')}
+            />
+        );
+    }
 
     return (
         <main className="flex flex-col min-h-screen bg-black text-white">

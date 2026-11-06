@@ -249,9 +249,9 @@
 :global(html[data-brand='mirror']) .centeredSearchDiv {
   padding: 5px 6px 5px 8px;
   gap: 2px;
-  background-color: rgba(14, 11, 32, 0.7);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background-color: rgba(0, 0, 0, 0.7);
+  -webkit-backdrop-filter: var(--am-blur);
+  backdrop-filter: var(--am-blur);
   border: 1px solid var(--am-fog-1);
   border-radius: 999px;
   font-family: var(--am-sans);
@@ -263,9 +263,9 @@
   background-color: transparent;
   border-radius: 999px;
   font-family: var(--am-mono);
-  font-size: 10px;
+  font-size: var(--t-label);
   font-style: normal;
-  letter-spacing: 1px;
+  letter-spacing: var(--k-label);
   text-transform: uppercase;
   color: var(--am-ink-faint);
 }

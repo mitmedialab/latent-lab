@@ -882,18 +882,17 @@ rather than floating over it, so tile text can never run under them.
 
 ### Home screen look, and deleting several datasets at once
 
-**On the Mirror build the home screen wears the Mirror landing** (ADR-074
-addendum): one block at the end of `Home.module.css` under
-`:global(html[data-brand='mirror'])` re-points the `--home-*` tokens onto
-the landing's `--am-*` set (Instrument Sans / JetBrains Mono / Instrument
-Serif, fog hairlines, violet accent, glass tiles, 10px radii), and
-`HomeApp` gates four branches on `ACTIVE_BRAND.slug === 'mirror'`: the
-landing's `Atmosphere` pinned behind the grid, the wordmark as the serif
-headline with its italic violet word, the upload tile's eyebrow from the
-per-brand `UPLOAD_EYEBROW` table (`youtube · tiktok · netflix`) with the
-landing's "Upload your data →" call to action, and the landing's base band
-(reads exports from · platform glyphs · non-affiliation line) fixed at the
-foot. Tile glows take the aurora palette. The about sheet on Mirror is its
+**On the Mirror build the home screen is its own screen** (ADR-074
+addendum, after `mirror-design/mirror-home.html`): `HomeApp` returns
+`components/brand/mirror/Home.tsx` when `ACTIVE_BRAND.slug === 'mirror'`
+and hands it the same list, polling, progress and handlers (presentation
+only). Glass tiles per mirror (a seeded sample-map preview, not the
+dataset's points; inline rename; the video count; Open / Delete with the
+confirm inside the tile), building and failed states, and a privacy foot
+with "Delete all my data" (inline confirm, the same sequential DELETE as the
+bulk delete). The single and bulk deletes are split into a confirm step
+and `runDeleteDataset` / `runBulkDelete` so Mirror can confirm inline. The
+about sheet on Mirror is its
 own story in the landing's words (`lib/brand/mirror/about.ts`: what it
 is, the five stages, the three exports, privacy, links, the TMDB notice +
 disclaimer). Platform and filescape render byte-identically;
@@ -1355,39 +1354,80 @@ be its own scroll container: the app shell keeps `body { overflow: hidden }`
 (`globals.css`, for the map), so a root at `min-height: 100vh` grows past
 the window and is clipped with no way to scroll (the Mirror upload footer
 and its "Explore the map" vanished on laptops). Use `height: 100dvh` with
-`overflow-y: auto`, or pin header/footer and scroll the middle as
-`mirror/Upload.module.css` does; `brand/*/__tests__` pin both.
+`overflow-y: auto` (every Mirror screen does this; their scrollbars overlay
+the page so they never narrow the layout); `brand/*/__tests__` pin it.
 
-**Mirror map chrome.** The map view on a Mirror build carries the same
-indigo/glass system as its landing and upload screens, restyle only — every
-tool, panel and control is the engine's own. Each map panel's Mirror look
-lives in that panel's CSS module under `:global(html[data-brand='mirror'])`
-(CSS-module class names are hashed, so a global sheet could only reach them
-through data-* hooks; the colocated block cannot drift), while
-`styles/brands/mirror-map.css` keeps only what has no module: the canvas
-ground, the deck.gl and MUI tooltips, focus rings, scrollbars. Rules:
-glass panels (`--am-panel` + blur 10px, fog-1 hairline, 9px radius, no
-shadows), mono eyebrows for labels, Instrument Sans for body, the serif
-only for the cluster phrase, glows only on status dots and the time
-handle, accents never filling a surface. The brand-gated React branches
-(`ACTIVE_BRAND.slug === 'mirror'`, platform/filescape byte-identical):
-the top nav crumb `Algorithmic Mirror / <name>` + mono `N videos · mar
-2019 → sep 2026` (`lib/brand/mirror/format.ts` strips the server's
-"Algorithmic Mirror: " prefix for display); the search placeholder copy;
-the legend's "Platform" option, `dot colour = platform` caption, neutral
-platform markers (plain ink shapes — never the platforms' logos or
-colours), glowing swatches (`--dot`) and the non-affiliation line
-(`PLATFORM_DISCLAIMER`, also on the landing and the upload screen); the loading veil's serif wordmark
-and tagline; cluster labels lowercase in Instrument Sans 500 with a
-bg-deep stroke, switched in once `useFontReady` sees the face (deck.gl
-rasterises its atlas on a canvas, so a late font never reaches the map
-otherwise); density contours as ink hairlines (0.14 + i·0.022). The
-config store opens Mirror on `colorByField = 'group'` (the merge writes
-the platform into `group`, so that IS "dot colour = platform");
-`MirrorClusterInspector` keys on the active colouring and sits under the
-summary panel. Tests: `components/brand/mirror/__tests__/mapChrome.test.tsx`
-(registry mocked to Mirror) and `components/brand/__tests__/platformChrome.test.tsx`
-(the default build, unchanged copy and defaults).
+**Mirror map chrome.** The map view on a Mirror build is
+`mirror-design/mirror-map.html`: the map fills the screen and the engine
+chrome is replaced by a HUD of glass widgets
+(`components/brand/mirror/MapHud.tsx` + `.module.css`, mounted by
+`features/visualization.tsx` on Mirror only): the Gridular wordmark; zoom
+− / + / fit and a settings popover (Names Top/All, Color Platform/Mono,
+mirror details, the engine's own tool rail — `Toolbar` portals into the
+popover's slot through `useMirrorMapStore.toolsHost`, so lasso, box select,
+chat, settings, filters, compare, transform, workbench, list and export
+stay reachable and their keyboard shortcuts stay live — and "Show engine
+panels" to bring back the legend, the classic timeline bar with its
+timeline-field picker, the summary map, the search box or the dataset bar,
+which stay MOUNTED in `MirrorEngineSlot`, hidden by default); Ask (live
+cluster-name matching dims the rest of the map, submit writes a local
+summary and hands the question to the engine chat via
+`useSearchQAStore.pendingQuestion`, which `Qa` consumes); the left panel
+(visible count, cluster count, biggest six with platform split; a picked
+cluster's phrase, count, share, split, watched range, busiest day and
+nearby clusters; a bottom sheet on phones); platform keys (the legend's
+hidden groups, counts within the time range, never all off); the timeline
+(play / pause = the store's autoplay, dot histogram, two-thumb range by
+month, Free / Week / Month / Year = `windowSize`; `'year'` exists for this
+bar only). The map side (`Visualization/index.tsx`, all behind
+`IS_MIRROR`): dots at the mock's 1.7px (1.3 under 500px) growing as
+zoom^0.4 via `radiusScale`, alpha .85 (mono .5), a picked cluster / Ask
+match dims the rest to their own colour at alpha 30 (`dimAlpha` /
+`focusIds` in `pointBuffers`), contours as dotted white lines
+(`PathStyleExtension`), cluster names as DOM pills
+(`brand/mirror/MapLabels.tsx`: Geist Mono caps + mute count, biggest first,
+no overlaps, clear of the HUD rects found by `data-mirror-*`), the scale
+padded to the HUD's free area, a dot click also picking its cluster, and
+the HUD's camera commands applied from `useMirrorMapStore.camera`. The map
+publishes its formatted points and `summarize()`d cluster counts
+(`lib/brand/mirror/clusters.ts`) to the store, so the HUD and the labels
+count exactly what the dots draw. Engine drawers (`ToolbarPanel`), the
+selection card and the list view are restyled to sit over the HUD.
+Each map panel's Mirror look lives in that panel's CSS module under
+`:global(html[data-brand='mirror'])`; `styles/brands/mirror-map.css` keeps
+only what has no module (canvas ground, deck.gl and MUI tooltips, focus
+rings, scrollbars). Rules: frosted glass (`--am-panel` + `--am-blur`,
+`--am-edge`, `--r-m`, `transform: translateZ(0)` over the canvas), Geist
+Mono labels, Geist body, Gridular only for the cluster phrase and big
+numbers, colour only for the three platforms. Other brand-gated branches:
+the TopNav crumb, the search placeholder, the legend's Platform option and
+non-affiliation line, the loading veil; the config store opens Mirror on
+`colorByField = 'group'`. Tests:
+`components/brand/mirror/__tests__/mapChrome.test.tsx` (registry mocked to
+Mirror: HUD, labels, chrome) and
+`components/brand/__tests__/platformChrome.test.tsx` (the default build).
+
+
+**Mirror design system (Nothing-style, `mirror-design/` mocks).**
+`styles/brands/mirror.css` holds it: pure black, frosted-glass widgets
+(`--am-panel` rgba(28,28,28,.6), `--am-blur` blur(18px) saturate(1.2),
+`--am-edge` inner 1px), platforms YouTube `#FF3E8E` / TikTok `#6FE09A` /
+Netflix `#FFD23F` (`--am-signal` `#E5262E` only for sensitive
+inferences), the legacy `--am-*` names re-pointed (`--am-violet` is ink),
+the v2 type roles (`--t-*`, `--l-*`, `--k-*`, `--w-text: 545`,
+`--w-read: 430`) and radius `--r-l/m/s` (34/22/12px). Fonts: Gridular
+(`--am-serif`, headlines and numbers, no italic) is self-hosted at
+`public/brand/mirror/fonts/Gridular-Regular.woff2` — Gridular by Mark
+Bloom, CoType Foundry, CC BY-ND 4.0: never modify or subset the file, and
+keep the credit line at the foot of the landing; Geist / Geist Mono come
+from the registry's `fontsHref`. Screens: `brand/mirror/Landing.tsx`
+(canvases in `landingCanvas.ts`, sample data in
+`lib/brand/mirror/landingData.ts`), `Upload.tsx`, `Home.tsx`, `SignIn.tsx`
+(rendered by `/login` and by `LoginModal` on Mirror), `Process.tsx`
+(rendered by `/upload-progress`). Every page puts the wordmark header and
+the h1 in the same place. The app's global `button:hover` fill out-ranks a
+single module class, so Mirror modules set hover background and colour
+explicitly.
 
 ### Local vs Cloud Deployments
 

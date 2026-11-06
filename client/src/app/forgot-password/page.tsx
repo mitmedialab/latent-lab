@@ -2,13 +2,17 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { BASE_URL } from '@/constants';
+import { ACTIVE_BRAND } from '@/lib/brand/registry';
+import MirrorSignIn from '@/components/brand/mirror/SignIn';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState('');
+  const router = useRouter();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,6 +38,19 @@ export default function ForgotPasswordPage() {
       setIsLoading(false);
     }
   };
+
+  // Algorithmic Mirror: the forgot view of its sign-in screen (mirror-design/mirror-signin.html).
+  if (ACTIVE_BRAND.slug === 'mirror') {
+    return (
+      <MirrorSignIn
+        startOnForgot
+        onSignedIn={() => {
+          router.push('/app');
+          router.refresh();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center p-24">

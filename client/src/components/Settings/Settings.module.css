@@ -504,7 +504,7 @@
 :global(html[data-brand='mirror']) .sourceField input {
   background: transparent;
   border: 1px solid var(--am-fog-1);
-  border-radius: 8px;
+  border-radius: var(--r-s);
   font-family: var(--am-sans);
   color: var(--am-ink);
 }
@@ -533,9 +533,9 @@
 :global(html[data-brand='mirror']) .sourceFields dt,
 :global(html[data-brand='mirror']) .sourceField span {
   font-family: var(--am-mono);
-  font-size: 9.5px;
+  font-size: var(--t-label);
   font-weight: 400;
-  letter-spacing: 1px;
+  letter-spacing: var(--k-label);
   text-transform: uppercase;
   color: var(--am-ink-faint);
 }
@@ -547,7 +547,7 @@
 
 :global(html[data-brand='mirror']) .sourceEditForm {
   border-color: var(--am-fog-2);
-  border-radius: 8px;
+  border-radius: var(--r-s);
 }
 
 :global(html[data-brand='mirror']) .sourceFeedback {
@@ -558,8 +558,8 @@
 
 :global(html[data-brand='mirror']) .detailsToggleHint {
   font-family: var(--am-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.6px;
+  font-size: var(--t-label);
+  letter-spacing: var(--k-label);
   text-transform: uppercase;
   color: var(--am-ink-ghost);
 }
@@ -571,7 +571,7 @@
 :global(html[data-brand='mirror']) .detailsBody {
   padding: 12px 14px 14px;
   border: 1px solid var(--am-fog-1);
-  border-radius: 9px;
+  border-radius: var(--r-m);
   background: rgba(255, 255, 255, 0.03);
 }
 
@@ -599,8 +599,8 @@
 
 :global(html[data-brand='mirror']) .detailsRows dt {
   font-family: var(--am-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.8px;
+  font-size: var(--t-label);
+  letter-spacing: var(--k-label);
   text-transform: uppercase;
   color: var(--am-ink-faint);
 }

@@ -1,0 +1,66 @@
+/* Algorithmic Mirror cluster names (mirror-design/mirror-map.html labels()). */
+.layer {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.pill {
+    position: absolute;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 0 0 14px;
+    margin: 0;
+    box-sizing: border-box;
+    border-radius: 999px;
+    border: 1px solid #2e2e2e;
+    background: rgba(0, 0, 0, 0.9);
+    color: var(--am-ink, #f2f2f2);
+    font-family: var(--am-mono, 'Geist Mono', ui-monospace, monospace);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 1.3px;
+    line-height: 1;
+    text-transform: uppercase;
+    white-space: nowrap;
+    cursor: pointer;
+    pointer-events: auto;
+}
+
+/* The app's global button:hover fill out-ranks one class (CLAUDE.md). */
+.pill:hover {
+    background: rgba(0, 0, 0, 0.9);
+    color: var(--am-ink, #f2f2f2);
+    border-color: var(--am-ink-faint, #8a8a8a);
+}
+
+.count {
+    color: var(--am-ink-faint, #8a8a8a);
+    font-variant-numeric: tabular-nums;
+}
+
+.match {
+    border: 1.5px solid var(--am-ink, #f2f2f2);
+}
+
+.sel,
+.sel:hover {
+    background: var(--am-ink, #f2f2f2);
+    border-color: var(--am-ink, #f2f2f2);
+    color: #000;
+}
+
+.sel .count {
+    color: #555;
+}
+
+@media (max-width: 499px) {
+    .pill {
+        gap: 10px;
+        padding-left: 11px;
+        font-size: 11px;
+    }
+}

@@ -485,6 +485,16 @@ const Qa = ({
         }
     };
 
+    // A question asked from outside the panel (the Mirror map's Ask box):
+    // run it here, once, like a typed one. Waits while an answer streams.
+    const pendingQuestion = useSearchQAStore((s) => s.pendingQuestion);
+    useEffect(() => {
+        if (!pendingQuestion || searchLoading) return;
+        useSearchQAStore.getState().setPendingQuestion(null);
+        runSearch(pendingQuestion);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pendingQuestion, searchLoading]);
+
     return (
         <ToolbarPanel
             isOpen={qaSelected}

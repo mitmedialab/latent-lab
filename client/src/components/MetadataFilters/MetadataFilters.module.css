@@ -306,7 +306,7 @@
 :global(html[data-brand='mirror']) .filterField {
     background: rgba(255, 255, 255, 0.02);
     border: 1px solid var(--am-fog-1);
-    border-radius: 9px;
+    border-radius: var(--r-m);
 }
 
 :global(html[data-brand='mirror']) .filterLabel {

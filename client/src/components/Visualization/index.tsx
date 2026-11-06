@@ -22,6 +22,7 @@ import { ViewStateChangeParameters } from '@deck.gl/core/src/controllers/control
 import {
     CollisionFilterExtension,
     DataFilterExtension,
+    PathStyleExtension,
 } from '@deck.gl/extensions';
 import useWindowSize from './hooks/useWindowSize';
 import FormattedData from './types/FormattedData';
@@ -90,6 +91,9 @@ import { useThemeStore } from '@/stores/useThemeStore';
 import { useClusterLabels } from '@/hooks/useClusterLabels';
 import { useConvergence } from '@/hooks/useConvergence';
 import { useFontReady } from '@/hooks/useFontReady';
+import { useMirrorMapStore } from '@/stores/useMirrorMapStore';
+import { clusterKeyOf, summarize } from '@/lib/brand/mirror/clusters';
+import MirrorMapLabels from '@/components/brand/mirror/MapLabels';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { useThrottledValue } from '@/hooks/useThrottledValue';
 import { useLatentManipulationStore } from '@/stores/useLatentManipulationStore';
@@ -120,6 +124,22 @@ const initialViewState = {
 };
 
 const padding = 256;
+
+// Algorithmic Mirror (ADR-074, mirror-design/mirror-map.html): the map
+// draws small platform-coloured squares, dotted density contours and the
+// cluster names as DOM pills (MirrorMapLabels). Every branch below that
+// reads this is a no-op on platform and filescape.
+const IS_MIRROR = ACTIVE_BRAND.slug === 'mirror';
+// The mock's dot half-size at the fitted view (W < 500: 1.3) and its
+// alpha; dots grow as zoom^0.4 on screen (R / zoom^0.6 in world space).
+const MIRROR_DOT_RADIUS = 1.7;
+const MIRROR_DOT_RADIUS_SMALL = 1.3;
+const MIRROR_DIM_ALPHA = 30;
+// One zoom-button press, as in the mock (×1.6).
+const MIRROR_ZOOM_STEP = Math.log2(1.6);
+// Picking a cluster zooms to at least the mock's 2.6× (phones 2.2×).
+const MIRROR_FOCUS_ZOOM = Math.log2(2.6);
+const MIRROR_FOCUS_ZOOM_SMALL = Math.log2(2.2);
 
 // Stable empty input for the scale memo while server bounds drive the scale.
 const EMPTY_DATA: Data[] = [];
@@ -691,6 +711,22 @@ const Visualization = ({
 
     const windowSize = useWindowSize();
     const [viewState, setViewState] = useState<ViewState>(initialViewState);
+    // deck.gl inverts the view matrix on every pan/zoom and in our viewport
+    // filter; a NaN/Infinity zoom or target (e.g. bounds from an empty or
+    // unloaded dataset) makes that matrix singular and unproject() returns
+    // null, which crashed the map. Deck only ever sees a finite view.
+    const safeViewState = useMemo<ViewState>(() => {
+        const vs = viewState as ViewState & { target?: number[]; zoom?: number };
+        const finite = (n: unknown) => typeof n === 'number' && Number.isFinite(n);
+        const zoomOk = finite(vs.zoom);
+        const targetOk = Array.isArray(vs.target) && vs.target.slice(0, 2).every(finite);
+        if (zoomOk && targetOk) return viewState;
+        return {
+            ...viewState,
+            zoom: zoomOk ? vs.zoom : initialViewState.zoom,
+            target: targetOk ? vs.target : [0, 0, 0],
+        } as ViewState;
+    }, [viewState]);
     // Latest viewState for event handlers (onClick fly-to). Handlers read the
     // ref so the big data-layer props memo doesn't have to depend on the whole
     // viewState object — that dependency rebuilt it on every pan/zoom frame.
@@ -801,7 +837,20 @@ const Visualization = ({
               }
             : undefined;
         const { transformX, transformY, centerX, centerY } =
-            createScaleFunctions(scaleData, windowSize, padding, isMobileLandscape, bounds, center);
+            IS_MIRROR
+                ? // The mock fills the free part of the screen: 5% side
+                  // gutters, room for the tools / Ask above and the
+                  // timeline (phone: keys + timeline) below.
+                  createScaleFunctions(
+                      scaleData,
+                      windowSize,
+                      (windowSize.width ?? 0) <= 700 ? 44 : Math.max(96, (windowSize.width ?? 0) * 0.1),
+                      false,
+                      bounds,
+                      center,
+                      (windowSize.width ?? 0) <= 700 ? 420 : 300
+                  )
+                : createScaleFunctions(scaleData, windowSize, padding, isMobileLandscape, bounds, center);
         return { transformX, transformY, centerX, centerY };
     }, [scaleData, windowSize, displayMode, isMobileLandscape, initialBounds]);
 
@@ -1330,9 +1379,15 @@ const Visualization = ({
                 // this includes them, which is strictly more complete.
                 const viewports = (deck as any)?.getViewports?.();
                 const vp = viewports && viewports[0];
-                if (!vp) return;
-                const [ax, ay] = vp.unproject([0, 0]);
-                const [bx, by] = vp.unproject([vp.width, vp.height]);
+                if (!vp || !vp.width || !vp.height) return;
+                // unproject returns null when the view matrix can't be
+                // inverted (a 0-size canvas, or no data yet so no bounds).
+                const a = vp.unproject([0, 0]);
+                const b = vp.unproject([vp.width, vp.height]);
+                if (!a || !b) return;
+                const [ax, ay] = a;
+                const [bx, by] = b;
+                if (![ax, ay, bx, by].every(Number.isFinite)) return;
                 const xLo = Math.min(ax, bx);
                 const xHi = Math.max(ax, bx);
                 const yLo = Math.min(ay, by);
@@ -2209,13 +2264,35 @@ const Visualization = ({
     // selection / colour change). The accessors below stay on the props: the
     // organized-grid layers spread these props over plain arrays and still
     // need them, and they document the colour rules the builders replicate.
+    // Algorithmic Mirror: the HUD's picked cluster / Ask matches dim every
+    // other dot (mock: 0.1 alpha), and "Mono" draws every dot in ink.
+    const mirrorSelectedCluster = useMirrorMapStore((s) => s.selectedCluster);
+    const mirrorMatchKeys = useMirrorMapStore((s) => s.matchKeys);
+    const mirrorMono = useMirrorMapStore((s) => s.mono);
+    const mirrorFocusIds = useMemo<ReadonlySet<number> | null>(() => {
+        if (!IS_MIRROR) return null;
+        if (!mirrorSelectedCluster && mirrorMatchKeys.size === 0) return null;
+        const keys = mirrorSelectedCluster ? new Set([mirrorSelectedCluster]) : mirrorMatchKeys;
+        const ids = new Set<number>();
+        for (const d of throttledFormattedData) {
+            const k = clusterKeyOf(d);
+            if (k !== undefined && keys.has(k)) ids.add(d.id);
+        }
+        return ids;
+    }, [mirrorSelectedCluster, mirrorMatchKeys, throttledFormattedData]);
     const dotBaseRadius = useMemo(
-        () => Math.min(10000 / Math.max(effectivePointCount, 1) + 6, 20),
-        [effectivePointCount]
+        () =>
+            IS_MIRROR
+                ? (windowSize.width ?? 1000) < 500
+                    ? MIRROR_DOT_RADIUS_SMALL
+                    : MIRROR_DOT_RADIUS
+                : Math.min(10000 / Math.max(effectivePointCount, 1) + 6, 20),
+        [effectivePointCount, windowSize.width]
     );
     const dotColorInputs = useMemo<PointColorInputs>(
         () => ({
-            resolveColor,
+            resolveColor:
+                IS_MIRROR && mirrorMono ? () => [242, 242, 242] as const : resolveColor,
             isPointHidden,
             isDimmedByLegendSearch,
             qaHighlightSet,
@@ -2223,6 +2300,7 @@ const Visualization = ({
             objectsInListIds,
             metadataFilteredIds,
             selectedObjectIds,
+            ...(IS_MIRROR ? { dimAlpha: MIRROR_DIM_ALPHA, focusIds: mirrorFocusIds } : {}),
         }),
         [
             resolveColor,
@@ -2233,6 +2311,8 @@ const Visualization = ({
             objectsInListIds,
             metadataFilteredIds,
             selectedObjectIds,
+            mirrorMono,
+            mirrorFocusIds,
         ]
     );
     // Each buffer is an incremental fold over the point list: a progressive-
@@ -2315,7 +2395,12 @@ const Visualization = ({
                 // attribute for every point on each hover event.
                 autoHighlight: true,
                 highlightColor: [255, 255, 255, 255],
-                opacity: (() => {
+                // Mirror: the mock's dots — platform colour at .85 (mono
+                // ink at .5), growing on screen as zoom^0.4 from the fit.
+                ...(IS_MIRROR
+                    ? { radiusScale: Math.pow(2, 0.4 * Math.max(0, viewState.zoom)) }
+                    : {}),
+                opacity: IS_MIRROR ? (mirrorMono ? 0.5 : 0.85) : (() => {
                     // Ensure dots are always visible — clamp to at
                     // least 0.6 so they show at the initial zoom level.
                     const base = Math.max(0.6, viewState.zoom + 0.05);
@@ -2443,6 +2528,13 @@ const Visualization = ({
                     data.id === sidebarObject?.id ? SELECTED_DOT_LINE_WIDTH : 0,
                 visible: viewState.zoom < previewCutOff,
                 onClick: (info, _) => {
+                    // Mirror: a dot also picks its cluster for the HUD
+                    // panel (mock: tap a cluster), without the panel's own
+                    // camera move — the point fly-to below centres it.
+                    if (IS_MIRROR && info.object && !isPointHidden(info.object)) {
+                        const key = clusterKeyOf(info.object);
+                        if (key) useMirrorMapStore.getState().selectCluster(key, false);
+                    }
                     if (
                         !isPointHidden(info.object) &&
                         (!isTopicSelected ||
@@ -2454,7 +2546,7 @@ const Visualization = ({
                             info.object,
                             viewStateRef.current,
                             setViewState,
-                            zoomToLevel,
+                            IS_MIRROR ? MIRROR_FOCUS_ZOOM : zoomToLevel,
                             setSidebarObject,
                             cursorSelected,
                             addSelected,
@@ -2556,6 +2648,7 @@ const Visualization = ({
             subClusterAssignments,
             subClusterColorMap,
             snapResult,
+            mirrorMono,
         ]);
 
     const cursorLayerIds = useRef<Set<string>>(new Set());
@@ -4751,18 +4844,18 @@ const alignedAxesLayers = useMemo(() => {
     // on the whole hover info rebuilt them on every pointer move.
     const hoveredTopicText: string | undefined = hoveredObject?.object?.text;
 
-    // Algorithmic Mirror (ADR-074): cluster phrases are the handoff's
-    // Instrument Sans 500 with a dark stroke in the deep indigo. deck.gl
+    // Algorithmic Mirror (ADR-074): cluster phrases are Geist at the text
+    // weight (545) with a black stroke (mirror-design/). deck.gl
     // rasterises its glyph atlas on a 2D canvas, so the label layers start on
     // Helvetica and switch once the brand face has loaded (the fontFamily
     // change rebuilds the atlas exactly once). Every other brand keeps
     // Helvetica and the theme-inverse stroke it had.
     const isMirrorBrand = ACTIVE_BRAND.slug === 'mirror';
-    const mirrorLabelFontReady = useFontReady(isMirrorBrand ? "500 14px 'Instrument Sans'" : null);
-    const labelFontFamily = isMirrorBrand && mirrorLabelFontReady ? "'Instrument Sans', Helvetica, sans-serif" : 'Helvetica';
-    const labelFontWeight: number | string = isMirrorBrand && mirrorLabelFontReady ? 500 : 'normal';
+    const mirrorLabelFontReady = useFontReady(isMirrorBrand ? "545 14px 'Geist'" : null);
+    const labelFontFamily = isMirrorBrand && mirrorLabelFontReady ? "'Geist', Helvetica, sans-serif" : 'Helvetica';
+    const labelFontWeight: number | string = isMirrorBrand && mirrorLabelFontReady ? 545 : 'normal';
     const labelOutlineColor = useMemo<[number, number, number, number]>(
-        () => (isMirrorBrand ? [16, 13, 36, 255] : theme === 'dark' ? [0, 0, 0, 255] : [255, 255, 255, 255]),
+        () => (isMirrorBrand ? [0, 0, 0, 255] : theme === 'dark' ? [0, 0, 0, 255] : [255, 255, 255, 255]),
         [isMirrorBrand, theme]
     );
 
@@ -4907,6 +5000,9 @@ const alignedAxesLayers = useMemo(() => {
             });
 
             return [pathLayer, textLayer];
+        } else if (IS_MIRROR) {
+            // Mirror draws its cluster names as DOM pills (MirrorMapLabels).
+            return null;
         } else if (clusteringViewMethod === 'hdbscan' && labellingMethod === 'top_down' && snappedHierarchyLabels.size > 0) {
             // Render one TextLayer per hierarchy level, each visible at its zoom threshold
             const [r, g, b] = canvasTextColor;
@@ -5128,10 +5224,30 @@ const alignedAxesLayers = useMemo(() => {
     // handoff's 0.7px strokes (0.8 is the thinnest a WebGL line reliably
     // draws) at opacity 0.14 + i·0.022, one width throughout.
     const terrainInk: [number, number, number] | null =
-        ACTIVE_BRAND.slug === 'filescape' ? [15, 39, 64] : isMirrorBrand ? [236, 235, 243] : null;
+        ACTIVE_BRAND.slug === 'filescape' ? [15, 39, 64] : isMirrorBrand ? [242, 242, 242] : null;
     const terrainOpacityStep = isMirrorBrand ? 0.022 : 0.02;
     const terrainContours = terrainInk !== null;
     const contourLayer = useMemo(() => {
+        if (IS_MIRROR) {
+            // The mock's terrain: dotted white iso-lines (rgba(255,255,255,.3)
+            // at .9, dash 1.2 / 4.2 px, 1.2 px wide), fainter behind a focus.
+            return new GeoJsonLayer({
+                id: 'contour-layer',
+                data: contourData as Feature<Geometry, GeoJsonProperties>[],
+                pickable: false,
+                stroked: true,
+                filled: false,
+                lineWidthUnits: 'pixels',
+                getLineWidth: 1.2,
+                lineCapRounded: true,
+                getLineColor: [255, 255, 255, mirrorFocusIds ? 35 : 69],
+                getDashArray: [1, 3.5],
+                dashJustified: false,
+                extensions: [new PathStyleExtension({ dash: true })],
+                visible: !snapToGrid && !(semanticAxesActive && xAxis === 'time'),
+                updateTriggers: { getLineColor: !!mirrorFocusIds },
+            } as any);
+        }
         return new GeoJsonLayer({
             id: 'contour-layer',
             data: contourData as Feature<Geometry, GeoJsonProperties>[],
@@ -5163,7 +5279,72 @@ const alignedAxesLayers = useMemo(() => {
                 getLineWidth: terrainContours,
             },
         });
-    }, [contourData, viewState.zoom, semanticAxesActive, xAxis, contourLineColor, theme, snapToGrid, terrainContours]);
+    }, [contourData, viewState.zoom, semanticAxesActive, xAxis, contourLineColor, theme, snapToGrid, terrainContours, mirrorFocusIds]);
+
+    // ---- Algorithmic Mirror HUD bridge (ADR-074) ---------------------------
+    // The HUD (brand/mirror/MapHud) reads the clusters off the same formatted
+    // points the dots draw, counted over what is visible (platform on,
+    // inside the time range), and drives the camera through the store.
+    const mirrorOverview = useMemo(() => {
+        if (!IS_MIRROR) return null;
+        const pts = throttledFormattedData;
+        const lo = scatterFilterRange?.min ?? -Infinity;
+        const hi = scatterFilterRange?.max ?? Infinity;
+        return summarize(
+            pts,
+            (i) => pts[i].date >= lo && pts[i].date <= hi,
+            (i) => isPointHidden(pts[i])
+        );
+    }, [throttledFormattedData, scatterFilterRange, isPointHidden]);
+    useEffect(() => {
+        if (IS_MIRROR) useMirrorMapStore.getState().publish(throttledFormattedData, mirrorOverview);
+    }, [throttledFormattedData, mirrorOverview]);
+    useEffect(() => {
+        if (IS_MIRROR) useMirrorMapStore.getState().setZoomFactor(Math.pow(2, viewState.zoom));
+    }, [viewState.zoom]);
+    const mirrorCamera = useMirrorMapStore((s) => s.camera);
+    const mirrorOverviewRef = useRef(mirrorOverview);
+    mirrorOverviewRef.current = mirrorOverview;
+    useEffect(() => {
+        const cmd = mirrorCamera.cmd;
+        if (!IS_MIRROR || !cmd) return;
+        const anim = {
+            transitionDuration: 450,
+            transitionInterpolator: new LinearInterpolator({ transitionProps: ['target', 'zoom'] }),
+            transitionEasing: (t: number) => -(Math.cos(Math.PI * t) - 1) / 2,
+        };
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        setViewState((vs) => {
+            const minZ = vs.minZoom ?? initialViewState.minZoom;
+            const maxZ = Math.min(vs.maxZoom ?? initialViewState.maxZoom, computedMaxZoom);
+            const clamp = (z: number) => Math.max(minZ, Math.min(maxZ, z));
+            if (cmd.kind === 'in' || cmd.kind === 'out') {
+                const z = clamp(vs.zoom + (cmd.kind === 'in' ? MIRROR_ZOOM_STEP : -MIRROR_ZOOM_STEP));
+                return { ...vs, zoom: z, ...anim } as ViewState;
+            }
+            if (cmd.kind === 'fit') {
+                return { ...vs, target: [centerX, centerY, 0], zoom: 0, ...anim } as ViewState;
+            }
+            const c = mirrorOverviewRef.current?.byKey.get(cmd.key);
+            if (!c) return vs;
+            const phone = w <= 700;
+            const z = clamp(Math.max(vs.zoom, phone ? MIRROR_FOCUS_ZOOM_SMALL : MIRROR_FOCUS_ZOOM));
+            // Centre the cluster in the part of the map the panel leaves
+            // free: right of the panel on a desktop, above the sheet on a phone.
+            const panel = document.querySelector('[data-mirror-panel]')?.getBoundingClientRect();
+            const ox = !phone && panel && panel.width ? panel.right / 2 : 0;
+            const oy = phone && panel && panel.height ? (h - panel.top) / 2 : 0;
+            const scale = Math.pow(2, z);
+            return {
+                ...vs,
+                target: [c.x - ox / scale, c.y + oy / scale, 0],
+                zoom: z,
+                ...anim,
+            } as ViewState;
+        });
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [mirrorCamera.seq]);
 
     // Convergence Lens heatmap bitmap (single-hue + alpha ramp). Theme flows
     // through this memo the same way contourLayer wires theme into its
@@ -5848,7 +6029,7 @@ const selectedSisterPointsLayer = useMemo(() => {
                 controller={true}
                 layers={inputLayers}
                 views={view}
-                viewState={viewState}
+                viewState={safeViewState}
                 onViewStateChange={({ viewState: nextViewState, interactionState }: ViewStateChangeParameters) => {
                     // Drop any stale transition props from the emitted viewState
                     // before storing it. Otherwise a transitionInterpolator left
@@ -5905,7 +6086,13 @@ const selectedSisterPointsLayer = useMemo(() => {
                         autoCenteredRef.current = false;
                         autoCenterTargetRef.current = null;
                     }
-                    setViewState(rest as ViewState);
+                    {
+                        const next = rest as ViewState & { target?: number[]; zoom?: number };
+                        const ok =
+                            Number.isFinite(next.zoom as number) &&
+                            (!Array.isArray(next.target) || next.target.slice(0, 2).every(Number.isFinite));
+                        if (ok) setViewState(rest as ViewState);
+                    }
 
                     // map.interaction telemetry: only user-driven pans/zooms
                     // count (programmatic fly-to / search transitions set
@@ -6051,10 +6238,18 @@ const selectedSisterPointsLayer = useMemo(() => {
                     theme={theme}
                 />
             )}
+            {IS_MIRROR && mirrorOverview && !semanticAxesActive && (
+                <MirrorMapLabels
+                    clusters={mirrorOverview.clusters}
+                    viewState={safeViewState}
+                    width={windowSize.width ?? 0}
+                    height={windowSize.height ?? 0}
+                />
+            )}
             <SelectionConnector
                 deckRef={visualizationRef}
                 selectedPointWorldPos={selectedPointWorldPos}
-                viewState={viewState}
+                viewState={safeViewState}
             />
         </div>
     );

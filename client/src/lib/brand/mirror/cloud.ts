@@ -11,9 +11,9 @@
 export type PlatformKey = 'youtube' | 'tiktok' | 'netflix';
 
 export const PLATFORMS: Record<PlatformKey, { name: string; dot: string }> = {
-    youtube: { name: 'YouTube', dot: '#ff2d55' },
-    tiktok: { name: 'TikTok', dot: '#25f4ee' },
-    netflix: { name: 'Netflix', dot: '#ffb020' },
+    youtube: { name: 'YouTube', dot: '#ff3e8e' },
+    tiktok: { name: 'TikTok', dot: '#6fe09a' },
+    netflix: { name: 'Netflix', dot: '#ffd23f' },
 };
 export const PLATFORM_KEYS: PlatformKey[] = ['youtube', 'tiktok', 'netflix'];
 

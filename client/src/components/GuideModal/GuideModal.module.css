@@ -317,7 +317,7 @@
   --g-mute: var(--am-ink-faint);
   --g-accent: var(--am-violet);
   --g-accent-line: var(--am-violet);
-  --g-scrim: rgba(10, 8, 24, 0.72);
+  --g-scrim: rgba(0, 0, 0, 0.72);
   backdrop-filter: blur(20px);
 }
 

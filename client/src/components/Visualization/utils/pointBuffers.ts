@@ -59,6 +59,14 @@ export interface PointColorInputs {
     metadataFilteredIds: ReadonlySet<number> | null;
     /** Topic-label selection (empty = no topic selected). */
     selectedObjectIds: ReadonlySet<number>;
+    /**
+     * Algorithmic Mirror only (ADR-074). When set, a point that would grey
+     * out (highlight / filter / legend-search miss) keeps its own colour at
+     * this alpha instead, the mock's faint dots behind a focus.
+     */
+    dimAlpha?: number;
+    /** Mirror only: the picked cluster's members; every other point dims. */
+    focusIds?: ReadonlySet<number> | null;
 }
 
 const GRAY_HIGHLIGHT_OFF: readonly [number, number, number, number] = [213, 213, 213, 213];
@@ -103,11 +111,21 @@ export function buildFillColors(
         objectsInListIds,
         metadataFilteredIds,
         selectedObjectIds,
+        dimAlpha,
+        focusIds,
     } = inputs;
     const highlightActive =
         qaHighlightSet !== null || keywordMatchSet !== null || objectsInListIds.size !== 0;
     const topicSelected = selectedObjectIds.size !== 0;
+    const dims = dimAlpha !== undefined;
     const out = allocate(Uint8Array, points.length * 4, prev);
+    const dim = (d: FormattedData, j: number) => {
+        const c = resolveColor(d);
+        out[j] = c[0];
+        out[j + 1] = c[1];
+        out[j + 2] = c[2];
+        out[j + 3] = dimAlpha as number;
+    };
     for (let i = from, j = from * 4; i < points.length; i++, j += 4) {
         const d = points[i];
         const id = d.id;
@@ -122,6 +140,8 @@ export function buildFillColors(
                 out[j + 1] = 0;
                 out[j + 2] = 0;
                 out[j + 3] = 0;
+            } else if (dims) {
+                dim(d, j);
             } else {
                 out[j] = GRAY_FILTERED_OUT[0];
                 out[j + 1] = GRAY_FILTERED_OUT[1];
@@ -143,6 +163,8 @@ export function buildFillColors(
                 out[j + 1] = c[1];
                 out[j + 2] = c[2];
                 out[j + 3] = 255;
+            } else if (dims) {
+                dim(d, j);
             } else {
                 out[j] = GRAY_HIGHLIGHT_OFF[0];
                 out[j + 1] = GRAY_HIGHLIGHT_OFF[1];
@@ -153,6 +175,10 @@ export function buildFillColors(
         }
         // 2. Metadata filters grey out non-matching points.
         if (metadataFilteredIds !== null && !metadataFilteredIds.has(id)) {
+            if (dims) {
+                dim(d, j);
+                continue;
+            }
             out[j] = GRAY_FILTERED_OUT[0];
             out[j + 1] = GRAY_FILTERED_OUT[1];
             out[j + 2] = GRAY_FILTERED_OUT[2];
@@ -174,6 +200,10 @@ export function buildFillColors(
             out[j + 1] = 0;
             out[j + 2] = 0;
             out[j + 3] = 0;
+            continue;
+        }
+        if (dims && focusIds && !focusIds.has(id)) {
+            dim(d, j);
             continue;
         }
         const c = resolveColor(d);

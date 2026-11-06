@@ -198,28 +198,28 @@
    Algorithmic Mirror (ADR-074): the handoff's time strip — glass over the
    canvas with a fog hairline; play, field and info are 26px ring buttons
    (fog-2 rim, no fill); the unit label and the unit menu are mono
-   eyebrows; the active custom field reads in cyan with a glow.
+   eyebrows; the active custom field is an ink-filled circle.
    ===================================================== */
 :global(html[data-brand='mirror']) .wrapper {
-  padding: 8px 14px;
-  background-color: rgba(14, 11, 32, 0.78);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  border: 1px solid var(--am-fog-1);
-  border-radius: 9px;
+  padding: 10px 18px 10px 12px;
+  background-color: var(--am-panel);
+  -webkit-backdrop-filter: var(--am-blur);
+  backdrop-filter: var(--am-blur);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: var(--r-m);
   font-family: var(--am-sans);
 }
 
 :global(html[data-brand='mirror']) .navButton,
 :global(html[data-brand='mirror']) .fieldButton {
-  width: 26px;
-  height: 26px;
+  width: 34px;
+  height: 34px;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background-color: transparent;
-  border: 1px solid var(--am-fog-2);
+  background-color: #000;
+  border: 1.5px solid var(--am-fog-1);
   border-radius: 50%;
   color: var(--am-ink);
   font-size: 10px;
@@ -230,28 +230,27 @@
 
 :global(html[data-brand='mirror']) .navButton:hover,
 :global(html[data-brand='mirror']) .fieldButton:hover {
-  background-color: rgba(255, 255, 255, 0.05);
-  border-color: var(--am-fog-3);
+  background-color: #000;
+  border-color: var(--am-ink-faint);
   border-radius: 50%;
   color: var(--am-ink);
 }
 
 :global(html[data-brand='mirror']) .fieldButtonActive {
-  color: var(--am-cyan);
-  border-color: var(--am-cyan);
-  box-shadow: 0 0 8px var(--am-cyan);
+  color: #000;
+  background-color: var(--am-ink);
+  border-color: var(--am-ink);
 }
 
 :global(html[data-brand='mirror']) .fieldButtonDot {
-  background-color: var(--am-cyan);
-  box-shadow: 0 0 6px var(--am-cyan);
+  background-color: var(--am-ink);
 }
 
 :global(html[data-brand='mirror']) .timeSelectButton {
   margin-left: 4px;
   font-family: var(--am-mono);
-  font-size: 10px;
-  letter-spacing: 1.2px;
+  font-size: var(--t-label);
+  letter-spacing: var(--k-label);
   text-transform: uppercase;
   color: var(--am-ink-dim);
 }
@@ -261,12 +260,12 @@
 }
 
 :global(html[data-brand='mirror']) .timesBox {
-  background-color: rgba(14, 11, 32, 0.92);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background-color: rgba(0, 0, 0, 0.92);
+  -webkit-backdrop-filter: var(--am-blur);
+  backdrop-filter: var(--am-blur);
   border: 1px solid var(--am-fog-1);
   border-bottom: none;
-  border-radius: 9px 9px 0 0;
+  border-radius: var(--r-m) var(--r-m) 0 0;
 }
 
 :global(html[data-brand='mirror']) .timesBoxClosed {
@@ -275,8 +274,8 @@
 
 :global(html[data-brand='mirror']) .timeButton {
   font-family: var(--am-mono);
-  font-size: 10px;
-  letter-spacing: 1px;
+  font-size: var(--t-label);
+  letter-spacing: var(--k-label);
   text-transform: uppercase;
   color: var(--am-ink-dim);
 }

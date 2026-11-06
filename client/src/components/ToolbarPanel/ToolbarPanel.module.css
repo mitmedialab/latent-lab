@@ -247,8 +247,8 @@
    ===================================================== */
 :global(html[data-brand='mirror']) .panelContainer {
     background: var(--am-panel);
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: var(--am-blur);
+    backdrop-filter: var(--am-blur);
     border-right: 1px solid var(--am-fog-1);
     font-family: var(--am-sans);
     font-size: 13px;
@@ -264,9 +264,9 @@
     background-color: transparent;
     border-radius: 0;
     font-family: var(--am-mono);
-    font-size: 10.5px;
+    font-size: var(--t-label);
     font-weight: 400;
-    letter-spacing: 1.4px;
+    letter-spacing: var(--k-label);
     text-transform: uppercase;
     color: var(--am-ink-faint);
 }
@@ -301,9 +301,9 @@
 
 :global(html[data-brand='mirror']) .sectionTitle {
     font-family: var(--am-mono);
-    font-size: 9.5px;
+    font-size: var(--t-label);
     font-weight: 400;
-    letter-spacing: 1.2px;
+    letter-spacing: var(--k-label);
     text-transform: uppercase;
     color: var(--am-ink-faint);
 }
@@ -357,7 +357,7 @@
     padding: 6px 8px;
     background: transparent;
     border: 1px solid var(--am-fog-1);
-    border-radius: 8px;
+    border-radius: var(--r-s);
     font-family: var(--am-sans);
     font-size: 12.5px;
     font-weight: 400;
@@ -374,4 +374,40 @@
     font-size: 12.5px;
     font-style: normal;
     color: var(--am-ink-faint);
+}
+
+/* Algorithmic Mirror map HUD (mirror-design/mirror-map.html): there is no
+   rail, so a drawer opens as a glass sheet over the HUD's left column —
+   under the header, above the timeline row, the panel's width. */
+:global(html[data-brand='mirror']) .panelContainer {
+    position: fixed;
+    top: 80px;
+    bottom: 16px;
+    width: 340px;
+    height: auto;
+    padding-top: 0;
+    border-right: 0;
+    border-radius: var(--r-m);
+    box-shadow: var(--am-edge);
+    transform: translateZ(0);
+    transition: left 0.35s ease-in-out;
+}
+
+:global(html[data-brand='mirror']) .panelOpen {
+    left: 16px;
+}
+
+:global(html[data-brand='mirror']) .panelClosed {
+    left: -380px;
+}
+
+@media (max-width: 700px) {
+    :global(html[data-brand='mirror']) .panelContainer {
+        top: 70px;
+        width: calc(100vw - 32px);
+    }
+
+    :global(html[data-brand='mirror']) .panelClosed {
+        left: -110vw;
+    }
 }

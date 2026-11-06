@@ -2,7 +2,9 @@
 
 import { Suspense, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { ACTIVE_BRAND } from '@/lib/brand/registry';
+import MirrorSignIn from '@/components/brand/mirror/SignIn';
 import { BASE_URL } from '@/constants';
 
 function ResetPasswordForm() {
@@ -17,6 +19,7 @@ function ResetPasswordForm() {
   const [error, setError] = useState('');
 
   const linkIsValid = Boolean(token && email);
+  const router = useRouter();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,6 +58,19 @@ function ResetPasswordForm() {
       setIsLoading(false);
     }
   };
+
+  // Algorithmic Mirror: the reset view of its sign-in screen (mirror-design/mirror-signin.html).
+  if (ACTIVE_BRAND.slug === 'mirror') {
+    return (
+      <MirrorSignIn
+        reset={{ email, token }}
+        onSignedIn={() => {
+          router.push('/app');
+          router.refresh();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col items-center justify-center p-24">

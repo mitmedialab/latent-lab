@@ -173,12 +173,12 @@
   height: 22px;
   line-height: 20px;
   box-sizing: border-box;
-  background-color: rgba(14, 11, 32, 0.92);
+  background-color: rgba(0, 0, 0, 0.92);
   border: 1px solid var(--am-fog-1);
   border-radius: 4px;
   font-family: var(--am-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.6px;
+  font-size: var(--t-label);
+  letter-spacing: var(--k-label);
   text-transform: uppercase;
   color: var(--am-ink);
 }
@@ -196,7 +196,7 @@
   background-color: transparent;
   color: var(--am-ink);
   font-family: var(--am-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.6px;
+  font-size: var(--t-label);
+  letter-spacing: var(--k-label);
   text-transform: uppercase;
 }

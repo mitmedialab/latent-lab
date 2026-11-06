@@ -460,7 +460,7 @@
 :global(html[data-brand='mirror']) .datasetItem {
     background-color: var(--am-bg-warm);
     border: 1px solid var(--am-fog-1);
-    border-radius: 8px;
+    border-radius: var(--r-s);
 }
 
 :global(html[data-brand='mirror']) .datasetItemText {
@@ -473,9 +473,9 @@
     border: 1px solid var(--am-fog-1);
     border-radius: 999px;
     font-family: var(--am-mono);
-    font-size: 9.5px;
+    font-size: var(--t-label);
     font-weight: 400;
-    letter-spacing: 1px;
+    letter-spacing: var(--k-label);
     text-transform: uppercase;
     color: var(--am-ink-faint);
 }

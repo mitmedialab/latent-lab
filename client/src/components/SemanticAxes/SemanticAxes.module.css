@@ -98,7 +98,7 @@
 :global(html[data-brand='mirror']) .input_box {
   background: transparent;
   border: 1px solid var(--am-fog-1);
-  border-radius: 8px;
+  border-radius: var(--r-s);
   color: var(--am-ink);
 }
 

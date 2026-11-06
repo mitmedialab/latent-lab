@@ -205,3 +205,31 @@ describe('pointBuffers', () => {
         expect(data.attributes.getFilterValue.value.length).toBe(4);
     });
 });
+
+describe('Algorithmic Mirror dimming (dimAlpha / focusIds)', () => {
+    const rgba = (buf: Uint8Array, i: number) => Array.from(buf.subarray(i * 4, i * 4 + 4));
+
+    it('keeps a focused cluster in full colour and every other dot in its own colour, faint', () => {
+        const out = buildFillColors(points, baseInputs({ dimAlpha: 30, focusIds: new Set([2]) }));
+        expect(rgba(out, 1)).toEqual([112, 122, 132, 255]);
+        expect(rgba(out, 0)).toEqual([111, 121, 131, 30]);
+    });
+
+    it('dims highlight misses instead of greying them, and leaves hidden dots invisible', () => {
+        const out = buildFillColors(
+            points,
+            baseInputs({
+                dimAlpha: 30,
+                keywordMatchSet: new Set([1]),
+                isPointHidden: (d) => d.id === 3,
+            })
+        );
+        expect(rgba(out, 0)).toEqual([111, 121, 131, 255]);
+        expect(rgba(out, 1)).toEqual([112, 122, 132, 30]);
+    });
+
+    it('without dimAlpha (every other brand) focusIds is ignored', () => {
+        const out = buildFillColors(points, baseInputs({ focusIds: new Set([2]) }));
+        expect(rgba(out, 0)).toEqual([111, 121, 131, 255]);
+    });
+});

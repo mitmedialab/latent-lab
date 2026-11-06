@@ -96,7 +96,7 @@ export const BRAND_REGISTRY: Record<BrandSlug, BrandSpec> = {
         themeLocked: true,
         favicon: '/brand/mirror/favicon.svg',
         fontsHref:
-            'https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Instrument+Sans:wght@400;500&family=JetBrains+Mono:wght@300;400&display=swap',
+            'https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400..600&display=swap',
         // Institutions verbatim from the Mirror handoff.
         about: {
             people: [],

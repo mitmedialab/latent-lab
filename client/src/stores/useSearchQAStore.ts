@@ -27,6 +27,11 @@ interface SearchQAState {
     focusObjectId: number | null;
 
     qaDocHighlightNote: QaDocHighlightNote | null;
+
+    // One-shot question for the chat to ask, set by a surface outside the
+    // chat panel (the Algorithmic Mirror map's Ask box). Qa consumes and
+    // clears it. Nothing on the platform build sets it.
+    pendingQuestion: string | null;
 }
 
 interface SearchQAStore extends SearchQAState {
@@ -39,6 +44,7 @@ interface SearchQAStore extends SearchQAState {
     setQaSearchResults: (results: QaSearchResult) => void;
     setFocusObjectId: (id: number | null) => void;
     setQaDocHighlightNote: (note: QaDocHighlightNote | null) => void;
+    setPendingQuestion: (question: string | null) => void;
 
     // Utility actions
     clearSearchResult: () => void;
@@ -62,6 +68,7 @@ export const useSearchQAStore = create<SearchQAStore>((set) => ({
     qaSearchResults: DEFAULT_QA_RESULTS,
     focusObjectId: null,
     qaDocHighlightNote: null,
+    pendingQuestion: null,
 
     // Search actions
     setSearchResult: (result) => set({ searchResult: result }),
@@ -79,6 +86,8 @@ export const useSearchQAStore = create<SearchQAStore>((set) => ({
                 ? state
                 : { qaDocHighlightNote: note }
         ),
+
+    setPendingQuestion: (question) => set({ pendingQuestion: question }),
 
     // Utility actions
     clearSearchResult: () =>
