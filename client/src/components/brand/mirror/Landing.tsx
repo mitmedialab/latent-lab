@@ -6,7 +6,6 @@ import { useSession } from 'next-auth/react';
 
 import { PLATFORM_DISCLAIMER } from '@/lib/brand/mirror/cloud';
 import {
-    DOWNLOAD_CHECKED,
     DOWNLOAD_TIPS,
     OTHER_DOWNLOAD_GROUPS,
     OTHER_DOWNLOADS,
@@ -535,9 +534,6 @@ export default function MirrorLanding({
                         <h2 className={styles.h2}>
                             How to Download Your Data
                         </h2>
-                        <span className={styles.cap}>
-                            Steps checked {DOWNLOAD_CHECKED}
-                        </span>
                     </div>
                     <p className={styles.dlLead}>
                         Every platform has to give you a copy of your own
