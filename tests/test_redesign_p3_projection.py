@@ -175,8 +175,8 @@ def test_fit_promotes_first_generation_and_is_deterministic(S, world, fake_embed
             .order_by(ProjectionPoint.unit_id)
             .all()
         )
-        coords2 = [(p.x, p.y) for p in gen2_points]
-        assert coords2 == pytest.approx(coords1)
+        coords2 = [c for p in gen2_points for c in (p.x, p.y)]
+        assert coords2 == pytest.approx([c for xy in coords1 for c in xy])
 
 
 def test_incremental_transform_appends_without_moving_existing(S, world, fake_embedder):
