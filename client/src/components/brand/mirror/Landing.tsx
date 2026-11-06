@@ -365,19 +365,13 @@ export default function MirrorLanding({
                     <p className={styles.lead}>
                         Built on Latent Lab and developed at the MIT Media
                         Lab, Oxford&rsquo;s Synthetic Society Lab and
-                        Oxford&rsquo;s Child-Centred AI Lab, the tool uses
-                        large language model&ndash;based sentence embeddings
-                        to reimagine how online activity might be categorized
-                        and interpreted.
-                    </p>
-                    <p className={styles.lead}>
-                        It constructs mirrors of algorithmic judgment based on
+                        Oxford&rsquo;s Child-Centred AI Lab, the tool
+                        constructs mirrors of algorithmic judgment based on
                         actual media use. By turning opaque inferences into
                         interactive spatial metaphors, the tool invites
-                        reflection on how adolescents&rsquo; online footprints
-                        may be silently transformed into profiles, and how
-                        exploring such mirrors might alter one&rsquo;s sense of
-                        self.
+                        reflection on how online footprints may be silently
+                        transformed into profiles, and how exploring such
+                        mirrors might alter one&rsquo;s sense of self.
                     </p>
                     <div className={styles.ctas}>
                         <Link

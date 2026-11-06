@@ -214,10 +214,6 @@
     letter-spacing: var(--k-lead);
     font-weight: var(--w-read);
 }
-/* two lead paragraphs read as one block, not two hero items */
-.lead + .lead {
-    margin-top: -12px;
-}
 .ctas {
     display: flex;
     gap: 10px;
