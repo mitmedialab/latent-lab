@@ -119,7 +119,7 @@ describe('home screen on the Algorithmic Mirror build', () => {
 
     it('is its own screen: Gridular wordmark in the header, "Mirrors" heading, no platform grid', async () => {
         const { container } = await mount();
-        expect(screen.getByRole('link', { name: 'Algorithmic Mirror' })).toHaveAttribute('href', '/app');
+        expect(screen.getByRole('link', { name: 'Algorithmic Mirror' })).toHaveAttribute('href', '/');
         expect(screen.getByRole('heading', { level: 1, name: 'Mirrors' })).toBeInTheDocument();
         expect(container.querySelector('em')).toBeNull();
         expect(screen.queryByText('csv · sheet · folder · url')).toBeNull();
@@ -142,12 +142,12 @@ describe('home screen on the Algorithmic Mirror build', () => {
         expect(within(tile).queryByRole('button', { name: 'Delete' })).toBeNull();
     });
 
-    it('offers a new mirror, sign in, guide and about', async () => {
+    it('offers a new mirror, sign in and the guide (About lives inside it)', async () => {
         await mount();
         expect(screen.getByRole('button', { name: 'New mirror +' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Guide' })).toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'About' })).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'About' })).not.toBeInTheDocument();
     });
 
     it('closes on the privacy line and the non-affiliation line', async () => {

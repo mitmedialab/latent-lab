@@ -788,7 +788,6 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                 onSignIn={() => setLoginModalTriggered(true)}
                 onSignOut={handleLogout}
                 onGuide={() => setGuideOpen(true)}
-                onAbout={() => setInfoModalTriggered(true)}
                 onSettings={() => setSettingsModalOpen(true)}
                 onRename={(d, next) => handleRenameDataset(d.id, d.name, next)}
                 onDelete={(d) =>

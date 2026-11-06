@@ -16,6 +16,7 @@
 
 import type { BrandSlug, BrandSpec } from './registry';
 import { PLATFORM_DISCLAIMER } from './mirror/cloud';
+import { MIRROR_ABOUT } from './mirror/about';
 
 export interface GuideTip {
     /** Short lead-in, rendered bold. */
@@ -23,17 +24,28 @@ export interface GuideTip {
     body: string;
 }
 
+export interface GuideLink {
+    title: string;
+    href: string;
+    meta: string;
+}
+
+/** The guide's tabs; a brand lists the ones it has, in order. */
+export type GuideTab = 'viewing' | 'uploading' | 'about';
+
 export interface GuideSection {
     /** Tab label. */
     label: string;
     /** Section heading. Never opens with the lower-case filescape wordmark. */
     title: string;
-    /** Opening paragraph. */
-    intro: string;
+    /** Opening paragraph (or paragraphs). */
+    intro: string | string[];
     /** The tips (Viewing) or steps (Uploading), rendered in order. */
     tips: GuideTip[];
     /** Optional closing paragraph (for Uploading: what happens to the data). */
     outro?: string;
+    /** Optional links, after the outro (About: the engine and the partners). */
+    links?: GuideLink[];
 }
 
 export interface GuideContent {
@@ -41,6 +53,10 @@ export interface GuideContent {
     title: string;
     viewing: GuideSection;
     uploading: GuideSection;
+    /** Optional third tab: what the product is (Mirror folds its About here). */
+    about?: GuideSection;
+    /** Tab order; defaults to Viewing, Uploading (then About when present). */
+    order?: GuideTab[];
     /** Optional footnote (the Mirror non-affiliation line). */
     footnote?: string;
     closeLabel: string;
@@ -144,67 +160,103 @@ export const GUIDE_REGISTRY: Record<BrandSlug, GuideContent> = {
     },
     mirror: {
         title: 'Welcome to Algorithmic Mirror',
-        viewing: {
-            label: 'Viewing',
-            title: 'Viewing your map',
+        // One guide for everything: the export instructions first (what a
+        // new visitor needs), then the map, then what the project is — the
+        // About sheet's story, so the header carries Guide alone.
+        order: ['uploading', 'viewing', 'about'],
+        uploading: {
+            label: 'Downloading your data',
+            title: 'Downloading your data',
             intro:
-                'Algorithmic Mirror takes your watch history and lays it out as a map of ' +
-                'clustered videos with labels: what you watched about similar things sits ' +
-                'close together.',
-            tips: [
-                EXPLORE,
+                'Every platform has to give you a copy of your own watch history. Request ' +
+                'it, upload it here, and Algorithmic Mirror turns it into a map.',
+            tips: MIRROR_ABOUT.reads.exports.map((e) => ({
+                title: `${e.platform} (${e.wait}).`,
+                body: `${e.how}. You get ${e.file}.`,
+            })).concat([
                 {
-                    title: 'Open a video.',
+                    title: 'Upload.',
                     body:
-                        'Click any dot to read a summary of the video, and follow the link to ' +
-                        'it on its platform.',
+                        'Sign in, choose Upload and drop the files. One platform is enough; ' +
+                        'bring all three for the full picture.',
+                },
+                {
+                    title: 'Wait for it.',
+                    body:
+                        'Building a mirror takes a while, up to an hour for a long history. ' +
+                        'You can close the page: the mirror appears in Your mirrors when it ' +
+                        'is ready, and we email you.',
+                },
+            ]),
+            outro:
+                'Your files build your mirror and nothing else. It is private to your ' +
+                'account, and you can delete it, and the files, at any time.',
+        },
+        viewing: {
+            label: 'Exploring your mirror',
+            title: 'Exploring your mirror',
+            intro:
+                'Each dot is a video you watched. Videos about similar things sit close ' +
+                'together, and each cluster is named.',
+            tips: [
+                {
+                    title: 'Move around.',
+                    body:
+                        'Drag to pan, scroll or pinch to zoom, or use − / + and fit in the ' +
+                        'corner. More cluster names appear as you zoom in.',
+                },
+                {
+                    title: 'Open a cluster.',
+                    body:
+                        'Click a cluster name or any dot. The panel on the left shows how many ' +
+                        'videos it holds, the platform split, when you watched them and the ' +
+                        'clusters nearby.',
+                },
+                {
+                    title: 'Colors are platforms.',
+                    body:
+                        'Pink is YouTube, green is TikTok, yellow is Netflix. The platform keys ' +
+                        'hide one or bring it back.',
                 },
                 {
                     title: 'Travel in time.',
                     body:
-                        'The timeline at the bottom replays your viewing as it happened, one ' +
-                        'window at a time.',
+                        'The timeline at the bottom replays your viewing. Drag its two ends to ' +
+                        'pick a range, or press play.',
                 },
                 {
-                    title: 'Change the colours.',
-                    body:
-                        'Dots are coloured by platform to begin with. The legend lets you ' +
-                        'colour by something else, and switch off what you would rather not see.',
+                    title: 'Ask.',
+                    body: 'Type a topic in Ask to light up the clusters that match it.',
                 },
-                SEARCH,
-                NAVIGATE,
+                {
+                    title: 'Settings.',
+                    body:
+                        'The ⚙ shows the top names or all of them, switches the dots to mono, ' +
+                        'and opens the engine’s own tools.',
+                },
+                {
+                    title: 'Navigate.',
+                    body:
+                        'The Algorithmic Mirror wordmark takes you back to the start page; ' +
+                        'Your mirrors lists every mirror you have made.',
+                },
             ],
         },
-        uploading: {
-            label: 'Uploading',
-            title: 'Mapping your own history',
-            intro:
-                'Every platform has to give you a copy of your own watch history. Request it, ' +
-                'and Algorithmic Mirror turns it into a map.',
-            tips: [
-                {
-                    title: 'Request your export.',
-                    body:
-                        'YouTube: Google Takeout, YouTube and YouTube Music, watch history. ' +
-                        'TikTok: Settings, Account, Download your data. Netflix: Account, ' +
-                        'Profile, Viewing activity, Download all.',
-                },
-                {
-                    title: 'Sign in and upload.',
-                    body:
-                        'Create an account or sign in, click Upload, and drop one file per ' +
-                        'platform. You can bring one platform or all three.',
-                },
-                {
-                    title: 'Explore the map.',
-                    body:
-                        'The build fetches titles, sorts the videos into clusters and names ' +
-                        'them. The tile shows progress; open it when it is done.',
-                },
-            ],
-            outro: 'The map it makes is private to your account.',
+        about: {
+            label: 'About',
+            title: 'About Algorithmic Mirror',
+            intro: [...MIRROR_ABOUT.what.paragraphs],
+            tips: MIRROR_ABOUT.how.stages.map((st) => ({
+                title: `${st.name}.`,
+                body: st.body,
+            })),
+            links: MIRROR_ABOUT.links.map((l) => ({
+                title: l.title,
+                href: l.href,
+                meta: l.meta,
+            })),
         },
-        footnote: PLATFORM_DISCLAIMER,
+        footnote: `${MIRROR_ABOUT.tmdbNotice} ${PLATFORM_DISCLAIMER}`,
         closeLabel: 'Close',
     },
     filescape: {

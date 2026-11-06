@@ -19,7 +19,6 @@ import { BASE_URL } from '@/constants';
 import { useTenantSession } from '@/hooks/useTenantSession';
 import MirrorAccount from '@/components/brand/mirror/Account';
 import GuideModal from '@/components/GuideModal';
-import InfoModal from '@/components/InfoModal';
 import AISettingsModal from '@/components/AISettingsModal';
 
 interface ApiKeyListItem {
@@ -55,7 +54,7 @@ export default function AccountPage() {
     // Algorithmic Mirror's account view (mirror-design/mirror-home.html #account).
     const isMirror = ACTIVE_BRAND.slug === 'mirror';
     const [mirrorCount, setMirrorCount] = useState<number | null>(null);
-    const [mirrorModal, setMirrorModal] = useState<'guide' | 'about' | 'settings' | null>(null);
+    const [mirrorModal, setMirrorModal] = useState<'guide' | 'settings' | null>(null);
 
     // Redirect to /login if unauthenticated. The API-key endpoints
     // require a session cookie, so we don't even try the call until we
@@ -200,11 +199,9 @@ export default function AccountPage() {
                     router.push('/');
                 }}
                 onGuide={() => setMirrorModal('guide')}
-                onAbout={() => setMirrorModal('about')}
                 onSettings={() => setMirrorModal('settings')}
             >
                 {mirrorModal === 'guide' && <GuideModal onClose={() => setMirrorModal(null)} showUploading />}
-                {mirrorModal === 'about' && <InfoModal setInfoTriggerd={() => setMirrorModal(null)} />}
                 {mirrorModal === 'settings' && <AISettingsModal onClose={() => setMirrorModal(null)} />}
             </MirrorAccount>
         );

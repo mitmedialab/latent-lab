@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSession } from 'next-auth/react';
 
 import { PLATFORM_DISCLAIMER } from '@/lib/brand/mirror/cloud';
 import { SCENES, startHeroMirror, startResearchStage } from './landingCanvas';
@@ -204,6 +205,8 @@ export default function MirrorLanding({
 }: {
     sampleDatasetSlug: string | null;
 }) {
+    const { status: sessionStatus } = useSession();
+    const signedIn = sessionStatus === 'authenticated';
     const pageRef = useRef<HTMLDivElement>(null);
     const heroRef = useRef<HTMLCanvasElement>(null);
     const stageRef = useRef<HTMLCanvasElement>(null);
@@ -282,11 +285,13 @@ export default function MirrorLanding({
                         <a href="#research">Research</a>
                         <a href="#how">How it works</a>
                         <a href="#team">People</a>
+                        {/* signed in: every Mirror wordmark leads here, so
+                            the way back to the mirrors is on this page */}
                         <Link
-                            href="/login"
+                            href={signedIn ? '/app' : '/login'}
                             className={`${styles.pill} ${styles.navPill}`}
                         >
-                            Sign in
+                            {signedIn ? 'Your mirrors' : 'Sign in'}
                         </Link>
                     </div>
                 </nav>
@@ -308,9 +313,9 @@ export default function MirrorLanding({
                         MIT Media Lab, Synthetic Society Lab and Oxford
                         Child-centred AI Lab are researching how algorithms
                         create hidden profiles of young people based on their
-                        online activity. We&rsquo;ve developed Algorithmic
-                        Mirror that reveals how platforms might categorize our
-                        digital traces.
+                        online activity. Built on Latent Lab, we&rsquo;ve
+                        developed Algorithmic Mirror that reveals how platforms
+                        might categorize our digital traces.
                     </p>
                     <div className={styles.ctas}>
                         <Link

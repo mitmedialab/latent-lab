@@ -40,12 +40,15 @@ export const MIRROR_ABOUT = {
     what: {
         heading: 'What it is',
         paragraphs: [
-            'Algorithmic Mirror is a research instrument of the MIT Media Lab and the Oxford ' +
-                'Internet Institute, built on the Latent Lab engine from the Media Lab’s Viral ' +
-                'Communications group. It reads the watch-history exports every platform must give ' +
-                'you and lays each video out on one map: clustered by meaning, named by a language ' +
-                'model, with a timeline and a search.',
-            'This map shows what you watched, not who you are.',
+            'Algorithmic Mirror uses the engine of Latent Lab to reveal the hidden profiling ' +
+                'practices of social media platforms. Developed in collaboration with Oxford’s ' +
+                'Synthetic Society Lab and Oxford’s Child-Centred AI Lab, the tool uses large ' +
+                'language model–based sentence embeddings to reimagine how online activity might ' +
+                'be categorized and interpreted.',
+            'The project constructs mirrors of algorithmic judgment based on actual media use. ' +
+                'By turning opaque inferences into interactive spatial metaphors, the tool invites ' +
+                'reflection on how adolescents’ online footprints may be silently transformed ' +
+                'into profiles, and how exploring such mirrors might alter one’s sense of self.',
         ],
     },
     how: {

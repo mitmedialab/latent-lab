@@ -35,7 +35,6 @@ export interface MirrorAccountProps {
     onRevoke: (id: number) => Promise<void>;
     onSignOut: () => void;
     onGuide: () => void;
-    onAbout: () => void;
     onSettings: () => void;
     children?: ReactNode;
 }
@@ -82,7 +81,7 @@ export default function MirrorAccount(p: MirrorAccountProps) {
             <div className={styles.page}>
                 <header className={styles.top}>
                     <div className={styles.crumb}>
-                        <Link href="/app" className={styles.brand}>
+                        <Link href="/" className={styles.brand}>
                             Algorithmic Mirror
                         </Link>
                     </div>
@@ -93,13 +92,6 @@ export default function MirrorAccount(p: MirrorAccountProps) {
                             onClick={p.onGuide}
                         >
                             Guide
-                        </button>
-                        <button
-                            type="button"
-                            className={styles.opt}
-                            onClick={p.onAbout}
-                        >
-                            About
                         </button>
                     </nav>
                 </header>
