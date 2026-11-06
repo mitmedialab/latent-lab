@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
+import { useSession } from 'next-auth/react';
 
 import {
     MAX_UPLOAD_ROWS,
@@ -31,17 +32,21 @@ interface UploadPageClientProps {
     generateAvailable: boolean;
     /** Upload-tab values this deployment exposes (server-published, ADR-074). */
     allowedUploadMethods: string[];
+    /** The deployment can send mail (GET /v1/app `email_notifications`). */
+    emailNotifications?: boolean;
 }
 
 export default function UploadPageClient({
     liveFoldersAvailable,
     generateAvailable,
     allowedUploadMethods,
+    emailNotifications,
 }: UploadPageClientProps) {
     const router = useRouter();
     const searchParams = useSearchParams();
     const { showToast } = useToast();
     const isElectron = useIsElectron();
+    const { data: session } = useSession();
 
     const {
         isLoading,
@@ -50,6 +55,8 @@ export default function UploadPageClient({
         handleFolderUpload,
         handleSocialMediaFileDrop,
         handleSocialMediaProceed,
+        uploadProgress,
+        uploadedSlug,
         errorType,
         errorMessage,
         errorStatus,
@@ -217,6 +224,10 @@ export default function UploadPageClient({
                 onSocialMediaFileDrop={handleSocialMediaFileDrop}
                 onProceed={handleSocialMediaProceed}
                 isLoading={isLoading}
+                progress={uploadProgress}
+                uploadedSlug={uploadedSlug}
+                email={session?.user?.email ?? null}
+                emailNotifications={!!emailNotifications}
             />
         );
     }

@@ -28,6 +28,14 @@ interface MirrorUploadProps {
     onSocialMediaFileDrop: (platform: PlatformKey) => (files: File[]) => void;
     onProceed: () => void;
     isLoading?: boolean;
+    /** Bytes of the POST sent so far; null when nothing is in flight. */
+    progress?: { loaded: number; total: number } | null;
+    /** Set once the server accepted the files: the new mirror's slug. */
+    uploadedSlug?: string | null;
+    /** The signed-in account's email, named in the confirmation. */
+    email?: string | null;
+    /** The deployment can send mail, so the confirmation may promise one. */
+    emailNotifications?: boolean;
 }
 
 // What the server's parsers accept, per platform (main.py parse_* functions).
@@ -94,10 +102,38 @@ function Check() {
     );
 }
 
+/** Upload state as words and a 0–1 fill: sending bytes, then the server reading them. */
+export function describeProgress(
+    progress: { loaded: number; total: number } | null | undefined
+): { label: string; detail: string; fraction: number | null } | null {
+    if (!progress) return null;
+    const { loaded, total } = progress;
+    if (total > 0 && loaded >= total) {
+        return {
+            label: 'Reading your files',
+            detail: 'This can take a minute for a long history.',
+            fraction: null,
+        };
+    }
+    const fraction = total > 0 ? loaded / total : 0;
+    return {
+        label: `Uploading · ${Math.floor(fraction * 100)}%`,
+        detail:
+            total > 0
+                ? `${formatBytes(loaded)} of ${formatBytes(total)}`
+                : 'Starting…',
+        fraction,
+    };
+}
+
 export default function MirrorUpload({
     onSocialMediaFileDrop,
     onProceed,
     isLoading,
+    progress,
+    uploadedSlug,
+    email,
+    emailNotifications,
 }: MirrorUploadProps) {
     const [files, setFiles] = useState<Partial<Record<PlatformKey, File>>>({});
     const [just, setJust] = useState<PlatformKey | null>(null);
@@ -171,17 +207,79 @@ export default function MirrorUpload({
     );
 
     const ready = PLATFORM_KEYS.filter((k) => files[k]).length;
+    const status = describeProgress(isLoading ? progress : null);
+
+    const header = (
+        <header className={styles.top}>
+            <div className={styles.crumb}>
+                <Link href="/" className={styles.brand}>
+                    Algorithmic Mirror
+                </Link>
+            </div>
+        </header>
+    );
+
+    // The server has the files: the build runs on without this page, so
+    // say so instead of jumping to the progress screen.
+    if (uploadedSlug) {
+        return (
+            <main className={styles.screen}>
+                <div className={styles.page}>
+                    {header}
+                    <div className={styles.body}>
+                        <section
+                            className={styles.done}
+                            aria-labelledby="upload-done"
+                        >
+                            <div className={styles.lead}>
+                                <h1 id="upload-done">
+                                    Your mirror is on its way.
+                                </h1>
+                                <p>
+                                    We have your files. Building the mirror
+                                    takes a while, up to an hour for a long
+                                    history.{' '}
+                                    {emailNotifications ? (
+                                        <>
+                                            We&rsquo;ll email{' '}
+                                            {email ? <b>{email}</b> : 'you'}{' '}
+                                            when it&rsquo;s ready, so you can
+                                            close this page.
+                                        </>
+                                    ) : (
+                                        <>
+                                            You can close this page; it will
+                                            be waiting in Your mirrors.
+                                        </>
+                                    )}
+                                </p>
+                            </div>
+                            <div className={styles.doneActs}>
+                                <Link
+                                    href="/app"
+                                    className={`${styles.pill} ${styles.solid}`}
+                                >
+                                    Go to your mirrors{' '}
+                                    <span aria-hidden>→</span>
+                                </Link>
+                                <Link
+                                    href={`/upload-progress?slug=${encodeURIComponent(uploadedSlug)}`}
+                                    className={styles.pill}
+                                >
+                                    Watch it being built
+                                </Link>
+                            </div>
+                        </section>
+                    </div>
+                </div>
+            </main>
+        );
+    }
 
     return (
         <main className={styles.screen}>
             <div className={styles.page}>
-                <header className={styles.top}>
-                    <div className={styles.crumb}>
-                        <Link href="/app" className={styles.brand}>
-                            Algorithmic Mirror
-                        </Link>
-                    </div>
-                </header>
+                {header}
 
                 <div className={styles.body}>
                     <div className={styles.stage}>
@@ -272,7 +370,7 @@ export default function MirrorUpload({
                             aria-label="Your export files"
                         >
                             <div
-                                className={`${styles.slots} ${dragging ? styles.dragging : ''}`}
+                                className={`${styles.slots} ${dragging ? styles.dragging : ''}${isLoading ? ` ${styles.locked}` : ''}`}
                                 onDragEnter={(e) => {
                                     e.preventDefault();
                                     depth.current++;
@@ -287,7 +385,45 @@ export default function MirrorUpload({
                                 <div className={styles.slotsHead}>
                                     <b>Drag all your files here at once</b>
                                 </div>
-                                <ul className={styles.rows}>
+                                {status && (
+                                    <div
+                                        className={styles.progress}
+                                        role="status"
+                                        aria-live="polite"
+                                    >
+                                        <div className={styles.progressText}>
+                                            <b>{status.label}</b>
+                                            <span>{status.detail}</span>
+                                        </div>
+                                        <div
+                                            className={`${styles.track}${status.fraction === null ? ` ${styles.indeterminate}` : ''}`}
+                                            role="progressbar"
+                                            aria-label="Upload progress"
+                                            aria-valuemin={0}
+                                            aria-valuemax={100}
+                                            aria-valuenow={
+                                                status.fraction === null
+                                                    ? undefined
+                                                    : Math.floor(
+                                                          status.fraction * 100
+                                                      )
+                                            }
+                                        >
+                                            <i
+                                                style={{
+                                                    width:
+                                                        status.fraction === null
+                                                            ? undefined
+                                                            : `${status.fraction * 100}%`,
+                                                }}
+                                            />
+                                        </div>
+                                    </div>
+                                )}
+                                <ul
+                                    className={styles.rows}
+                                    aria-busy={!!isLoading}
+                                >
                                     {PLATFORM_KEYS.map((k) => {
                                         const f = files[k];
                                         const cls = [
@@ -443,7 +579,11 @@ export default function MirrorUpload({
                             disabled={ready === 0 || !!isLoading}
                             onClick={onProceed}
                         >
-                            {isLoading ? 'Uploading…' : 'Explore the mirror'}{' '}
+                            {isLoading
+                                ? status?.fraction === null
+                                    ? 'Reading…'
+                                    : 'Uploading…'
+                                : 'Explore the mirror'}{' '}
                             <span aria-hidden>→</span>
                         </button>
                     </footer>

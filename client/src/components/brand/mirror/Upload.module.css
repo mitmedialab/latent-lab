@@ -160,7 +160,8 @@
     background: #fff;
     color: #000 !important;
 }
-.pill:disabled {
+.pill:disabled,
+.pill:disabled:hover {
     background: #000;
     color: var(--am-ink-ghost) !important;
     border-color: var(--am-fog-1);
@@ -616,4 +617,97 @@
     .just .mark {
         animation: none;
     }
+}
+
+/* upload in flight: the slots hold still and say how far the POST is */
+.slots.locked {
+    pointer-events: none;
+}
+.slots.locked .rows {
+    opacity: 0.55;
+}
+.progress {
+    display: grid;
+    gap: 10px;
+    padding: 16px 22px;
+    border-radius: var(--r-m);
+    background: var(--am-panel);
+    -webkit-backdrop-filter: var(--am-blur);
+    backdrop-filter: var(--am-blur);
+    box-shadow: var(--am-edge);
+}
+.progressText {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px 16px;
+    flex-wrap: wrap;
+}
+.progressText b {
+    font-family: var(--am-mono);
+    font-weight: var(--w-text);
+    font-size: 13px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+.progressText span {
+    color: var(--am-ink-dim);
+    font-size: var(--t-small);
+    line-height: var(--l-small);
+    font-variant-numeric: tabular-nums;
+}
+.track {
+    position: relative;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--am-fog-1);
+    overflow: hidden;
+}
+.track i {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: inherit;
+    background: var(--am-ink);
+    transition: width 0.2s linear;
+}
+.track.indeterminate i {
+    width: 30%;
+    animation: am-upload-slide 1.4s ease-in-out infinite;
+}
+@keyframes am-upload-slide {
+    from {
+        left: -30%;
+    }
+    to {
+        left: 100%;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .track.indeterminate i {
+        animation: none;
+        width: 100%;
+        opacity: 0.4;
+    }
+}
+
+/* accepted: the build runs on without this page */
+.done {
+    display: grid;
+    gap: 40px;
+    align-content: start;
+    max-width: 640px;
+    padding-top: 8px;
+}
+.done .lead p {
+    max-width: 44ch;
+}
+.done .lead b {
+    color: var(--am-ink);
+    font-weight: var(--w-text);
+}
+.doneActs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 0 10px;
 }
