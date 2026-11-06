@@ -89,6 +89,10 @@ jobs:
           pip install numpy scipy scikit-learn hdbscan pandas \
             sqlalchemy pgvector pg8000 python-dotenv pyjwt cryptography \
             beautifulsoup4
+          # shared/email_tasks/main.py (dataset ready / failed emails)
+          # imports the SendGrid SDK at module level:
+          # tests/test_mirror_ready_email.py needs it.
+          pip install sendgrid
           # shared/storage/operations.py imports google.api_core.retry and
           # the S3 (minio) / GCS SDKs at module level. Without them
           # tests/test_mirror_preprocessing_progress.py errors at import and

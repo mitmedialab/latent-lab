@@ -108,7 +108,8 @@ def _send_via_smtp(
     from_email, from_name = _from_address()
     security = os.environ.get("SMTP_SECURITY", "starttls").strip().lower()
     default_port = 465 if security == "ssl" else 587
-    port = int(os.environ.get("SMTP_PORT", default_port))
+    # `or`, not a .get default: compose passes SMTP_PORT="" when unset.
+    port = int(os.environ.get("SMTP_PORT") or default_port)
     user = os.environ.get("SMTP_USER", "")
     password = os.environ.get("SMTP_PASSWORD", "")
 
