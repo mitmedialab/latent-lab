@@ -101,7 +101,9 @@ def _dataset(n_yt=3, n_tt=5, n_nf=2):
     for i in range(n_yt):
         rows.append({"title": f"yt{i}", "text": "", "date": "05-28-2025", "group": "YouTube", "image": "", "link": f"https://www.youtube.com/watch?v={i}"})
     for i in range(n_tt):
-        rows.append({"title": "", "text": "", "date": "06-27-2025", "group": "TikTok", "image": "", "link": f"https://www.tiktokv.com/share/video/{i}/"})
+        # A caption, as oEmbed returns it: a row with none is dropped as
+        # content-free before harmonisation.
+        rows.append({"title": "", "text": f"tt caption {i}", "date": "06-27-2025", "group": "TikTok", "image": "", "link": f"https://www.tiktokv.com/share/video/{i}/"})
     for i in range(n_nf):
         rows.append({"title": f"nf{i}", "text": "", "date": "06-03-2025", "group": "Netflix", "image": "", "link": ""})
     return types.SimpleNamespace(slug="mirror-test", rows=rows)

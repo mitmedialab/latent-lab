@@ -1,128 +1,119 @@
-"""TikTok enrichment is fast and good enough (the user asked for speed over
-completeness): pages are read at domcontentloaded with a short timeout,
-videos the time budget does not reach are never loaded, and a video left
-without a caption is dropped rather than entering the map as filler."""
+"""TikTok captions come from oEmbed (one small request per unique video, no
+browser): @handles are cut before anything else sees the caption, the
+creator's name is never kept, and views of videos with no caption (deleted,
+private) or past the time budget are dropped."""
 
 import asyncio
 import importlib
 import logging
 import os
 import sys
-import types
 
 import pandas as pd
 import pytest
 
 PS = os.path.join(os.path.dirname(__file__), "..", "processing_server")
+pytest.importorskip("aiohttp")
 
 
-class FakePage:
-    def __init__(self, captions, link_log):
-        self.captions = captions
-        self.link_log = link_log
-        self.url = None
+class FakeResponse:
+    def __init__(self, status, body):
+        self.status, self.body = status, body
 
-    async def route(self, pattern, handler):
-        pass
+    async def json(self, content_type=None):
+        return self.body
 
-    async def goto(self, link, wait_until=None, timeout=None):
-        assert wait_until == "domcontentloaded"
-        self.link_log.append(link)
-        caption = self.captions.get(link)
-        if caption is None:
-            raise RuntimeError("Page.goto: Timeout 12000ms exceeded.\nCall log: ...")
-        self.url = link
+    async def __aenter__(self):
+        return self
 
-    async def query_selector(self, selector):
-        caption = self.captions[self.url]
+    async def __aexit__(self, *a):
+        return False
 
-        class Meta:
-            async def get_attribute(_, name):
-                return caption if "description" in selector else "https://img/" + self.url[-1]
 
-        return Meta()
+class FakeSession:
+    """oEmbed by video ID: a dict of id → (status, body)."""
 
-    async def close(self):
-        pass
+    def __init__(self, answers):
+        self.answers, self.asked = answers, []
+
+    def get(self, url, params=None, timeout=None):
+        vid = params["url"].rsplit("/", 1)[-1]
+        assert params["url"] == f"https://www.tiktok.com/video/{vid}"
+        self.asked.append(vid)
+        status, body = self.answers.get(vid, (404, {}))
+        return FakeResponse(status, body)
 
 
 @pytest.fixture
-def tiktok(monkeypatch):
+def mod(monkeypatch):
     if PS not in sys.path:
         monkeypatch.syspath_prepend(PS)
-    state = {"captions": {}, "loaded": []}
-
-    class FakeBrowser:
-        async def new_page(self):
-            return FakePage(state["captions"], state["loaded"])
-
-        async def close(self):
-            pass
-
-    class FakePW:
-        async def __aenter__(self):
-            return types.SimpleNamespace(
-                chromium=types.SimpleNamespace(launch=lambda **kw: _ready(FakeBrowser()))
-            )
-
-        async def __aexit__(self, *a):
-            return False
-
-    async def _ready(value):
-        return value
-
-    pw = types.ModuleType("playwright")
-    pw_async = types.ModuleType("playwright.async_api")
-    pw_async.async_playwright = lambda: FakePW()
-    monkeypatch.setitem(sys.modules, "playwright", pw)
-    monkeypatch.setitem(sys.modules, "playwright.async_api", pw_async)
     for name in list(sys.modules):
         if name == "algorithmic_mirror" or name.startswith("algorithmic_mirror."):
             monkeypatch.delitem(sys.modules, name)
-    mod = importlib.import_module("algorithmic_mirror.tiktok_pipeline")
-    return mod, state
+    return importlib.import_module("algorithmic_mirror.tiktok_pipeline")
 
 
-def rows(*links):
+def views(*ids):
     return pd.DataFrame(
         [{"title": float("nan"), "text": "", "date": "2026-01-02 03:04:05",
-          "link": l, "image": "", "group": "TikTok"} for l in links]
+          "link": f"https://www.tiktokv.com/share/video/{i}/", "image": "", "group": "TikTok"}
+         for i in ids]
     )
 
 
-def test_keeps_captioned_videos_and_drops_the_rest(tiktok, monkeypatch):
-    mod, state = tiktok
-    state["captions"] = {"https://t/1": "cooking pasta", "https://t/2": ""}
+def test_video_id_from_any_link(mod):
+    assert mod.video_id("https://www.tiktokv.com/share/video/7339142717907176705/") == "7339142717907176705"
+    assert mod.video_id("https://www.tiktok.com/@someone/video/7000000000000000001?lang=en") == "7000000000000000001"
+    assert mod.video_id("https://example.com/") == ""
+
+
+def test_captions_without_handles_or_creators_and_dead_videos_dropped(mod):
+    session = FakeSession({
+        "7000000000000000001": (200, {"title": "pasta night @chef.jo #cooking",
+                                      "author_name": "Jo Private", "thumbnail_url": "https://img/1"}),
+        "7000000000000000002": (400, {"message": "Something went wrong"}),
+    })
     progress = []
 
     async def on_progress(done, total):
         progress.append((done, total))
 
-    out = asyncio.run(
-        mod.process_tiktok_df_async(rows("https://t/1", "https://t/2", "https://t/3"),
-                                    logging.getLogger("t"), on_progress=on_progress)
-    )
-    assert list(out["text"]) == ["cooking pasta"]
-    assert list(out["image"]) == ["https://img/1"]
-    assert progress[-1] == (3, 3)  # every video moves the tile, kept or not
+    # 001 watched twice: asked once, both views kept.
+    out = asyncio.run(mod.process_tiktok_df_async(
+        views("7000000000000000001", "7000000000000000001", "7000000000000000002"),
+        logging.getLogger("t"), on_progress=on_progress, session=session))
+    assert sorted(session.asked) == ["7000000000000000001", "7000000000000000002"]
+    assert list(out["text"]) == ["pasta night #cooking"] * 2
+    assert "Jo Private" not in out.to_string()
+    assert list(out["image"]) == ["https://img/1"] * 2
+    assert progress[-1] == (2, 2)
 
 
-def test_videos_past_the_budget_are_never_loaded(tiktok, monkeypatch):
-    mod, state = tiktok
-    state["captions"] = {"https://t/1": "a", "https://t/2": "b"}
+def test_retries_a_throttled_answer(mod, monkeypatch):
+    calls = {"n": 0}
+
+    class Flaky(FakeSession):
+        def get(self, url, params=None, timeout=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return FakeResponse(429, {})
+            return FakeResponse(200, {"title": "a cat"})
+
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(mod.asyncio, "sleep", no_sleep)
+    out = asyncio.run(mod.process_tiktok_df_async(views("7000000000000000009"),
+                                                  logging.getLogger("t"), session=Flaky({})))
+    assert list(out["text"]) == ["a cat"]
+
+
+def test_videos_past_the_budget_are_not_asked(mod, monkeypatch):
     monkeypatch.setenv("TIKTOK_ENRICH_BUDGET_SEC", "1")
     clock = iter([0.0])
     monkeypatch.setattr(mod, "_now", lambda: next(clock, 5.0))
-    out = asyncio.run(
-        mod.process_tiktok_df_async(rows("https://t/1", "https://t/2"), logging.getLogger("t"))
-    )
-    assert out.empty
-    assert state["loaded"] == []
-
-
-def test_settings_come_from_the_environment(tiktok, monkeypatch):
-    mod, _ = tiktok
-    monkeypatch.setenv("TIKTOK_PAGE_TIMEOUT_MS", "5000")
-    monkeypatch.setenv("TIKTOK_CONCURRENCY", "3")
-    monkeypatch.setenv("TIKTOK_ENRICH_BUDGET_SEC", "0")
-    assert mod._settings() == (5000, 3, 0)
+    session = FakeSession({"7000000000000000001": (200, {"title": "x"})})
+    out = asyncio.run(mod.process_tiktok_df_async(views("7000000000000000001"),
+                                                  logging.getLogger("t"), session=session))
+    assert out.empty and session.asked == []

@@ -1030,15 +1030,21 @@ videos" from the first second instead of a bare `pending` for the hour a
 real export takes), and runs every synchronous stage via
 `asyncio.to_thread` — it used to block the processing server's event loop,
 which also serves `/progress` and the WebSocket (the browser's 1006
-reconnect loop during a build). The TikTok scrape
-(`algorithmic_mirror/tiktok_pipeline.py`) favours speed over completeness:
-`domcontentloaded` with images / media / fonts blocked, 12 s per page, 8 at a
-time, a 15-minute budget for the stage (`TIKTOK_PAGE_TIMEOUT_MS`,
-`TIKTOK_CONCURRENCY`, `TIKTOK_ENRICH_BUDGET_SEC`), and a video left without
-a caption is dropped (TikTok throttles server IPs; the old 30 s
-`networkidle` loads plus a blocking oEmbed call took hours and stalled the
-event loop that serves `/progress`; oEmbed no longer returns titles —
-`tests/test_mirror_tiktok_enrichment.py`). `YOUTUBE_API_KEY` / `TMDB_API_TOKEN` unset
+reconnect loop during a build). TikTok captions come from oEmbed
+(`algorithmic_mirror/tiktok_pipeline.py`: `tiktok.com/oembed?url=
+https://www.tiktok.com/video/<id>`, one request per unique ID, 8 at a time,
+retries on 429/5xx, a 15-minute budget — `TIKTOK_CONCURRENCY`,
+`TIKTOK_REQUEST_TIMEOUT_SEC`, `TIKTOK_ENRICH_BUDGET_SEC`), not a headless
+browser per video (TikTok throttled that into hours); @handles are cut
+there, the creator name is never kept, and a video with no caption
+(deleted / private) is dropped. Every row then goes through
+`text_cleanup.clean_text` (hashtags, emoji, @handles, bracket tags,
+Netflix season boilerplate, platform words; placeholder rows dropped) and
+the harmonisation rewrite produces ONE short English phrase (translated,
+private people → generic roles, public figures kept), the style a
+text-only platform classifier found least platform-revealing.
+Tests: `tests/test_mirror_tiktok_enrichment.py`,
+`tests/test_mirror_text_cleanup.py`. `YOUTUBE_API_KEY` / `TMDB_API_TOKEN` unset
 is a warning, not a failure (the terms those services and the TikTok
 lookup put on an operator are in `docs/third-party-terms.md`).
 Harmonisation calls the deployment's
