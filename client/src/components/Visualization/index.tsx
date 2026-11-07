@@ -56,6 +56,7 @@ import {
     densityGateMinZoom,
     progressiveThumbnailsShowing,
 } from './utils/thumbnailGate';
+import { planAtlasLayers } from './utils/thumbnailLayers';
 import { useAtlas } from './hooks/useAtlas';
 
 import { BASE_URL } from '@/constants';
@@ -4018,12 +4019,27 @@ const alignedAxesLayers = useMemo(() => {
                       Math.pow(2, Math.max(0, viewState.zoom - thumbnailCutOff) * 0.6),
               };
 
+        // One layer per atlas, mounted for as long as the atlas has a tile
+        // for any point — with empty data and `visible: false` while
+        // thumbnails are hidden — so deck.gl loads each atlas texture once,
+        // at open, and keeps it. Dropping the layer while hidden (the old
+        // `length === 0 → null`) released the texture on every zoom-out and
+        // re-downloaded, decoded and uploaded every atlas on every zoom-in:
+        // the seconds-long gap between the title band switching and the
+        // tiles appearing. See utils/thumbnailLayers.ts.
+        const atlasPlans = planAtlasLayers(
+            dataPerAtlas,
+            thumbnailPointsPerAtlas,
+            thumbnailsShowing
+        );
+
         return atlases.map((atlas, i) => {
             const mapping = iconMappingsPerAtlas[i];
             if (!mapping) return null;
 
-            const dataForThisAtlas = thumbnailPointsPerAtlas?.[i] ?? EMPTY_POINTS;
-            if (dataForThisAtlas.length === 0) return null;
+            const plan = atlasPlans[i];
+            if (!plan) return null;
+            const dataForThisAtlas = plan.data;
 
             const atlasUrl = atlas.url?.startsWith('/')
                 ? `${BASE_URL}${atlas.url}`
@@ -4049,7 +4065,7 @@ const alignedAxesLayers = useMemo(() => {
                 borderWidth: 0.04,
                 cornerRadius: 0.08,
 
-                visible: thumbnailsShowing,
+                visible: plan.visible,
 
                 getColor: getColor as any,
                 getBorderColor: getBorderColor as any,
@@ -4103,6 +4119,7 @@ const alignedAxesLayers = useMemo(() => {
             });
         }).filter(Boolean);
     }, [
+        dataPerAtlas,
         thumbnailPointsPerAtlas,
         qaHighlightSet,
         atlasMetadata,
