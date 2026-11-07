@@ -59,6 +59,90 @@ class TestCohereUnit:
         p = CohereProvider(api_key="x")
         assert p.get_embedding_model() == "embed-v4.0"
 
+    # ── Per-request text cap ────────────────────────────────────────────
+    # Cohere refuses more than 96 texts per request ("invalid request: at
+    # most 96 texts..."). The v2 bottom-up producer hands ``embedding`` every
+    # unmatched topic form of a dataset in ONE list (thousands for a 2,000-row
+    # CSV), so the provider must split the list itself and keep the order.
+
+    @staticmethod
+    def _fake_post(calls):
+        class _Resp:
+            def __init__(self, texts):
+                self.status_code = 200
+                self.text = ""
+                self._texts = texts
+
+            def json(self):
+                # One distinguishable vector per text: [index-of-text-in-call].
+                return {"embeddings": {"float": [[float(len(t))] for t in self._texts]}}
+
+        def post(url, headers=None, json=None, timeout=None):
+            calls.append(list(json["texts"]))
+            return _Resp(json["texts"])
+
+        return post
+
+    def test_embedding_splits_at_96_texts_and_keeps_order(self, monkeypatch):
+        from shared.ai_client.providers import cohere_provider as mod
+
+        calls = []
+        monkeypatch.setattr(mod.requests, "post", self._fake_post(calls))
+        texts = ["x" * (i + 1) for i in range(250)]  # 250 distinct lengths
+        p = CohereProvider(api_key="x")
+        vectors = p.embedding(input=texts, model="embed-v4.0")
+
+        assert [len(c) for c in calls] == [96, 96, 58]
+        assert [c for call in calls for c in call] == texts
+        assert vectors == [[float(len(t))] for t in texts]
+
+    def test_embedding_small_list_is_one_request(self, monkeypatch):
+        from shared.ai_client.providers import cohere_provider as mod
+
+        calls = []
+        monkeypatch.setattr(mod.requests, "post", self._fake_post(calls))
+        p = CohereProvider(api_key="x")
+        assert p.embedding(input=["a", "bb"], model="embed-v4.0") == [[1.0], [2.0]]
+        assert len(calls) == 1
+        # A single string still returns a flat vector.
+        assert p.embedding(input="abc", model="embed-v4.0") == [3.0]
+
+    def test_embedding_empty_list_makes_no_request(self, monkeypatch):
+        from shared.ai_client.providers import cohere_provider as mod
+
+        calls = []
+        monkeypatch.setattr(mod.requests, "post", self._fake_post(calls))
+        p = CohereProvider(api_key="x")
+        assert p.embedding(input=[], model="embed-v4.0") == []
+        assert calls == []
+
+    def test_embedding_async_splits_at_96_texts(self, monkeypatch):
+        """``embedding_async`` delegates to ``batch_embedding_async``, so an
+        async caller with a long list is split the same way."""
+        p = CohereProvider(api_key="x")
+        seen = []
+
+        async def fake_batch(texts, model, session=None, **kwargs):
+            seen.append(list(texts))
+            return [[float(len(t))] for t in texts]
+
+        monkeypatch.setattr(p, "batch_embedding_async", fake_batch)
+        texts = ["x" * (i + 1) for i in range(100)]
+        out = asyncio.run(p.embedding_async(input=texts, model="embed-v4.0"))
+        assert out == [[float(len(t))] for t in texts]
+        assert seen == [texts]
+        assert asyncio.run(p.embedding_async(input="ab", model="embed-v4.0")) == [2.0]
+
+    def test_text_batches_helper(self):
+        from shared.ai_client.providers.cohere_provider import (
+            COHERE_TEXT_BATCH_SIZE,
+            _text_batches,
+        )
+
+        assert COHERE_TEXT_BATCH_SIZE == 96
+        assert list(_text_batches([])) == []
+        assert [len(b) for b in _text_batches(list(range(97)))] == [96, 1]
+
     def test_translate_task_type(self):
         t = CohereProvider._translate_task_type
         assert t("RETRIEVAL_QUERY") == "search_query"
