@@ -94,9 +94,10 @@ def run(monkeypatch):
         thumbs, "append_event", lambda session, dataset_id, kind, payload: events.append((dataset_id, kind, payload))
     )
 
-    def _run(toolkit, items, workers=None):
+    def _run(toolkit, items, workers=None, unmapped_column=None):
         monkeypatch.setattr(thumbs, "_backend", lambda: toolkit)
         monkeypatch.setattr(thumbs, "_image_items", lambda session, dataset_id: list(items))
+        monkeypatch.setattr(thumbs, "_unmapped_image_column", lambda session, dataset_id: unmapped_column)
         if workers is None:
             monkeypatch.delenv(thumbs.THUMBNAIL_WORKERS_ENV, raising=False)
         else:
@@ -215,3 +216,28 @@ def test_backend_records_why_the_import_failed(monkeypatch):
     monkeypatch.setattr(thumbs, "_backend_error", None)
     assert thumbs._backend() is None
     assert thumbs._backend_error == "ModuleNotFoundError: No module named 'utils'"
+
+
+def test_a_skip_names_the_image_column_the_upload_never_mapped(run, caplog):
+    """The emoji dataset: every row's image URL sat in a metadata column
+    called `image` because the upload's field map never mapped it, and the
+    job's "no image chunks" skip gave no clue. Now it names the column and
+    the fix, at WARNING, and the result carries it."""
+    toolkit = _Toolkit()
+    with caplog.at_level(logging.INFO, logger=thumbs.logger.name):
+        out = run(toolkit, [], unmapped_column="image")
+
+    assert out == {"skipped": "no image chunks", "thumbnails": 0, "unmapped_image_column": "image"}
+    assert toolkit.downloads == [] and toolkit.atlas_calls == []
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert "metadata column 'image' holds http(s) URLs" in warnings[0].getMessage()
+    assert "field_map['image'] = 'image'" in warnings[0].getMessage()
+
+
+def test_a_text_only_dataset_still_skips_quietly(run, caplog):
+    toolkit = _Toolkit()
+    with caplog.at_level(logging.INFO, logger=thumbs.logger.name):
+        out = run(toolkit, [], unmapped_column=None)
+    assert out == {"skipped": "no image chunks", "thumbnails": 0}
+    assert [r.levelno for r in caplog.records if "skipped" in r.getMessage()] == [logging.INFO]
