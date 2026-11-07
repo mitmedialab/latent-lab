@@ -56,6 +56,8 @@ import {
     densityGateMinZoom,
     progressiveThumbnailsShowing,
 } from './utils/thumbnailGate';
+import { planAtlasLayers } from './utils/thumbnailLayers';
+import { stackModelMatrix, stackZ, stackZStep, useStackRanks } from './utils/stackOrder';
 import { useAtlas } from './hooks/useAtlas';
 
 import { BASE_URL } from '@/constants';
@@ -3003,6 +3005,7 @@ const expandedSisterPointsLayer = useMemo(() => {
 
     return new ScatterplotLayer({
         id: 'expanded-sister-points-layer',
+        parameters: { depthTest: false },
         data: points,
         pickable: true,
         opacity: 0.8,
@@ -3681,6 +3684,15 @@ const alignedAxesLayers = useMemo(() => {
         );
     }, [formattedData, iconMappingsPerAtlas]);
 
+    // ---- One stacking order for tiles, titles and placeholders -------------
+    // Each point's rank in the data order is its depth in the detail layers
+    // (utils/stackOrder.ts), so a tile and its title stack as one unit against
+    // the neighbours they overlap. The model matrix cancels the view's 2^zoom
+    // on z so the depth holds at every zoom.
+    const stackRanks = useStackRanks(formattedData);
+    const stackStep = stackZStep(effectivePointCount);
+    const stackMatrix = useMemo(() => stackModelMatrix(viewState.zoom), [viewState.zoom]);
+
     // ---- Viewport culling for the per-point detail layers ------------------
     // Titles, thumbnails and placeholders only show once the camera is deep
     // enough that a handful of points fill the screen, yet they used to carry
@@ -3850,14 +3862,13 @@ const alignedAxesLayers = useMemo(() => {
         const defaultKey = 'default';
 
         // Shared callback factories (same logic for every atlas layer)
-        const getPosition = (d: any) => {
-            const index = clickedItemIds.lastIndexOf(d.id);
-            d.z = index !== -1 ? index : 0;
+        const getPosition = (d: FormattedData) => {
+            const z = stackZ(stackRanks.get(d.id), stackStep, clickedItemIds.lastIndexOf(d.id));
             if (snapResult) {
                 const pos = snapResult.dataPositions.get(d.id);
-                if (pos) return [pos[0], pos[1], d.z];
+                if (pos) return [pos[0], pos[1], z];
             }
-            return [d.x, d.y, d.z];
+            return [d.x, d.y, z];
         };
 
         // The hovered tile is drawn again on top by hoveredThumbnailLayer
@@ -4018,12 +4029,27 @@ const alignedAxesLayers = useMemo(() => {
                       Math.pow(2, Math.max(0, viewState.zoom - thumbnailCutOff) * 0.6),
               };
 
+        // One layer per atlas, mounted for as long as the atlas has a tile
+        // for any point — with empty data and `visible: false` while
+        // thumbnails are hidden — so deck.gl loads each atlas texture once,
+        // at open, and keeps it. Dropping the layer while hidden (the old
+        // `length === 0 → null`) released the texture on every zoom-out and
+        // re-downloaded, decoded and uploaded every atlas on every zoom-in:
+        // the seconds-long gap between the title band switching and the
+        // tiles appearing. See utils/thumbnailLayers.ts.
+        const atlasPlans = planAtlasLayers(
+            dataPerAtlas,
+            thumbnailPointsPerAtlas,
+            thumbnailsShowing
+        );
+
         return atlases.map((atlas, i) => {
             const mapping = iconMappingsPerAtlas[i];
             if (!mapping) return null;
 
-            const dataForThisAtlas = thumbnailPointsPerAtlas?.[i] ?? EMPTY_POINTS;
-            if (dataForThisAtlas.length === 0) return null;
+            const plan = atlasPlans[i];
+            if (!plan) return null;
+            const dataForThisAtlas = plan.data;
 
             const atlasUrl = atlas.url?.startsWith('/')
                 ? `${BASE_URL}${atlas.url}`
@@ -4038,6 +4064,7 @@ const alignedAxesLayers = useMemo(() => {
                 iconMapping: mapping,
 
                 getPosition: getPosition as any,
+                modelMatrix: stackMatrix,
 
                 // Every datapoint in this layer's data has its tile in
                 // this atlas — no fallback needed.
@@ -4049,7 +4076,7 @@ const alignedAxesLayers = useMemo(() => {
                 borderWidth: 0.04,
                 cornerRadius: 0.08,
 
-                visible: thumbnailsShowing,
+                visible: plan.visible,
 
                 getColor: getColor as any,
                 getBorderColor: getBorderColor as any,
@@ -4070,7 +4097,7 @@ const alignedAxesLayers = useMemo(() => {
                 },
 
                 updateTriggers: {
-                    getPosition: [clickedItemIds, snapResult],
+                    getPosition: [clickedItemIds, snapResult, stackRanks, stackStep],
                     getFilterValue: dataForThisAtlas.length,
                     filterRange: scatterFilterRange,
                     getColor: [
@@ -4103,7 +4130,11 @@ const alignedAxesLayers = useMemo(() => {
             });
         }).filter(Boolean);
     }, [
+        dataPerAtlas,
         thumbnailPointsPerAtlas,
+        stackRanks,
+        stackStep,
+        stackMatrix,
         qaHighlightSet,
         atlasMetadata,
         viewState.zoom,
@@ -4159,11 +4190,12 @@ const alignedAxesLayers = useMemo(() => {
         if (missing.length === 0) return null;
 
         const getPosition = (d: FormattedData) => {
+            const z = stackZ(stackRanks.get(d.id), stackStep);
             if (snapResult) {
                 const pos = snapResult.dataPositions.get(d.id);
-                if (pos) return [pos[0], pos[1], 0];
+                if (pos) return [pos[0], pos[1], z];
             }
-            return [d.x, d.y, 0];
+            return [d.x, d.y, z];
         };
 
         // Same effective-cell-size logic as the real thumbnail layer
@@ -4200,6 +4232,7 @@ const alignedAxesLayers = useMemo(() => {
             iconMapping: PLACEHOLDER_ICON_MAPPING,
             getIcon: () => 'placeholder',
             getPosition: getPosition as any,
+            modelMatrix: stackMatrix,
             ...sizeProps,
             // Translucent dark-grey fill + brighter grey rounded border.
             // Same border/corner geometry as the real thumbnail layer so
@@ -4215,6 +4248,10 @@ const alignedAxesLayers = useMemo(() => {
                 scatterFilterRange?.max ?? Infinity,
             ],
             parameters: { depthTest: true },
+            updateTriggers: {
+                getPosition: [snapResult, stackRanks, stackStep],
+                getFilterValue: missing.length,
+            },
         });
     }, [
         forceThumbnailsVisible,
@@ -4225,6 +4262,9 @@ const alignedAxesLayers = useMemo(() => {
         iconMappingsPerAtlas,
         missingThumbnailPoints,
         pointsInView,
+        stackRanks,
+        stackStep,
+        stackMatrix,
         snapResult,
         snapToGrid,
         virtualCellSize,
@@ -4233,10 +4273,9 @@ const alignedAxesLayers = useMemo(() => {
     ]);
 
     // "Pop to top" layer for the hovered thumbnail. The main thumbnailLayer
-    // renders with `depthTest: true` and every instance sits at z=0, so once
-    // a tile is in the depth buffer the GL_LESS comparison rejects later
-    // equal-depth writes — in dense clusters that means the hovered tile
-    // stays partially covered by overlapping neighbours. This layer
+    // renders with `depthTest: true` and every tile at its stacking depth
+    // (utils/stackOrder.ts), so in dense clusters the hovered tile stays
+    // partially covered by the neighbours stacked above it. This layer
     // re-renders ONLY the hovered tile, after every other thumbnail/title
     // layer, with depthTest disabled so it unconditionally overdraws.
     // Re-uses thumbnailLayer's sizing/positioning math so the popped tile
@@ -4498,13 +4537,18 @@ const alignedAxesLayers = useMemo(() => {
                 data: previewPoints,
                 pickable: true,
                 onHover: handleHover,
+                // The title shares its point's depth with the tile (and
+                // placeholder) under it — utils/stackOrder.ts — so a title
+                // never pokes through a tile that covers its own.
                 getPosition: (data: FormattedData) => {
+                    const z = stackZ(stackRanks.get(data.id), stackStep);
                     if (snapResult) {
                         const pos = snapResult.dataPositions.get(data.id);
-                        if (pos) return pos;
+                        if (pos) return [pos[0], pos[1], z];
                     }
-                    return [data.x, data.y];
+                    return [data.x, data.y, z];
                 },
+                modelMatrix: stackMatrix,
                 getText: (data: FormattedData) => {
                     if (semanticAxesActive && xAxis === 'time') {
                         // Real Object.date, not the timeline slider value
@@ -4760,12 +4804,15 @@ const alignedAxesLayers = useMemo(() => {
                         qaHighlightSig,
                     ],
                     getPixelOffset: [forceThumbnailsVisible, thumbnailsShowing, iconMappingsPerAtlas, viewState.zoom, thumbnailCutOff, thumbnailFill],
-                    getPosition: [snapResult],
+                    getPosition: [snapResult, stackRanks, stackStep],
                 },
             });
         },
         [
             previewPoints,
+            stackRanks,
+            stackStep,
+            stackMatrix,
             previewsVisible,
             thumbnailsShowing,
             previewTextSignature,
@@ -4973,6 +5020,7 @@ const alignedAxesLayers = useMemo(() => {
 
             const pathLayer = new PathLayer({
                 id: 'axis-lines-layer',
+                parameters: { depthTest: false },
                 data: axisPaths,
                 getPath: (d) => d.path,
                 getColor: (d) => d.color,
@@ -4982,6 +5030,7 @@ const alignedAxesLayers = useMemo(() => {
 
             const textLayer = new TextLayer({
                 id: 'axis-labels-layer',
+                parameters: { depthTest: false },
                 data: axisLabels,
                 pickable: false,
                 getPosition: (d) => d.position,
@@ -5023,6 +5072,7 @@ const alignedAxesLayers = useMemo(() => {
 
                 return new TextLayer({
                     id: `hierarchy-labels-level-${level}`,
+                    parameters: { depthTest: false },
                     data: visibleLevelTopics,
                     pickable: enableTopicSelection,
                     onHover: enableTopicSelection ? handleHover : undefined,
@@ -5095,6 +5145,7 @@ const alignedAxesLayers = useMemo(() => {
             // (Mirror: the deep indigo — labelOutlineColor, memoised above).
             return new TextLayer({
                 id: 'topics-layer',
+                parameters: { depthTest: false },
                 data: snappedTopics,
                 pickable: enableTopicSelection,
                 onHover: handleHover,
@@ -5443,6 +5494,7 @@ const selectedSisterPointsLayer = useMemo(() => {
 
     return new ScatterplotLayer({
         id: 'selected-sister-points-layer',
+        parameters: { depthTest: false },
         data: points,
         pickable: true,
         opacity: 0.8,

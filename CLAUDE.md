@@ -769,7 +769,29 @@ end:
   placeholder, hovered-tile and title layers read. Show Thumbnails
   (force) is unchanged. The atlas itself comes from
   `Visualization/hooks/useAtlas.ts`, which re-polls `/atlas` while the
-  server says `pending` (a v2 dataset still building its tiles).
+  server says `pending` (a v2 dataset still building its tiles). **The
+  per-atlas layers stay mounted while hidden** (`utils/thumbnailLayers.ts`,
+  `planAtlasLayers`: an atlas with a tile for any point gets its layer with
+  the empty array and `visible: false`), because deck.gl frees an
+  IconLayer's atlas texture when the layer leaves the layer list and the
+  server serves the PNGs `no-cache`: dropping the layers while hidden made
+  every zoom-in re-download, decode and upload every atlas, the seconds
+  between the title band switching and the tiles appearing. With the layer
+  resident the texture loads once, at open. `client/perf/thumbnails.mjs`
+  checks that in headless Chromium against a synthetic atlas (exit 1 = the
+  regression); `utils/__tests__/thumbnailLayers.test.ts` pins the plan.
+  **A tile, its title and its placeholder stack as one unit**
+  (`utils/stackOrder.ts`): every point's depth is its rank in
+  `formattedData` (`useStackRanks`, extended in place while the stream
+  appends) spread over `STACK_Z_SPAN`, clicked items lifted above every
+  rank, and the three layers share `stackModelMatrix(zoom)`, which cancels
+  the orthographic view's 2^zoom on z so the depth holds at every zoom
+  (the view clips at ±1000). Before this, every title drew over every tile,
+  so a covered tile's title poked through the tile covering it. Any layer
+  drawn AFTER the tiles (topic / hierarchy / axis labels, the sisters'
+  pickable point layers) sets `parameters: { depthTest: false }` or it ends
+  up behind them; the layers drawn before them are unaffected.
+  `utils/__tests__/stackOrder.test.ts` pins the depths and the matrix.
 ### Map rendering performance at 100k+ points
 
 `client/src/components/Visualization/index.tsx` re-renders on every

@@ -3,10 +3,16 @@
 // same-origin API over plain HTTP — much faster than fulfilling multi-MB
 // responses through CDP request interception.
 import http from 'node:http';
+import { buildSyntheticAtlas } from './atlas.mjs';
 
-export function startMockApi(ds, port, { log = () => {} } = {}) {
+// `atlas: true` serves a thumbnail atlas for the dataset (perf/atlas.mjs) the
+// way the app server does — the PNG `no-cache`, like
+// `serve_atlas_image` — so the thumbnail layers load a real texture;
+// `stats.atlasFetches` counts the PNG downloads (perf/thumbnails.mjs).
+export function startMockApi(ds, port, { log = () => {}, atlas = false } = {}) {
     const slug = ds.dataset.slug;
     const id = ds.dataset.id;
+    const atlasData = atlas ? buildSyntheticAtlas(ds.rows.map((r) => r.object_id)) : null;
     const CHUNK = 500; // default page size when the client sends no limit
     const byId = new Map(ds.rows.map((r) => [r.object_id, r]));
     const cache = new Map();
@@ -19,7 +25,7 @@ export function startMockApi(ds, port, { log = () => {} } = {}) {
     // default 0 measures pure client cost. PERF_PAGE_LATENCY_MS=400 makes a
     // 120k load take tens of seconds like the real thing.
     const pageLatency = Number(process.env.PERF_PAGE_LATENCY_MS || 0);
-    const stats = { lapjv: 0, lapjvPoints: 0, gridAssignment: 0 };
+    const stats = { lapjv: 0, lapjvPoints: 0, gridAssignment: 0, atlasFetches: 0 };
 
     // The organized-grid topic assignment the real server computes from the
     // topic tree: {leafTopic: [object ids]} over EVERY object, plus the
@@ -105,7 +111,28 @@ export function startMockApi(ds, port, { log = () => {} } = {}) {
             return send(cached('metadata', () => ds.metadata));
         }
         if (p === `/dataset/${slug}/atlas` || p === `/dataset/slug/${slug}/atlas`) {
-            return send({ atlases: [], metadata: {} });
+            if (!atlasData) return send({ atlases: [], metadata: {} });
+            return send({
+                atlases: [
+                    {
+                        url: `/dataset/${slug}/atlas/atlas_0.png`,
+                        width: atlasData.width,
+                        height: atlasData.height,
+                        index: 0,
+                    },
+                ],
+                metadata: atlasData.metadata,
+            });
+        }
+        if (atlasData && p === `/dataset/${slug}/atlas/atlas_0.png`) {
+            stats.atlasFetches += 1;
+            res.writeHead(200, {
+                'content-type': 'image/png',
+                'content-length': atlasData.png.length,
+                'cache-control': 'no-cache',
+                'access-control-allow-origin': '*',
+            });
+            return res.end(atlasData.png);
         }
         if (p === `/dataset/${id}/cluster-labels`) return send(cached('labels', () => ds.clusterLabels));
         if (p === `/dataset/${id}/grid-topic-assignment`) {
