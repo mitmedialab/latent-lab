@@ -68,6 +68,7 @@ logger = get_logger()
 from utils import (
     public_mapping_to_dict,
     convert_fields,
+    normalize_field_map,
     dict_to_csv_string,
     csv_string_to_dict_list,
 )
@@ -4439,8 +4440,22 @@ def upload_sheet(
     logger.info(f"Processing CSV upload for dataset: {body.name}")
 
     try:
-        # Get the field map from the body
-        field_map = body.field_map
+        # Get the field map from the body, in the processor vocabulary: a
+        # caller that forwards /infer_columns' answer verbatim (image_url,
+        # link_url, embedding, color_assignment, nulls for no match) gets
+        # the same dataset as one that translated it — the identity pass
+        # below would otherwise see e.g. the `image` column already "mapped"
+        # under `image_url`, never map it as the image field, and the
+        # dataset would build with every image URL in metadata and no tiles.
+        field_map, field_map_changes = normalize_field_map(body.field_map)
+        if field_map_changes:
+            logger.info(
+                f"upload_sheet[{body.slug}]: field_map normalised — "
+                + ", ".join(
+                    f"{kind} {key}" + (f" → {canonical}" if canonical else "")
+                    for kind, key, canonical in field_map_changes
+                )
+            )
 
         # Convert CSV string to list of dictionaries
         sheet_data = csv_string_to_dict_list(body.csv_string)
@@ -4451,9 +4466,12 @@ def upload_sheet(
         # Get all field map values
         field_map_values = field_map.values()
 
-        # Add any columns that are not in the field map to the field map
+        # Add any columns that are not in the field map to the field map.
+        # A column already mapped (as a value) or already claimed as a key
+        # is left alone: a column that happens to be CALLED `image` must not
+        # overwrite an explicit `image: <other column>` mapping.
         for column in sheet_columns:
-            if column in field_map_values:
+            if column in field_map_values or column in field_map:
                 continue
             else:
                 field_map[column] = column

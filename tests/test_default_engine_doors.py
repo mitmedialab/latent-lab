@@ -210,7 +210,7 @@ def world(tmp_path_factory):
 
     def _v2_recorder(body, sheet_data, field_map, current_user, session, request_overrides, notes):
         v2_calls.append({
-            "slug": body.slug, "rows": len(sheet_data),
+            "slug": body.slug, "rows": len(sheet_data), "field_map": dict(field_map),
             "request_overrides": request_overrides, "notes": notes,
         })
         return True
@@ -307,6 +307,69 @@ def _post_folder(world, slug, settings_json=None):
 # ===========================================================================
 # POST /upload/sheet (CSV + Google Sheets + the SDK / MCP upload_csv tool)
 # ===========================================================================
+
+# A CSV whose image and link columns carry the canonical names, posted with
+# the field map exactly as /infer_columns answers it (concept keys, a null
+# for the field with no match) — what a hand-rolled SDK / agent call sends.
+IMAGE_CSV = (
+    "title,text,image,link,group\n"
+    "A,alpha text about apples,https://img.example/a.png,https://ex.example/a,fruit\n"
+    "B,beta text about bees,https://img.example/b.png,https://ex.example/b,insect\n"
+)
+INFER_VOCABULARY = {
+    "embedding": "text", "title": "title", "color_assignment": "group",
+    "image_url": "image", "link_url": "link", "date": None,
+}
+
+
+def _post_image_sheet(world, slug, settings=None):
+    body = {
+        "name": slug, "slug": slug, "description": "d", "public": False, "topics": [],
+        "csv_string": IMAGE_CSV, "field_map": dict(INFER_VOCABULARY),
+    }
+    if settings is not None:
+        body["settings"] = settings
+    return world["client"].post("/upload/sheet", json=body)
+
+
+def test_sheet_infer_columns_vocabulary_maps_image_and_link_on_the_v2_door(world):
+    """The emoji dataset: 3,951 image URLs in a metadata column, no tiles —
+    the upload forwarded /infer_columns' `image_url` / `link_url` keys and
+    the identity pass saw those columns as already mapped."""
+    r = _post_image_sheet(world, "sheet-infer-vocab-v2")
+    assert r.status_code == 200, r.text
+    assert len(world["v2_calls"]) == 1
+    fm = world["v2_calls"][0]["field_map"]
+    assert fm["image"] == "image" and fm["link"] == "link"
+    assert fm["text"] == "text" and fm["group"] == "group" and fm["title"] == "title"
+    assert "image_url" not in fm and "link_url" not in fm and "embedding" not in fm
+    assert "date" not in fm  # the null answer is dropped, not pinned to nothing
+
+
+def test_sheet_infer_columns_vocabulary_keeps_image_and_link_on_the_legacy_door(world, monkeypatch):
+    monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "legacy")
+    r = _post_image_sheet(world, "sheet-infer-vocab-legacy")
+    assert r.status_code == 200, r.text
+    assert world["v2_calls"] == []
+    import csv as _csv
+
+    rows = list(_csv.DictReader(io.StringIO(world["blobs"]["data/sheet-infer-vocab-legacy/converted_data.csv"])))
+    assert [row["image"] for row in rows] == ["https://img.example/a.png", "https://img.example/b.png"]
+    assert [row["link"] for row in rows] == ["https://ex.example/a", "https://ex.example/b"]
+    assert [row["group"] for row in rows] == ["fruit", "insect"]
+    assert [row["text"] for row in rows] == ["alpha text about apples", "beta text about bees"]
+
+
+def test_sheet_explicit_canonical_mapping_beats_the_concept_key(world):
+    body = {
+        "name": "sheet-canonical-wins", "slug": "sheet-canonical-wins", "description": "d",
+        "public": False, "topics": [], "csv_string": IMAGE_CSV,
+        "field_map": {"title": "title", "text": "text", "image": "link", "image_url": "image"},
+    }
+    r = world["client"].post("/upload/sheet", json=body)
+    assert r.status_code == 200, r.text
+    fm = world["v2_calls"][0]["field_map"]
+    assert fm["image"] == "link" and "image_url" not in fm
 
 def test_sheet_knob_unset_takes_the_v2_front_door(world):
     """The built-in default is v2 (phase P): a plain CSV upload with no

@@ -22,6 +22,7 @@ from .csv_utils import (
 
 from .field_utils import (
     convert_fields,
+    normalize_field_map,
 )
 
 __all__ = [
@@ -38,4 +39,5 @@ __all__ = [
     'csv_string_to_dict_list',
     # Field utilities
     'convert_fields',
+    'normalize_field_map',
 ] 

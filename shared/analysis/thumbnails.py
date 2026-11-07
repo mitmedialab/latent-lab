@@ -135,6 +135,47 @@ def _image_items(session: Session, dataset_id: int) -> List[tuple]:
     return list(seen.items())
 
 
+# Metadata column names that usually carry an image URL, checked when a
+# dataset has no image chunk at all (lower-cased, exact).
+IMAGE_COLUMN_NAMES = ("image", "image_url", "imageurl", "img", "thumbnail", "thumbnail_url", "photo", "picture")
+
+
+def _unmapped_image_column(session: Session, dataset_id: int) -> Optional[str]:
+    """The name of a metadata column of this dataset that looks like an image
+    column (``IMAGE_COLUMN_NAMES``) and holds an http(s) URL on some active
+    item, or None. A probe: any database error reads as "no hint"."""
+    from shared.database.v2.models import MetadataField
+
+    try:
+        names = [
+            name
+            for (name,) in session.query(MetadataField.name)
+            .filter(MetadataField.dataset_id == dataset_id)
+            .all()
+            if str(name).lower() in IMAGE_COLUMN_NAMES
+        ]
+        if not names:
+            return None
+        sample = (
+            session.query(Item.item_metadata)
+            .filter(Item.dataset_id == dataset_id, Item.lifecycle == "active")
+            .limit(50)
+            .all()
+        )
+        for name in names:
+            for (meta,) in sample:
+                value = (meta or {}).get(name)
+                if isinstance(value, str) and value.lower().startswith(("http://", "https://")):
+                    return name
+    except Exception as exc:  # noqa: BLE001 — a hint, never a failure
+        logger.debug(f"thumbnails_v2[{dataset_id}]: image-column probe failed: {exc}")
+        try:
+            session.rollback()
+        except Exception:
+            pass
+    return None
+
+
 @step("thumbnails_v2")
 def thumbnails_v2(session: Session, payload: dict) -> dict:
     """Never raises: a thumbnail problem is reported in the job result, not
@@ -180,6 +221,19 @@ def _thumbnails_v2(session: Session, payload: dict) -> dict:
 
     wanted = _image_items(session, dataset_id)
     if not wanted:
+        hint = _unmapped_image_column(session, dataset_id)
+        if hint:
+            # The rows DO carry image URLs — in a metadata column the upload
+            # never mapped as the image field (a field map in the
+            # /infer_columns vocabulary used to do that). Say so: an empty
+            # atlas otherwise reads as a thumbnail bug.
+            logger.warning(
+                f"thumbnails_v2[{dataset_id}] ({slug}): skipped — no image chunks, "
+                f"but metadata column {hint!r} holds http(s) URLs; the upload's "
+                f"field map never mapped it to `image`. Re-upload with "
+                f"field_map['image'] = {hint!r} to get tiles."
+            )
+            return {"skipped": "no image chunks", "thumbnails": 0, "unmapped_image_column": hint}
         logger.info(f"thumbnails_v2[{dataset_id}] ({slug}): skipped — no image chunks")
         return {"skipped": "no image chunks", "thumbnails": 0}
 

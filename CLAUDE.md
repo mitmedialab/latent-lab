@@ -1124,6 +1124,27 @@ for every visitor, because both the server-rendered list
 (`app/app/actions.ts`) and the client refetch swallow a non-OK response as
 "no datasets".
 
+### Field maps on the sheet door
+
+`POST /upload/sheet` takes `field_map` keyed by the PROCESSOR names
+(`title`, `text`, `date`, `group`, `image`, `link` → source column), but
+`POST /infer_columns` answers in the column picker's vocabulary
+(`embedding`, `color_assignment`, `image_url`, `link_url`, `null` for no
+match). The web UI and the MCP client translate; a script that forwards
+the inference verbatim used to build a dataset with no tiles and no links
+(the identity pass saw the `image` column as already mapped under
+`image_url` and never mapped it as the image field — the image URLs ended
+up as a metadata column, and the v2 `thumbnails_v2` job skipped with "no
+image chunks"). `normalize_field_map` (`app_server/utils/field_utils.py`)
+now renames the concept keys, drops null / blank answers, and lets an
+explicit canonical mapping win; the identity pass never overwrites a key
+that is already mapped (a column merely CALLED `image` cannot clobber
+`image: poster`). When a v2 dataset has no image chunk but a metadata
+column named like one (`image`, `image_url`, `thumbnail`, …) holds http
+URLs, the thumbnail job's skip is a WARNING naming the column and the fix.
+Tests: `tests/test_field_map_normalization.py`, the infer-vocabulary cases
+in `tests/test_default_engine_doors.py`, `tests/test_thumbnails_v2_job.py`.
+
 ### Programmatic API Access (Personal API Keys)
 
 Any signed-in user can mint a personal API key from `/account` and
