@@ -51,6 +51,13 @@ def _bytes_to_data_url(image_bytes: bytes, mime_type: str = "image/jpeg") -> str
     return f"data:{mime_type};base64,{b64}"
 
 
+def _text_batches(texts: List[str]):
+    """Yield ``texts`` in slices of at most COHERE_TEXT_BATCH_SIZE, in order.
+    An empty list yields nothing (no request is made)."""
+    for start in range(0, len(texts), COHERE_TEXT_BATCH_SIZE):
+        yield texts[start : start + COHERE_TEXT_BATCH_SIZE]
+
+
 class CohereProvider(BaseAIProvider):
     """Cohere provider for multimodal embeddings via embed-v4.
 
@@ -183,22 +190,29 @@ class CohereProvider(BaseAIProvider):
         texts = [input] if single else list(input)
         input_type = self._translate_task_type(kwargs.pop("task_type", None))
 
-        data = {
-            "model": model,
-            "texts": texts,
-            "input_type": input_type,
-            "embedding_types": ["float"],
-        }
-        resp = requests.post(
-            COHERE_API_URL,
-            headers=self.get_request_headers(),
-            json=data,
-            timeout=self.request_timeout,
-        )
-        if resp.status_code != 200:
-            raise Exception(f"Cohere embed error: {resp.status_code}, {resp.text}")
-        payload = resp.json()
-        vectors = self._extract_float_embeddings(payload)
+        # Cohere accepts at most COHERE_TEXT_BATCH_SIZE texts per request
+        # ("invalid request: at most 96 texts..."). Callers hand this method
+        # whole lists — the v2 bottom-up producer embeds every unmatched
+        # topic form of a dataset in one call — so the split lives HERE,
+        # not in each caller. Order is preserved across chunks.
+        headers = self.get_request_headers()
+        vectors: List[List[float]] = []
+        for chunk in _text_batches(texts):
+            data = {
+                "model": model,
+                "texts": chunk,
+                "input_type": input_type,
+                "embedding_types": ["float"],
+            }
+            resp = requests.post(
+                COHERE_API_URL,
+                headers=headers,
+                json=data,
+                timeout=self.request_timeout,
+            )
+            if resp.status_code != 200:
+                raise Exception(f"Cohere embed error: {resp.status_code}, {resp.text}")
+            vectors.extend(self._extract_float_embeddings(resp.json()))
         return vectors[0] if single else vectors
 
     async def embedding_async(
@@ -210,30 +224,9 @@ class CohereProvider(BaseAIProvider):
     ) -> Union[List[float], List[List[float]]]:
         single = isinstance(input, str)
         texts = [input] if single else list(input)
-        input_type = self._translate_task_type(kwargs.pop("task_type", None))
-
-        data = {
-            "model": model,
-            "texts": texts,
-            "input_type": input_type,
-            "embedding_types": ["float"],
-        }
-        headers = self.get_request_headers()
-
-        async def _post(s: aiohttp.ClientSession):
-            async with s.post(COHERE_API_URL, headers=headers, json=data) as resp:
-                body = await resp.json()
-                if resp.status != 200:
-                    raise Exception(f"Cohere embed error: {resp.status}, {json.dumps(body)}")
-                return body
-
-        if session is not None:
-            payload = await _post(session)
-        else:
-            async with aiohttp.ClientSession() as s:
-                payload = await _post(s)
-
-        vectors = self._extract_float_embeddings(payload)
+        vectors = await self.batch_embedding_async(
+            texts, model, session=session, **kwargs
+        )
         return vectors[0] if single else vectors
 
     async def batch_embedding_async(
@@ -243,11 +236,12 @@ class CohereProvider(BaseAIProvider):
         session: aiohttp.ClientSession = None,
         **kwargs,
     ) -> List[List[float]]:
-        """Batched text embedding with Cohere's per-request cap (96 texts)."""
+        """Batched text embedding with Cohere's per-request cap (96 texts).
+        ``embedding_async`` delegates here, so every async text call is
+        split the same way the sync ``embedding`` is."""
         input_type = self._translate_task_type(kwargs.pop("task_type", None))
         results: List[List[float]] = []
-        for start in range(0, len(texts), COHERE_TEXT_BATCH_SIZE):
-            chunk = texts[start : start + COHERE_TEXT_BATCH_SIZE]
+        for chunk in _text_batches(list(texts)):
             data = {
                 "model": model,
                 "texts": chunk,
