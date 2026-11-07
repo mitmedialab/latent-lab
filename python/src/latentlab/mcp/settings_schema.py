@@ -141,6 +141,13 @@ class PipelineSettings(BaseModel):
     include_images: Optional[bool] = None
     image_embedding_method: Optional[Literal["caption", "vision"]] = None
     context_enriched_captions: Optional[bool] = None
+    # How a v2 item's vector weighs an embedded image chunk against its
+    # text chunks (ADR-080 §E). "blend" (default): the image counts like
+    # one full text chunk in the token-weighted mean. "image_only": the
+    # item vector IS the image vector when one was embedded (mnist / emoji
+    # maps — the picture is the item); text chunks keep their own vectors
+    # for per-field search. Recorded in ItemEmbedding.method.
+    image_item_policy: Optional[Literal["blend", "image_only"]] = None
 
     # ---- HuggingFace ----------------------------------------------
     # Required for 8B+ embedders served via dedicated endpoints.

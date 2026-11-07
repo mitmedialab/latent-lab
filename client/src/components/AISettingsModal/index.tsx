@@ -16,6 +16,8 @@ type EmbeddingProvider =
     | 'cohere'
     | 'huggingface';
 type ImageEmbeddingMethod = 'caption' | 'vision';
+// ADR-080: how a v2 item's vector weighs an embedded image chunk.
+type ImageItemPolicy = 'blend' | 'image_only';
 
 const OPENAI_CHAT_MODELS = ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'o3-mini'];
 const ANTHROPIC_CHAT_MODELS = ['claude-sonnet-4-6', 'claude-haiku-4-5'];
@@ -111,6 +113,7 @@ interface SettingsState {
     // Pipeline settings
     include_images: boolean;
     image_embedding_method: ImageEmbeddingMethod;
+    image_item_policy: ImageItemPolicy;
     vlm_model: string;
     context_enriched_captions: boolean;
     clustering_methods: string[];
@@ -146,6 +149,7 @@ const DEFAULT_STATE: SettingsState = {
     huggingface_endpoint_url: '',
     include_images: true,
     image_embedding_method: 'vision',
+    image_item_policy: 'blend',
     vlm_model: '',
     context_enriched_captions: true,
     clustering_methods: ['hdbscan'],
@@ -273,6 +277,7 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                         huggingface_endpoint_url: data.huggingface_endpoint_url || '',
                         include_images: data.include_images ?? true,
                         image_embedding_method: data.image_embedding_method || 'vision',
+                        image_item_policy: data.image_item_policy === 'image_only' ? 'image_only' : 'blend',
                         vlm_model: data.vlm_model || '',
                         context_enriched_captions: data.context_enriched_captions ?? true,
                         clustering_methods: data.clustering_methods || (data.clustering_method ? [data.clustering_method] : ['hdbscan']),
@@ -445,7 +450,7 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
             const allFields: (keyof SettingsState)[] = [
                 'chat_provider', 'chat_model',
                 'embedding_provider', 'embedding_model',
-                'include_images', 'image_embedding_method', 'vlm_model',
+                'include_images', 'image_embedding_method', 'image_item_policy', 'vlm_model',
                 'context_enriched_captions',
                 'clustering_methods', 'topic_methods', 'kmeans_k',
                 'hdbscan_min_cluster_size_pct', 'hdbscan_min_samples',
@@ -1039,6 +1044,29 @@ export default function AISettingsModal({ onClose }: AISettingsModalProps) {
                                         Vision embedding requires Local (Ollama) with a paired model, or a hosted joint text/image embedder (Cohere embed-v4.0).
                                     </span>
                                 )}
+                            </div>
+
+                            <div className={styles.fieldRow}>
+                                <label className={styles.fieldLabel}>Item Vector (v2 engine)</label>
+                                <div className={styles.providerRow}>
+                                    {([
+                                        ['blend', 'Blend image with text'],
+                                        ['image_only', 'Image only'],
+                                    ] as [ImageItemPolicy, string][]).map(([val, label]) => (
+                                        <button
+                                            key={val}
+                                            className={`${styles.providerBtn} ${settings.image_item_policy === val ? styles.providerBtnActive : ''}`}
+                                            onClick={() => update({ image_item_policy: val })}
+                                        >
+                                            {label}
+                                        </button>
+                                    ))}
+                                </div>
+                                <span className={styles.fieldHint}>
+                                    {settings.image_item_policy === 'image_only'
+                                        ? 'A row with an embedded image is placed by the image alone (the picture is the item); its text stays searchable per field.'
+                                        : 'An embedded image counts like one text chunk in the row\'s vector.'}
+                                </span>
                             </div>
 
                             {showImageSettings && settings.image_embedding_method === 'vision' && (

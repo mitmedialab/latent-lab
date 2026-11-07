@@ -61,6 +61,12 @@ const IMAGE_METHOD_LABELS: Record<string, string> = {
     vision: 'Embedded directly (vision model)',
 };
 
+// ADR-080: how a v2 item's vector weighs an embedded image chunk.
+const IMAGE_ITEM_POLICY_LABELS: Record<string, string> = {
+    blend: 'Blended with the text',
+    image_only: 'Image only (the picture is the item)',
+};
+
 const SOURCE_TYPE_LABELS: Record<string, string> = {
     git: 'Git repository',
     gdrive: 'Google Drive folder',
@@ -330,6 +336,12 @@ export function buildDatasetDetails(
         images.push({
             label: 'Context captions',
             value: yesNo(s.context_enriched_captions),
+        });
+    }
+    if (s.include_images !== false && isSet(s.image_item_policy)) {
+        images.push({
+            label: 'Item vector',
+            value: labelFor(IMAGE_ITEM_POLICY_LABELS, s.image_item_policy),
         });
     }
     groups.push({ key: 'images', title: 'Images', rows: images });

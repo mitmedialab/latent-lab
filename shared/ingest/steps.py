@@ -4,14 +4,17 @@ Registered on the Phase 1 job queue via @step. Every handler is idempotent
 (the queue guarantees at-least-once): re-running a step replaces its own
 output for the same (item version, params) and nothing else.
 
-Slice scope: text-modality items with inline text or pre-parsed content.
-Binary parsing (Docling structure chunking, captioning) plugs into the
-'parse' step when the parser integration lands; the chunker here is the
-word-window default strategy, with the strategy field ready for others.
+Slice scope: text-modality items with inline text or pre-parsed content,
+plus image chunks through the media lane (ADR-080, ``shared/ingest/media``:
+native multimodal provider, joint-space vision model, or a VLM caption
+embedded as text — decided by the frozen space). Binary parsing (Docling
+structure chunking) plugs into the 'parse' step when the parser
+integration lands; the chunker here is the word-window default strategy,
+with the strategy field ready for others.
 """
 
 import logging
-from typing import List
+from typing import List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -30,6 +33,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_CHUNK_STRATEGY = "word_window"
 DEFAULT_CHUNK_WORDS = 300
 DEFAULT_CHUNK_OVERLAP = 30
+# An embedded image chunk has no token count; under the ``blend`` item
+# policy it weighs like one full text chunk (ADR-080 §E).
+IMAGE_CHUNK_WEIGHT = DEFAULT_CHUNK_WORDS
 
 
 class SpaceSignatureError(RuntimeError):
@@ -153,8 +159,8 @@ def chunk_item(session: Session, payload: dict) -> dict:
     for part in parts:
         field = part.get("field") or "text"
         if part.get("media_ref"):
-            # Media part: one chunk carrying the ref; embedded when the
-            # media lane lands (embed step skips non-text modalities).
+            # Media part: one chunk carrying the ref; the embed step's media
+            # lane fetches and embeds it when the space can (ADR-080).
             session.add(
                 Chunk(
                     chunk_set_id=chunk_set.id,
@@ -213,7 +219,21 @@ def _embed_texts(space: EmbeddingSpace, texts: List[str]) -> List[List[float]]:
     getters (fixing the legacy written-but-never-read per-dataset model).
     The client is built for that provider with the same key resolution the
     legacy engine uses (AI Settings → env), so both engines reach the same
-    hosted model with the same credentials. Tests monkeypatch this seam."""
+    hosted model with the same credentials. Tests monkeypatch this seam.
+
+    THE text seam: the embed step, the search bar / query projection /
+    semantic axes (``serving_v2``), concept projections and the bottom-up
+    topic producer all come through here, so a joint-space model (CLIP,
+    SigLIP2 — registry entries with a ``vision_provider``) routes every
+    text of the dataset through the vision provider's text encoder (with
+    the Nomic alignment prefix where the model needs one) and queries land
+    in the same space as the images (ADR-080 §B)."""
+    from shared.ingest.media import joint_space_spec, joint_text_vectors
+
+    spec = joint_space_spec(space)
+    if spec is not None:
+        return joint_text_vectors(space, {"vision_provider": spec.vision_provider}, texts)
+
     from shared.ai_client.factory import create_embedding_client
 
     client = create_embedding_client(space.provider)
@@ -223,10 +243,59 @@ def _embed_texts(space: EmbeddingSpace, texts: List[str]) -> List[List[float]]:
     return vectors
 
 
+def _embed_images(space: EmbeddingSpace, caps: dict, images: Sequence[Tuple[bytes, str]]) -> List[List[float]]:
+    """Seam: one vector per ``(bytes, mime)`` through the space's direct
+    image lane (native multimodal provider or joint-space vision model).
+    Tests monkeypatch this like ``_embed_texts``."""
+    from shared.ingest.media import embed_images
+
+    return embed_images(space, caps, images)
+
+
+def _caption_images(caps: dict, images: Sequence[Tuple[bytes, str]]) -> List[Optional[str]]:
+    """Seam: a caption per image from the resolved vision chat model (None
+    where the call failed). Tests monkeypatch."""
+    from shared.ingest.media import caption_images
+
+    return caption_images(caps, images)
+
+
+def _fetch_media(ref: str) -> Tuple[Optional[bytes], str]:
+    """Seam: ``(bytes, mime)`` or ``(None, reason)``. Tests monkeypatch."""
+    from shared.ingest.media import fetch_media
+
+    return fetch_media(ref)
+
+
+def _space_capabilities(space: EmbeddingSpace, dataset_settings: Optional[dict]) -> dict:
+    """Seam: how the frozen space can embed images. Tests monkeypatch."""
+    from shared.ingest.media import space_capabilities
+
+    return space_capabilities(space, dataset_settings)
+
+
+def _dataset_settings(session: Session, dataset_id: int) -> dict:
+    """Seam: the dataset row's ``settings`` (``{}`` without a legacy
+    dataset table). Tests monkeypatch."""
+    from .engine import _dataset_settings as _lookup
+
+    return _lookup(session, dataset_id)
+
+
 def _check_signature(space: EmbeddingSpace, vectors: List[List[float]], session: Session):
     """Freeze dims on first write; reject mismatches thereafter (the
     generalized 409 lock)."""
     if not vectors:
+        return
+    if space.dims not in (0, None):
+        # Frozen: every vector of the batch (text, image or caption alike)
+        # must match the lock — named per offender, not as "ragged".
+        for v in vectors:
+            if len(v) != space.dims:
+                raise SpaceSignatureError(
+                    f"space {space.id} is locked to {space.dims} dims "
+                    f"({space.provider}/{space.model}); got {len(v)}"
+                )
         return
     dims = len(vectors[0])
     if any(len(v) != dims for v in vectors):
@@ -299,17 +368,19 @@ def embed_item_chunks(session: Session, payload: dict) -> dict:
         .all()
     )
     chunks = [c for c in all_chunks if c.modality == "text"]
-    media_skipped = len(all_chunks) - len(chunks)
-    if not chunks:
-        return {"embedded": 0, "media_skipped": media_skipped}
+    image_chunks = [c for c in all_chunks if c.modality == "image" and c.media_ref]
+    # Non-text, non-image media (audio, video) has no lane yet.
+    other_media = len(all_chunks) - len(chunks) - len(image_chunks)
 
     # provides_embeddings lane (push sources, legacy migration): the source
     # delivered the item's vector — store it against every text chunk of
     # this set (callers pair it with the "whole" strategy, so that's one
     # chunk) after the same signature check a provider batch gets. The
-    # provider is never called.
+    # provider is never called, for text or images.
     provided = payload.get("provided_vector")
     if provided:
+        if not chunks:
+            return {"embedded": 0, "media_skipped": len(all_chunks)}
         _check_signature(space, [provided], session)
         session.query(ChunkEmbedding).filter(
             ChunkEmbedding.chunk_id.in_([c.id for c in chunks]),
@@ -323,15 +394,39 @@ def embed_item_chunks(session: Session, payload: dict) -> dict:
         return {
             "embedded": 0,
             "provided": len(chunks),
-            "media_skipped": media_skipped,
+            "media_skipped": len(all_chunks) - len(chunks),
             "dims": space.dims,
         }
+
+    # Media lane (ADR-080): image chunks are embedded when the dataset
+    # includes images and the frozen space has a lane for them; otherwise
+    # they stay thumbnails and are counted as skipped, with the reason once
+    # per item at DEBUG (the capability is a per-dataset fact, not an error).
+    caps: Optional[dict] = None
+    if image_chunks:
+        from shared.ingest.media import resolve_include_images
+
+        settings = _dataset_settings(session, item.dataset_id)
+        if not resolve_include_images(settings):
+            logger.debug(f"item {item.id}: include_images=false; {len(image_chunks)} image chunk(s) skipped")
+        else:
+            resolved = _space_capabilities(space, settings)
+            if resolved.get("images") in ("native", "joint", "caption"):
+                caps = resolved
+            else:
+                logger.debug(f"item {item.id}: {resolved.get('reason')}")
+    media_skipped = other_media + (0 if caps else len(image_chunks))
+    lane_chunks = image_chunks if caps else []
+    if not chunks and not lane_chunks:
+        return {"embedded": 0, "media_skipped": media_skipped}
 
     # Vector reuse by chunk content identity (spec §2.3): an unchanged
     # sibling field of a modified row, or an identical field value on
     # another row, already has a vector in this (dataset, space) —
     # including in superseded chunk sets kept alive until item_embed GC.
-    hashes = [c.content_hash for c in chunks if c.content_hash]
+    # Image chunks reuse the same way: their hash is ``image:<ref>``, so a
+    # re-delivered or shared image URL is never fetched or embedded twice.
+    hashes = [c.content_hash for c in chunks + lane_chunks if c.content_hash]
     reusable: dict = {}
     if hashes:
         rows = (
@@ -358,36 +453,178 @@ def embed_item_chunks(session: Session, payload: dict) -> dict:
                 f"embedder returned {len(vectors)} vectors for "
                 f"{len(to_embed)} chunks"
             )
-        _check_signature(space, vectors, session)
         for c, v in zip(to_embed, vectors):
             fresh[c.id] = v
-    elif reusable:
-        # All reused — still validate signature against a reused vector.
-        _check_signature(space, [next(iter(reusable.values()))], session)
+
+    media_embedded = 0
+    media_failed: List[dict] = []
+    pending_images = [c for c in lane_chunks if c.content_hash not in reusable]
+    media_reused = len(lane_chunks) - len(pending_images)
+    if pending_images:
+        media_embedded = _embed_image_chunks(
+            session, item, space, caps, pending_images, fresh, media_failed
+        )
+
+    # ONE dims gate for every vector this step writes — text, image and
+    # caption alike (native and joint spaces share dims across modalities;
+    # a mismatch is the SpaceSignatureError that parks the job).
+    writes = []
+    for c in chunks + lane_chunks:
+        vector = fresh.get(c.id)
+        if vector is None:
+            vector = reusable.get(c.content_hash)
+        if vector is not None:
+            writes.append((c, vector))
+    if not writes:
+        session.commit()  # caption metadata / nothing else to keep
+        return {
+            "embedded": 0,
+            "reused": 0,
+            "media_embedded": 0,
+            "media_reused": media_reused,
+            "media_failed": media_failed,
+            "media_skipped": media_skipped,
+        }
+    _check_signature(space, [v for _, v in writes], session)
 
     # Idempotent replace for this (chunk set, space). Reused vectors count
     # as writes here — dedupe is about provider spend, not row identity
-    # (per-chunk rows keep field-level addressability).
+    # (per-chunk rows keep field-level addressability). An image chunk
+    # whose fetch / caption / embed failed gets NO row: the item is placed
+    # from its text, or stays vector-less so heal_missing_embeddings
+    # retries it on the next reingest.
     session.query(ChunkEmbedding).filter(
-        ChunkEmbedding.chunk_id.in_([c.id for c in chunks]),
+        ChunkEmbedding.chunk_id.in_([c.id for c in chunks + lane_chunks]),
         ChunkEmbedding.space_id == space.id,
     ).delete(synchronize_session=False)
-    for c in chunks:
-        vector = fresh.get(c.id) or reusable.get(c.content_hash)
+    for c, vector in writes:
         session.add(ChunkEmbedding(chunk_id=c.id, space_id=space.id, vector=vector))
+    if any(c.modality == "image" for c, _ in writes):
+        coverage = list(space.modality_coverage or ["text"])
+        if "image" not in coverage:
+            space.modality_coverage = coverage + ["image"]
     session.commit()
     return {
         "embedded": len(to_embed),
         "reused": len(chunks) - len(to_embed),
+        "media_embedded": media_embedded,
+        "media_reused": media_reused,
+        "media_failed": media_failed,
         "media_skipped": media_skipped,
         "dims": space.dims,
     }
 
 
+def _embed_image_chunks(
+    session: Session,
+    item: Item,
+    space: EmbeddingSpace,
+    caps: dict,
+    pending: List[Chunk],
+    fresh: dict,
+    media_failed: List[dict],
+) -> int:
+    """Fetch and embed the image chunks that found no vector to reuse,
+    filling ``fresh`` (chunk id → vector) and ``media_failed``
+    (``{chunk_id, ref, reason}`` per miss). A fetch or caption miss is a
+    soft, per-image failure with one WARNING naming the item and the ref;
+    a provider error while embedding raises, so the job retries like a
+    failed text batch. Returns the number of images embedded."""
+
+    def _miss(chunk: Chunk, reason: str) -> None:
+        media_failed.append({"chunk_id": chunk.id, "ref": chunk.media_ref, "reason": reason})
+        logger.warning(
+            f"dataset {item.dataset_id}: item {item.id} image {chunk.media_ref!r} "
+            f"not embedded: {reason}"
+        )
+
+    fetched: List[Tuple[Chunk, Tuple[bytes, str]]] = []
+    for chunk in pending:
+        data, mime_or_reason = _fetch_media(chunk.media_ref)
+        if data is None:
+            _miss(chunk, mime_or_reason)
+        else:
+            fetched.append((chunk, (data, mime_or_reason)))
+    if not fetched:
+        return 0
+
+    images = [img for _, img in fetched]
+    if caps["images"] == "caption":
+        captions = _caption_images(caps, images)
+        if len(captions) != len(fetched):
+            raise RuntimeError(f"captioner returned {len(captions)} captions for {len(fetched)} images")
+        captioned: List[Tuple[Chunk, str]] = []
+        for (chunk, _), caption in zip(fetched, captions):
+            if caption:
+                captioned.append((chunk, caption))
+            else:
+                _miss(chunk, "caption failed")
+        if not captioned:
+            return 0
+        vectors = _embed_texts(space, [caption for _, caption in captioned])
+        if len(vectors) != len(captioned):
+            raise RuntimeError(f"embedder returned {len(vectors)} vectors for {len(captioned)} captions")
+        model_ref = f"{caps.get('chat_provider')}/{caps.get('chat_model')}"
+        for (chunk, caption), vector in zip(captioned, vectors):
+            fresh[chunk.id] = vector
+            chunk.chunk_metadata = {
+                **(chunk.chunk_metadata or {}),
+                "caption": caption,
+                "caption_model": model_ref,
+            }
+        return len(captioned)
+
+    vectors = _embed_images(space, caps, images)
+    if len(vectors) != len(fetched):
+        raise RuntimeError(f"image embedder returned {len(vectors)} vectors for {len(fetched)} images")
+    for (chunk, _), vector in zip(fetched, vectors):
+        fresh[chunk.id] = vector
+    return len(fetched)
+
+
+def aggregate_item_vector(
+    entries: Sequence[Tuple[str, Optional[int], Sequence[float]]], policy: str = "blend"
+) -> Tuple[List[float], str]:
+    """The item-level vector from ``(modality, token_count, vector)`` chunk
+    entries under an ``image_item_policy`` (ADR-080 §E). Returns
+    ``(vector, method)`` where ``method`` is what ``ItemEmbedding.method``
+    records:
+
+    - no image entry → the token-weighted mean, ``"mean"`` (unchanged);
+    - ``blend`` → the same mean with every embedded image weighing
+      ``IMAGE_CHUNK_WEIGHT`` (one full text chunk), ``"blend"``;
+    - ``image_only`` → the mean of the image vectors alone (the image IS
+      the item — mnist / emoji maps), ``"image_only"``; the text chunks
+      keep their own vectors for per-field search."""
+    if not entries:
+        raise ValueError("no chunk vectors to aggregate")
+    images = [e for e in entries if e[0] == "image"]
+    if images and policy == "image_only":
+        chosen = images
+        method = "image_only"
+    else:
+        chosen = list(entries)
+        method = "blend" if images else "mean"
+    weights = [
+        float(IMAGE_CHUNK_WEIGHT) if modality == "image" else float(max(1, tokens or 1))
+        for modality, tokens, _ in chosen
+    ]
+    total = float(sum(weights))
+    dims = len(chosen[0][2])
+    mean = [0.0] * dims
+    for (_, _, vector), w in zip(chosen, weights):
+        scale = w / total
+        for k in range(dims):
+            mean[k] += float(vector[k]) * scale
+    return mean, method
+
+
 @step("item_embed")
 def embed_item_level(session: Session, payload: dict) -> dict:
-    """Document-level vector (D12): length-weighted mean of chunk vectors.
-    Medoid / LLM-summary methods slot in behind ItemEmbedding.method."""
+    """Document-level vector (D12): length-weighted mean of chunk vectors,
+    with embedded image chunks folded in by the dataset's
+    ``image_item_policy`` (``aggregate_item_vector``). Medoid / LLM-summary
+    methods slot in behind ItemEmbedding.method."""
     item = session.get(Item, payload["item_id"])
     if item is None or item.lifecycle != "active":
         return {"skipped": "item deleted or retracted"}
@@ -410,19 +647,21 @@ def embed_item_level(session: Session, payload: dict) -> dict:
     if not rows:
         return {"skipped": "no chunk embeddings"}
 
-    weights = [max(1, c.token_count or 1) for c, _ in rows]
-    total = float(sum(weights))
-    dims = len(rows[0][1].vector)
-    mean = [0.0] * dims
-    for (c, ce), w in zip(rows, weights):
-        for k in range(dims):
-            mean[k] += ce.vector[k] * (w / total)
+    policy = "blend"
+    if any(c.modality == "image" for c, _ in rows):
+        from shared.ingest.media import resolve_image_item_policy
+
+        policy = resolve_image_item_policy(_dataset_settings(session, item.dataset_id))
+    mean, method = aggregate_item_vector(
+        [(c.modality, c.token_count, ce.vector) for c, ce in rows], policy
+    )
+    dims = len(mean)
 
     session.query(ItemEmbedding).filter(
         ItemEmbedding.item_id == item.id, ItemEmbedding.space_id == space_id
     ).delete(synchronize_session=False)
     session.add(
-        ItemEmbedding(item_id=item.id, space_id=space_id, vector=mean, method="mean")
+        ItemEmbedding(item_id=item.id, space_id=space_id, vector=mean, method=method)
     )
     # GC: superseded chunk sets (older versions kept alive for vector
     # reuse) are no longer needed once the new aggregate is written.
@@ -435,7 +674,7 @@ def embed_item_level(session: Session, payload: dict) -> dict:
         session.delete(cs)  # chunks + embeddings cascade
         gc_count += 1
     session.commit()
-    return {"dims": dims, "from_chunks": len(rows), "gc_chunk_sets": gc_count}
+    return {"dims": dims, "from_chunks": len(rows), "method": method, "gc_chunk_sets": gc_count}
 
 
 @step("finalize_ingest")

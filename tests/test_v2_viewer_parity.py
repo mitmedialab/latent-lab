@@ -741,6 +741,85 @@ def test_agent_turn_resolves_v2_citations_and_topic_refs(world, ds, monkeypatch)
 # Phase D: /append on a v2 dataset
 # ─────────────────────────────────────────────────────────────────────
 
+# ─────────────────────────────────────────────────────────────────────
+# Media lane (ADR-080): an image-only row is a point and a search hit
+# ─────────────────────────────────────────────────────────────────────
+
+IMAGE_SEARCH_CSV = (
+    "Title,Description,Image,Link\n"
+    "Orbit,Satellites and rockets in low earth orbit around the planet,,https://y/1\n"
+    "Bread,Baking sourdough bread in a home kitchen oven every weekend,,https://y/2\n"
+    "Soup,Simmering vegetable soup and stock in the kitchen all afternoon,,https://y/3\n"
+    ",,https://img.example/rocket-launch-into-orbit.png,https://y/4\n"
+)
+
+
+def test_text_query_ranks_an_image_item_in_v2_search(world, mp, monkeypatch):
+    """The CSV door's image column is embedded through the media lane
+    (native lane stubbed; the fake image embedder scores the picture's
+    file name with the same vocabulary as the fake text embedder, so the
+    photo of a rocket launch lands with the space rows): the image-only
+    row — no title, no description — gets an item vector, a point in the
+    layout and ranks above the kitchen rows for a text query."""
+    from shared.analysis import topics_top_down
+    from shared.database.database import Dataset
+    from shared.database.v2.models import EmbeddingSpace, ItemEmbedding
+    from shared.ingest import drain_queue_sync, steps
+
+    mp.setattr(steps, "_embed_texts", _fake_embed)
+    mp.setattr(topics_top_down, "_llm_label_cluster", _fake_label)
+    monkeypatch.setattr(
+        steps, "_space_capabilities",
+        lambda space, settings: {"images": "native", "vision_provider": None, "chat_provider": None,
+                                 "chat_model": None, "method": "vision", "reason": "stub"},
+    )
+    fetched = []
+
+    def _fetch(ref):
+        fetched.append(ref)
+        return ref.encode(), "image/png"
+
+    monkeypatch.setattr(steps, "_fetch_media", _fetch)
+    monkeypatch.setattr(
+        steps, "_embed_images",
+        lambda space, caps, images: [
+            _fake_embed(space, [img[0].decode().rsplit("/", 1)[-1].replace("-", " ")])[0] for img in images
+        ],
+    )
+    body = {
+        "name": "v2 image search", "slug": "v2-image-search", "description": "d", "public": False,
+        "topics": [], "csv_string": IMAGE_SEARCH_CSV,
+        "field_map": {"title": "Title", "text": "Description", "image": "Image", "link": "Link"},
+        "settings": {"engine": "v2", "topic_mode": "top_down"},
+    }
+    r = world["client"].post("/upload/sheet", json=body, headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    drain_queue_sync(world["S"])
+    assert fetched == ["https://img.example/rocket-launch-into-orbit.png"]
+
+    with world["S"]() as s:
+        row = s.query(Dataset).filter(Dataset.slug == "v2-image-search").one()
+        assert row.status == "complete", row.status
+        space = s.query(EmbeddingSpace).filter(EmbeddingSpace.dataset_id == row.id).one()
+        assert "image" in (space.modality_coverage or [])
+        assert s.query(ItemEmbedding).filter(ItemEmbedding.space_id == space.id).count() == 4
+
+    rows = world["client"].get("/dataset/slug/v2-image-search/data", headers=_h(world, "u1")).json()
+    assert len(rows) == 4  # the image-only row is a point
+    image_row = next(p for p in rows if not p.get("title"))
+    assert image_row["x"] is not None and image_row["y"] is not None
+
+    r = world["client"].get(f"/v2/dataset/{row.id}/search?query=rockets+in+orbit&k=4", headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    results = r.json()["results"]
+    ranked = [res["link"] for res in results]
+    assert ranked.index("https://y/4") < ranked.index("https://y/2")
+    assert ranked.index("https://y/4") < ranked.index("https://y/3")
+    assert {ranked[0], ranked[1]} == {"https://y/1", "https://y/4"}
+    hit = next(res for res in results if res["link"] == "https://y/4")
+    assert hit["id"] == image_row["id"] and hit["x"] == image_row["x"]
+
+
 def test_append_adds_rows_through_the_diff_engine(world, ds, mp):
     """Canonical-keyed items (the legacy door's contract) land as new items,
     get placed in the promoted layout and clustered; re-appending the same

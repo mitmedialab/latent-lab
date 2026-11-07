@@ -425,6 +425,14 @@ def get_image_embedding_method() -> str:
     return s.get("image_embedding_method") or os.getenv("IMAGE_EMBEDDING_METHOD", "caption")
 
 
+def get_image_item_policy() -> str:
+    """Return 'blend' or 'image_only' — how a v2 item's vector weighs an
+    embedded image chunk against its text chunks (ADR-080 §E)."""
+    s = get_system_settings()
+    value = str(s.get("image_item_policy") or os.getenv("IMAGE_ITEM_POLICY", "blend")).lower()
+    return value if value in ("blend", "image_only") else "blend"
+
+
 def get_vlm_model() -> str:
     """Return the VLM model name for image captioning."""
     s = get_system_settings()

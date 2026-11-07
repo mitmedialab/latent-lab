@@ -79,6 +79,7 @@ describe('buildDatasetDetails (ADR-079)', () => {
                 include_images: true,
                 image_embedding_method: 'vision',
                 context_enriched_captions: false,
+                image_item_policy: 'image_only',
                 timeline_field: 'year',
                 default_color_by: 'region',
                 auto_promote: false,
@@ -119,6 +120,7 @@ describe('buildDatasetDetails (ADR-079)', () => {
             'Include images': 'Yes',
             'Image method': 'Embedded directly (vision model)',
             'Context captions': 'No',
+            'Item vector': 'Image only (the picture is the item)',
         });
         expect(rows(groups, 'viewing')).toEqual({
             Timeline: 'year',
