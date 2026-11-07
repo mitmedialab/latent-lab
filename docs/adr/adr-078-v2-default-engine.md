@@ -60,7 +60,7 @@ viewer loses until the serving gaps close.
 
 | Door | Endpoint / entry | v2 path exists? | What the v2 lane does NOT do that legacy does | Routing under this ADR |
 |---|---|---|---|---|
-| CSV upload | `POST /upload/sheet` → `_upload_sheet_v2` (`app_server/main.py`, `def _upload_sheet_v2`) | **Yes.** Row → frozen space → v2 `source` → `build_deliveries` → `upsert_batch` → raw-batch retention → `schedule_batch_followups` (projection, topics per `topic_mode`, finalize). Status flips to `complete` in the finalize step (`shared/ingest/steps.py:443-454`). | Dates: `dateutil.parser.parse` only (`shared/ingest/csv_door.py:79-87,157`) — the legacy LLM-inferred strptime format (`processing_server/utils/date.py:32-69`, step 3 at `dataset_processor.py:526`) is not replicated, so an ambiguous `dd/mm` column parses month-first. Image column: stored as a media chunk, **never embedded** (`shared/ingest/steps.py:150-171`, `:296-304` skips non-text) and **no thumbnails / atlas** (nothing under `shared/ingest`, `shared/analysis` or `shared/jobs` writes them; legacy step 9 `dataset_processor.py:793`). An image-only row (no text in any content column) gets no `item_embedding` and therefore no point. `clustering_method` / `hdbscan_*` ignored; see §C. | **Follows the default** (`V2_DEFAULT`) — ingest parity for text-bearing rows. |
+| CSV upload | `POST /upload/sheet` → `_upload_sheet_v2` (`app_server/main.py`, `def _upload_sheet_v2`) | **Yes.** Row → frozen space → v2 `source` → `build_deliveries` → `upsert_batch` → raw-batch retention → `schedule_batch_followups` (projection, topics per `topic_mode`, finalize). Status flips to `complete` in the finalize step (`shared/ingest/steps.py:443-454`). | Dates: `dateutil.parser.parse` only (`shared/ingest/csv_door.py:79-87,157`) — the legacy LLM-inferred strptime format (`processing_server/utils/date.py:32-69`, step 3 at `dataset_processor.py:526`) is not replicated, so an ambiguous `dd/mm` column parses month-first. Image column: at audit time stored as a media chunk, **never embedded**, with **no thumbnails / atlas**, so an image-only row (no text in any content column) got no `item_embedding` and no point. *Thumbnails closed by phase E; embedding closed by ADR-080 (the media lane: native / joint / caption by the frozen space, `include_images`, `image_item_policy`).* `clustering_method` / `hdbscan_*` ignored; see §C. | **Follows the default** (`V2_DEFAULT`) — ingest parity for text-bearing rows. |
 | Google Sheets | `GET /upload/sheet/preview` (`app_server/main.py`, `def get_sheet_preview`) fetches the sheet; the client then posts the rows through `POST /upload/sheet` | Same as CSV | Same as CSV | Follows the default (same door). |
 | Folder upload | `POST /upload/folder`, `POST /upload/folder_path` (`app_server/main.py`, `async def upload_folder`, `def upload_folder_path`) | **No.** Files land in object storage under `data/{slug}/content/`; the legacy step 2 (`get_data_from_folder`, `processing_server/utils/data.py:1207-1290`) downloads and parses them (OCR parser, PyMuPDF, direct text). v2 has no binary/parser lane (ADR-071 "Not yet"). | Everything (no lane). | **Legacy** (`V2_NONE`); an explicit `settings.engine="v2"` is now a 422 *before* the multi-minute upload; a user-tier pin is normalised to `legacy` on the row. |
 | Local live folder | `POST /create-live-dataset` (`app_server/main.py`, `async def create_live_dataset`) — `data_type="live_folder"`, no `source_type` | **No.** Watched by the legacy `LiveSourceWatcher` only. (The v2 `folder` *source type* exists, but it is a different door — `POST /create-live-url-dataset` with `source_type="folder"` and the `LATENTLAB_LOCAL_FOLDER_ROOTS` allowlist, ADR-071.) | Everything (no lane). | **Legacy** (`V2_NONE`). |
@@ -412,8 +412,20 @@ tests in `tests/test_v2_viewer_parity.py`:
   `tests/test_default_engine.py::test_env_legacy_is_the_one_line_opt_out`,
   `tests/test_default_engine_doors.py` (the knob unset / `legacy` / `v2`
   matrix at every door).
+- **Phase Q — the media embedding lane (done, ADR-080).** Image chunks
+  (the CSV image column, a push item's image, a generated item's image)
+  are embedded into the frozen space by the lane the space supports —
+  joint (CLIP / SigLIP2 through the vision provider, text included),
+  native (Cohere / Gemini, the image alone) or caption (a vision-capable
+  chat model's description embedded as text) — reusing by content hash,
+  honouring `include_images` and `image_embedding_method`, with
+  `image_item_policy` deciding the item vector and the top-down labeller
+  showing sampled images to the chat model. `modality_coverage` is
+  stamped. `tests/test_media_lane.py`, the media-lane block of
+  `tests/test_redesign_p2_ingest.py`,
+  `tests/test_v2_viewer_parity.py::test_text_query_ranks_an_image_item_in_v2_search`.
 - **Still legacy-only** — the live URL binary / parser lane and the
   author lane; the Mirror enrichment stages as v2 job kinds; the folder
-  and local live-folder doors. `DOOR_V2_SUPPORT` is unchanged by phases
-  A–P.
+  and local live-folder doors; the Nomic text + Nomic vision pair as a
+  joint lane. `DOOR_V2_SUPPORT` is unchanged by phases A–Q.
 

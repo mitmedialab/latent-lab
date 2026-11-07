@@ -193,6 +193,41 @@ behavior:
   `TOPIC_MODE` > top-down; `resolve_topic_modes`). Tests:
   `tests/test_default_engine.py`, `tests/test_default_engine_doors.py`,
   `tests/test_v2_viewer_parity.py`, `tests/test_topic_mode_resolution.py`.
+- **Media embedding lane (ADR-080)**: the embed step embeds the image
+  chunks the doors already store (CSV image column, push image, Generate
+  image), keyed on the FROZEN space like text. `shared/ingest/media.py`:
+  `fetch_media(ref)` (http(s) with `IMAGE_FETCH_TIMEOUT` 30 s /
+  `IMAGE_FETCH_MAX_BYTES` 20 MB, `data:` URLs, `storage://<key>`; local
+  paths only with `allow_local`; never raises) and
+  `space_capabilities(space, settings)` → lane `joint` (registry entry
+  with a `vision_provider`: CLIP / SigLIP2 — BOTH text and images go
+  through `shared/vision_client`, `steps._embed_texts` included, with the
+  Nomic prefix) | `native` (Cohere / Gemini
+  `supports_multimodal_embedding()`; the image alone, batch API via
+  `asyncio.run`) | `caption` (a vision-capable chat model —
+  `shared/ai_client/vision_chat.py`, moved from the legacy labeller —
+  describes the image; the caption is embedded as text and kept in
+  `chunk.chunk_metadata["caption"]`) | `none` (thumbnails only,
+  `media_skipped`). `joint` always wins; `image_embedding_method`
+  (dataset → AI Settings → env → `caption`) orders native vs caption with
+  fallback either way; `include_images=false` skips. Image vectors reuse by
+  content hash (`image:<ref>`), every vector of a step passes the ONE
+  `_check_signature` gate, a fetch / caption miss is a per-image soft
+  failure (`media_failed`, one WARNING) that leaves a text-bearing item
+  placed and an image-only item vector-less for `heal_missing_embeddings`;
+  a provider error retries the job. `PipelineSettings.image_item_policy`
+  (`blend` = the image weighs one text chunk, `image_only` = the image IS
+  the item vector; recorded in `ItemEmbedding.method`; MCP copy, AI
+  Settings modal, Dataset Details) through the pure
+  `steps.aggregate_item_vector`. `ensure_primary_space` stamps
+  `modality_coverage`; the embed step appends `image` to an older space
+  on its first image vector. The v2 top-down labeller sends sampled items'
+  image refs to a vision-capable chat model (`_lead_images`,
+  `MAX_LABEL_IMAGES`). Seams: `steps._embed_images`, `_caption_images`,
+  `_fetch_media`, `_space_capabilities`, `_dataset_settings`. Tests:
+  `tests/test_media_lane.py`, the media block of
+  `tests/test_redesign_p2_ingest.py`,
+  `tests/test_v2_viewer_parity.py::test_text_query_ranks_an_image_item_in_v2_search`.
 - **Live bridge + serving (ADR-070)**: v2 live git datasets sync via
   `source_sync` jobs (`processing_server/ingest_v2.py`) — all four change
   legs consumed incl. modified; sync token persists AFTER the batch commits

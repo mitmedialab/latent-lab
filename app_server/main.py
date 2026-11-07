@@ -7392,7 +7392,8 @@ def get_system_settings_endpoint(
         get_chat_provider, get_chat_model as _get_chat_model,
         get_embedding_provider, get_embedding_model_name,
         get_api_key_for_provider,
-        get_include_images, get_image_embedding_method, get_vlm_model,
+        get_include_images, get_image_embedding_method, get_image_item_policy,
+        get_vlm_model,
         get_context_enriched_captions, get_clustering_methods,
         get_topic_methods, get_kmeans_k, provider_model_warnings,
     )
@@ -7411,6 +7412,7 @@ def get_system_settings_endpoint(
         # New pipeline settings
         "include_images": get_include_images(),
         "image_embedding_method": get_image_embedding_method(),
+        "image_item_policy": get_image_item_policy(),
         "vlm_model": get_vlm_model(),
         "context_enriched_captions": get_context_enriched_captions(),
         "clustering_methods": get_clustering_methods(),
@@ -7463,6 +7465,7 @@ def get_system_settings_endpoint(
         "clustering_method": "db" if _ss.get("clustering_method") else "env",
         "include_images": "db" if _ss.get("include_images") is not None else "env",
         "image_embedding_method": "db" if _ss.get("image_embedding_method") else "env",
+        "image_item_policy": "db" if _ss.get("image_item_policy") else "env",
         "clustering_methods": "db" if _ss.get("clustering_methods") else "env",
         "topic_methods": "db" if _ss.get("topic_methods") else "env",
         "default_engine": "db" if _ss.get("default_engine") else "env",
@@ -7499,6 +7502,8 @@ def update_system_settings_endpoint(
         # New pipeline settings
         "include_images", "image_embedding_method", "vlm_model",
         "context_enriched_captions",
+        # ADR-080: how a v2 item's vector weighs an embedded image chunk
+        "image_item_policy",
         "clustering_methods", "topic_methods", "kmeans_k",
         "hdbscan_min_cluster_size_pct", "hdbscan_min_samples",
         "cluster_selection_method",

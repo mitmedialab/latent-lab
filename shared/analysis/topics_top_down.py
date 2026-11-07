@@ -74,22 +74,106 @@ def _lead_texts(session: Session, item_ids: List[int]) -> dict:
     return leads
 
 
-def _llm_label_cluster(samples: List[dict]) -> str:
-    """Seam: label one cluster from member samples. Tests monkeypatch."""
-    from shared.analysis.topics_bottom_up import _chat_json
+def _lead_images(session: Session, item_ids: List[int]) -> dict:
+    """The first image chunk's ref of each item's ACTIVE chunk set, by item
+    id — what the labeller shows a vision-capable chat model beside the
+    titles (ADR-080 §F, the legacy labeller's behaviour on image items)."""
+    if not item_ids:
+        return {}
+    rows = (
+        session.query(ChunkSet.item_id, Chunk.media_ref)
+        .join(Chunk, Chunk.chunk_set_id == ChunkSet.id)
+        .filter(
+            ChunkSet.item_id.in_(item_ids),
+            ChunkSet.status == "active",
+            Chunk.modality == "image",
+            Chunk.media_ref.isnot(None),
+        )
+        .order_by(ChunkSet.item_id, ChunkSet.id, Chunk.ordinal)
+        .all()
+    )
+    images: dict = {}
+    for item_id, ref in rows:
+        if item_id not in images and ref:
+            images[item_id] = ref
+    return images
 
+
+MAX_LABEL_IMAGES = 6
+
+
+def _vision_chat_pair():
+    """Seam: the (provider, model) chat pair that can look at images, or
+    None. Tests monkeypatch."""
+    from shared.ai_client.vision_chat import resolve_vision_chat
+
+    return resolve_vision_chat(None)
+
+
+def _fetch_media(ref: str):
+    """Seam: ``(bytes, mime)`` or ``(None, reason)``. Tests monkeypatch."""
+    from shared.ingest.media import fetch_media
+
+    return fetch_media(ref)
+
+
+def _chat_json_messages(messages: List[dict]):
+    """Seam: one JSON-parsed chat call over a message list. Tests monkeypatch."""
+    from shared.analysis.topics_bottom_up import _chat_json_messages as _call
+
+    return _call(messages)
+
+
+def _label_prompt(samples: List[dict], with_images: bool) -> str:
     lines = [
         f"- {s['title']}: {s['text'][:200]}" if s.get("text") else f"- {s['title']}"
         for s in samples
     ]
-    prompt = (
-        "These documents form one cluster. Give ONE short label "
+    intro = "These documents form one cluster."
+    if with_images:
+        intro = (
+            "These items form one cluster; the pictures below are some of "
+            "them. Base the label on what the pictures actually show, using "
+            "the titles and text only as hints."
+        )
+    return (
+        f"{intro} Give ONE short label "
         "(<=4 words, lowercase, punctuation preserved) capturing their "
         'common theme. Reply with ONLY JSON: {"label": "<label>"}.\n\n'
         + "\n".join(lines)
     )
+
+
+def _llm_label_cluster(samples: List[dict]) -> str:
+    """Seam: label one cluster from member samples. Tests monkeypatch.
+
+    A sample may carry ``image`` (the item's image chunk ref). When any
+    does and the chat model can see images, up to ``MAX_LABEL_IMAGES`` of
+    them go into the user turn beside the titles / lead text, so an image
+    map is labelled by what the pictures show rather than their file
+    names; a text-only model, a failed fetch or an unknown provider shape
+    falls back to the text prompt."""
     try:
-        result = _chat_json(prompt)
+        messages = None
+        refs = [s["image"] for s in samples if s.get("image")][:MAX_LABEL_IMAGES]
+        if refs:
+            pair = _vision_chat_pair()
+            if pair is not None:
+                from shared.ai_client.vision_chat import build_image_content
+
+                images = []
+                for ref in refs:
+                    data, mime = _fetch_media(ref)
+                    if data is None:
+                        logger.warning(f"cluster labeling: could not read image {ref!r}: {mime}")
+                    else:
+                        images.append((data, mime))
+                content = build_image_content(pair[0], _label_prompt(samples, True), images)
+                if content is not None:
+                    messages = [{"role": "user", "content": content}]
+        if messages is None:
+            messages = [{"role": "user", "content": _label_prompt(samples, False)}]
+        result = _chat_json_messages(messages)
         label = result.get("label") if isinstance(result, dict) else None
         if isinstance(label, str) and label.strip():
             return " ".join(label.strip().lower().split())[:80]
@@ -219,14 +303,13 @@ def _build_top_down(
     from shared.analysis.projection import get_promoted_projection
 
     projection = get_promoted_projection(session, dataset_id, "item")
-    leads = _lead_texts(
-        session,
-        [
-            m.id
-            for c in range(k)
-            for m in [it for it, l in zip(items, labels) if l == c][:SAMPLE_PER_CLUSTER]
-        ],
-    )
+    sampled_ids = [
+        m.id
+        for c in range(k)
+        for m in [it for it, l in zip(items, labels) if l == c][:SAMPLE_PER_CLUSTER]
+    ]
+    leads = _lead_texts(session, sampled_ids)
+    images = _lead_images(session, sampled_ids)
     seen_labels: set = set()
     created = 0
     for c in range(k):
@@ -234,7 +317,7 @@ def _build_top_down(
         if not members:
             continue
         samples = [
-            {"title": m.title or m.native_id, "text": leads.get(m.id)}
+            {"title": m.title or m.native_id, "text": leads.get(m.id), "image": images.get(m.id)}
             for m in members[:SAMPLE_PER_CLUSTER]
         ]
         # Two clusters may come back with the same label (the LLM sees one

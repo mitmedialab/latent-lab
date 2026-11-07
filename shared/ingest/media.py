@@ -1,0 +1,502 @@
+"""The v2 media embedding lane (ADR-080): fetching an image chunk's bytes,
+deciding how a frozen embedding space can embed images at all, and the
+three ways it does (native multimodal provider, joint-space vision model,
+VLM caption embedded as text).
+
+Everything here is keyed on the dataset's FROZEN space (provider + model),
+never the deployment globals — the same rule ``steps._embed_texts`` applies
+to text — plus the dataset's image settings resolved like every other v2
+knob (dataset.settings → AI Settings → env). Import-safe: no PIL, no
+provider SDK, no storage client and no database at import time; every
+heavy name is imported inside the function that needs it.
+
+Lanes (``space_capabilities(space, settings)["images"]``):
+
+- ``joint``   — the space's model is a registry joint-space entry with a
+                ``vision_provider`` (CLIP, SigLIP2): BOTH text and images go
+                through ``shared.vision_client``; the space cannot embed
+                text any other way, so this wins over every setting.
+- ``native``  — the space's provider embeds images into the text space
+                (Cohere embed-v4, Gemini Embedding; ``supports_multimodal_
+                embedding()``); the image is embedded ALONE, as on legacy.
+- ``caption`` — a vision-capable chat model describes the image and the
+                caption is embedded as text in the space (the legacy
+                default ``image_embedding_method``, with the deployment's
+                chat model standing in for the OCR parser's VLM).
+- ``none``    — nothing can embed images for this space; image chunks stay
+                thumbnails only and the embed step reports ``media_skipped``.
+
+``image_embedding_method`` picks the order of preference between the last
+three: ``vision`` tries native first and falls back to a caption, ``caption``
+tries the caption first and falls back to native; neither leaves a capable
+space unused, and the resolved reason is on the result for the log.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import logging
+import os
+import threading
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import unquote_to_bytes, urlparse
+
+logger = logging.getLogger(__name__)
+
+IMAGE_FETCH_TIMEOUT_ENV = "IMAGE_FETCH_TIMEOUT"
+DEFAULT_IMAGE_FETCH_TIMEOUT = 30.0
+IMAGE_FETCH_MAX_BYTES_ENV = "IMAGE_FETCH_MAX_BYTES"
+DEFAULT_IMAGE_FETCH_MAX_BYTES = 20 * 1024 * 1024
+# A media ref that names an object in the deployment's bucket (the binary
+# lane's future currency): ``storage://<key>``.
+STORAGE_SCHEME = "storage://"
+
+IMAGE_LANES = ("native", "joint", "caption", "none")
+IMAGE_ITEM_POLICIES = ("blend", "image_only")
+DEFAULT_IMAGE_ITEM_POLICY = "blend"
+DEFAULT_IMAGE_METHOD = "caption"
+
+_MIME_BY_SUFFIX = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".avif": "image/avif",
+    ".heic": "image/heic",
+}
+DEFAULT_MIME = "image/jpeg"
+
+Image = Tuple[bytes, str]  # (bytes, mime)
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Fetching
+# ─────────────────────────────────────────────────────────────────────
+
+
+def fetch_timeout() -> float:
+    raw = os.environ.get(IMAGE_FETCH_TIMEOUT_ENV, "").strip()
+    try:
+        value = float(raw) if raw else DEFAULT_IMAGE_FETCH_TIMEOUT
+    except ValueError:
+        value = DEFAULT_IMAGE_FETCH_TIMEOUT
+    return value if value > 0 else DEFAULT_IMAGE_FETCH_TIMEOUT
+
+
+def fetch_max_bytes() -> int:
+    raw = os.environ.get(IMAGE_FETCH_MAX_BYTES_ENV, "").strip()
+    try:
+        value = int(raw) if raw else DEFAULT_IMAGE_FETCH_MAX_BYTES
+    except ValueError:
+        value = DEFAULT_IMAGE_FETCH_MAX_BYTES
+    return value if value > 0 else DEFAULT_IMAGE_FETCH_MAX_BYTES
+
+
+def mime_from_ref(ref: str) -> Optional[str]:
+    """The image mime a ref's suffix implies, or None."""
+    path = urlparse(ref).path if "://" in ref else ref
+    _, ext = os.path.splitext(path.lower())
+    return _MIME_BY_SUFFIX.get(ext)
+
+
+def _mime_for(ref: str, header: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
+    """(mime, rejection reason). The Content-Type header wins when it names
+    an image; a textual body (an HTML login page, a JSON error) is refused;
+    anything else (octet-stream, no header) falls back to the suffix, then
+    the legacy default."""
+    ctype = (header or "").split(";")[0].strip().lower()
+    if ctype.startswith("image/"):
+        return ctype, None
+    if ctype.startswith("text/") or ctype in ("application/json", "application/xml"):
+        return None, f"not an image (content-type {ctype})"
+    return mime_from_ref(ref) or DEFAULT_MIME, None
+
+
+def _fetch_http(url: str, timeout: float, max_bytes: int) -> Tuple[Optional[bytes], str]:
+    import requests
+
+    with requests.get(url, stream=True, timeout=timeout) as resp:
+        if resp.status_code != 200:
+            return None, f"HTTP {resp.status_code}"
+        mime, reason = _mime_for(url, resp.headers.get("Content-Type"))
+        if reason:
+            return None, reason
+        declared = resp.headers.get("Content-Length")
+        if declared and declared.isdigit() and int(declared) > max_bytes:
+            return None, f"too large ({declared} bytes > {max_bytes})"
+        buf = bytearray()
+        for piece in resp.iter_content(chunk_size=64 * 1024):
+            if not piece:
+                continue
+            buf.extend(piece)
+            if len(buf) > max_bytes:
+                return None, f"too large (> {max_bytes} bytes)"
+    if not buf:
+        return None, "empty response"
+    return bytes(buf), mime or DEFAULT_MIME
+
+
+def _fetch_data_url(ref: str, max_bytes: int) -> Tuple[Optional[bytes], str]:
+    head, sep, payload = ref[len("data:"):].partition(",")
+    if not sep:
+        return None, "malformed data URL"
+    params = [p.strip() for p in head.split(";")]
+    mime = params[0] if params and "/" in params[0] else DEFAULT_MIME
+    if not mime.startswith("image/"):
+        return None, f"not an image (data URL {mime})"
+    try:
+        data = (
+            base64.b64decode(payload, validate=False)
+            if "base64" in params[1:]
+            else unquote_to_bytes(payload)
+        )
+    except Exception as exc:  # noqa: BLE001 — any decode failure is a reason
+        return None, f"undecodable data URL ({exc})"
+    if not data:
+        return None, "empty data URL"
+    if len(data) > max_bytes:
+        return None, f"too large ({len(data)} bytes > {max_bytes})"
+    return data, mime
+
+
+def _fetch_storage(key: str, max_bytes: int) -> Tuple[Optional[bytes], str]:
+    from shared.storage.operations import get_file
+
+    data = get_file(key)
+    if data is None:
+        return None, f"object {key!r} not in storage"
+    if len(data) > max_bytes:
+        return None, f"too large ({len(data)} bytes > {max_bytes})"
+    return bytes(data), mime_from_ref(key) or DEFAULT_MIME
+
+
+def _fetch_local(path: str, max_bytes: int) -> Tuple[Optional[bytes], str]:
+    if not os.path.isfile(path):
+        return None, "no such file"
+    if os.path.getsize(path) > max_bytes:
+        return None, f"too large (> {max_bytes} bytes)"
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if not data:
+        return None, "empty file"
+    return data, mime_from_ref(path) or DEFAULT_MIME
+
+
+def fetch_media(
+    ref: Optional[str],
+    *,
+    timeout: Optional[float] = None,
+    max_bytes: Optional[int] = None,
+    allow_local: bool = False,
+) -> Tuple[Optional[bytes], str]:
+    """``(bytes, mime)`` for an image ref, or ``(None, reason)``. Never
+    raises. Understands ``http(s)://`` (``IMAGE_FETCH_TIMEOUT`` s, streamed
+    up to ``IMAGE_FETCH_MAX_BYTES``), ``data:`` URLs and ``storage://<key>``
+    objects. Local paths / ``file://`` are read only with ``allow_local``
+    (the labeller on folder items): a ref that arrived in a CSV cell must
+    not read the worker's filesystem."""
+    if not ref or not str(ref).strip():
+        return None, "empty ref"
+    ref = str(ref).strip()
+    timeout = fetch_timeout() if timeout is None else timeout
+    max_bytes = fetch_max_bytes() if max_bytes is None else max_bytes
+    try:
+        if ref.startswith("data:"):
+            return _fetch_data_url(ref, max_bytes)
+        if ref.startswith(STORAGE_SCHEME):
+            return _fetch_storage(ref[len(STORAGE_SCHEME):], max_bytes)
+        if ref.startswith(("http://", "https://")):
+            return _fetch_http(ref, timeout, max_bytes)
+        if ref.startswith("file://") or allow_local:
+            if not allow_local:
+                return None, "local paths are not fetched by the media lane"
+            return _fetch_local(ref[7:] if ref.startswith("file://") else ref, max_bytes)
+        if "://" in ref:
+            return None, f"unsupported ref scheme ({ref.split('://', 1)[0]})"
+        return None, "local paths are not fetched by the media lane"
+    except Exception as exc:  # noqa: BLE001 — timeouts, DNS, TLS, storage errors
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Settings precedence (dataset.settings → AI Settings → env → default)
+# ─────────────────────────────────────────────────────────────────────
+
+
+def resolve_include_images(dataset_settings: Optional[dict]) -> bool:
+    settings = dataset_settings or {}
+    if settings.get("include_images") is not None:
+        return bool(settings["include_images"])
+    try:
+        from shared.ai_client.settings import get_include_images
+
+        return bool(get_include_images())
+    except Exception:
+        return os.getenv("INCLUDE_IMAGES", "true").lower() in ("true", "1", "yes")
+
+
+def resolve_image_method(dataset_settings: Optional[dict]) -> str:
+    """``caption`` | ``vision``, by the legacy precedence."""
+    settings = dataset_settings or {}
+    method = settings.get("image_embedding_method")
+    if not method:
+        try:
+            from shared.ai_client.settings import get_image_embedding_method
+
+            method = get_image_embedding_method()
+        except Exception:
+            method = os.getenv("IMAGE_EMBEDDING_METHOD")
+    method = str(method or DEFAULT_IMAGE_METHOD).lower()
+    return method if method in ("caption", "vision") else DEFAULT_IMAGE_METHOD
+
+
+def resolve_image_item_policy(dataset_settings: Optional[dict]) -> str:
+    """``blend`` | ``image_only`` (ADR-080 §E)."""
+    settings = dataset_settings or {}
+    policy = settings.get("image_item_policy")
+    if not policy:
+        try:
+            from shared.ai_client.settings import get_image_item_policy
+
+            policy = get_image_item_policy()
+        except Exception:
+            policy = os.getenv("IMAGE_ITEM_POLICY")
+    policy = str(policy or DEFAULT_IMAGE_ITEM_POLICY).lower()
+    return policy if policy in IMAGE_ITEM_POLICIES else DEFAULT_IMAGE_ITEM_POLICY
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Capabilities
+# ─────────────────────────────────────────────────────────────────────
+
+# Providers whose embedding client answers supports_multimodal_embedding()
+# True today; consulted only when the client cannot be built (no key).
+_NATIVE_MULTIMODAL_PROVIDERS = frozenset({"cohere", "gemini"})
+
+
+def modality_coverage_for(space, dataset_settings: Optional[dict] = None) -> List[str]:
+    """What ``EmbeddingSpace.modality_coverage`` should say for a space:
+    ``["text", "image"]`` when some lane can embed images into it, else
+    ``["text"]``. Stamped at declaration (``ensure_primary_space``) and
+    extended by the embed step the first time an image vector lands."""
+    caps = space_capabilities(space, dataset_settings)
+    return ["text", "image"] if caps["images"] != "none" else ["text"]
+
+
+def joint_space_spec(space):
+    """The registry joint-space entry a space's (provider, model) names,
+    when that entry has a vision provider to route through; else None."""
+    from shared.ai_client.embedding_registry import find_joint_space_spec
+
+    spec = find_joint_space_spec(space.provider or "", space.model or "")
+    if spec is not None and spec.joint_space and spec.vision_provider:
+        return spec
+    return None
+
+
+def provider_embeds_images(provider_name: Optional[str]) -> bool:
+    """Whether the frozen space's provider embeds images natively, asked of
+    the client built the way the embed step builds it
+    (``create_embedding_client``, never ``create_ai_client``); a client
+    that cannot be built here (no key in this process) falls back to the
+    provider-name table so a capability probe never fails a step."""
+    if not provider_name:
+        return False
+    try:
+        from shared.ai_client.factory import create_embedding_client
+
+        return bool(create_embedding_client(provider_name).supports_multimodal_embedding())
+    except Exception as exc:
+        logger.debug(f"media lane: could not build {provider_name} client ({exc}); using the provider table")
+        return provider_name.lower() in _NATIVE_MULTIMODAL_PROVIDERS
+
+
+def space_capabilities(space, dataset_settings: Optional[dict] = None) -> Dict[str, Any]:
+    """How ``space`` can embed images, as a dict: ``images`` (one of
+    ``IMAGE_LANES``), ``vision_provider`` (joint lane), ``chat_provider`` /
+    ``chat_model`` (caption lane), ``method`` (the resolved
+    ``image_embedding_method``) and ``reason`` (one line for the log).
+    Pure given its inputs; never raises."""
+    method = resolve_image_method(dataset_settings)
+    caps: Dict[str, Any] = {
+        "images": "none",
+        "vision_provider": None,
+        "chat_provider": None,
+        "chat_model": None,
+        "method": method,
+        "reason": "",
+    }
+    try:
+        spec = joint_space_spec(space)
+    except Exception as exc:
+        logger.debug(f"media lane: registry lookup failed ({exc})")
+        spec = None
+    if spec is not None:
+        caps.update(
+            images="joint",
+            vision_provider=spec.vision_provider,
+            reason=f"{space.provider}/{space.model} is a joint text+image space ({spec.vision_provider})",
+        )
+        return caps
+
+    native = provider_embeds_images(space.provider)
+    try:
+        from shared.ai_client.vision_chat import resolve_vision_chat
+
+        vlm = resolve_vision_chat(dataset_settings)
+    except Exception as exc:
+        logger.debug(f"media lane: vision chat resolution failed ({exc})")
+        vlm = None
+
+    def _native():
+        caps.update(
+            images="native",
+            reason=f"{space.provider}/{space.model} embeds images natively",
+        )
+
+    def _caption():
+        caps.update(
+            images="caption",
+            chat_provider=vlm[0],
+            chat_model=vlm[1],
+            reason=f"images are captioned by {vlm[0]}/{vlm[1]} and the caption embedded",
+        )
+
+    # ``vision`` prefers the direct lane, ``caption`` the caption; either
+    # falls back to the other rather than leave a capable space unused.
+    preferred = "native" if method == "vision" else "caption"
+    order = (("native", native, _native), ("caption", vlm is not None, _caption))
+    if preferred == "caption":
+        order = order[::-1]
+    for name, available, apply in order:
+        if available:
+            apply()
+            if name != preferred:
+                caps["reason"] += (
+                    f" (image_embedding_method={method}: the {preferred} lane is "
+                    "not available for this space)"
+                )
+            return caps
+    caps["reason"] = (
+        f"{space.provider}/{space.model} embeds text only and the chat model "
+        "cannot see images; image chunks stay thumbnails"
+    )
+    return caps
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Embedding images (native / joint) and captioning them
+# ─────────────────────────────────────────────────────────────────────
+
+
+def _vision_client(provider_type: str):
+    """Seam: the vision provider for the joint lane. Tests monkeypatch."""
+    from shared.vision_client import create_vision_client
+
+    return create_vision_client(provider_type)
+
+
+def _run_coro(coro):
+    """``asyncio.run`` from a synchronous job step; when a loop is already
+    running in this thread (an inline drain inside an async handler) the
+    coroutine runs on a worker thread's loop instead."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    box: Dict[str, Any] = {}
+
+    def _target():
+        try:
+            box["result"] = asyncio.run(coro)
+        except BaseException as exc:  # noqa: BLE001 — re-raised below
+            box["error"] = exc
+
+    t = threading.Thread(target=_target, name="media-lane-coro")
+    t.start()
+    t.join()
+    if "error" in box:
+        raise box["error"]
+    return box.get("result")
+
+
+def embed_images_native(space, images: Sequence[Image]) -> List[List[float]]:
+    """Cohere / Gemini: the batch API when the provider has one (96 images
+    per request on Cohere), else the sync single call per image. Each image
+    is embedded ALONE — the legacy rule; the row's text has its own chunks."""
+    from shared.ai_client.factory import create_embedding_client
+
+    client = create_embedding_client(space.provider)
+    if hasattr(client, "multimodal_embedding_batch_async"):
+        items = [{"image_bytes": data, "mime_type": mime} for data, mime in images]
+        vectors = _run_coro(client.multimodal_embedding_batch_async(items=items, model=space.model))
+        return [list(map(float, v)) for v in vectors]
+    return [
+        list(map(float, client.multimodal_embedding(image_bytes=data, mime_type=mime, model=space.model)))
+        for data, mime in images
+    ]
+
+
+def embed_images_joint(space, caps: Dict[str, Any], images: Sequence[Image]) -> List[List[float]]:
+    vision = _vision_client(caps["vision_provider"])
+    blobs = [data for data, _ in images]
+    if hasattr(vision, "image_embedding_batch"):
+        vectors = vision.image_embedding_batch(blobs, model=space.model)
+    else:
+        vectors = [vision.image_embedding(image_input=b, model=space.model) for b in blobs]
+    return [list(map(float, v)) for v in vectors]
+
+
+def embed_images(space, caps: Dict[str, Any], images: Sequence[Image]) -> List[List[float]]:
+    """One vector per image, by the space's lane. Raises on a provider
+    error (the job retries like a failed text batch); the caption lane is
+    ``caption_images`` + ``steps._embed_texts``, not this."""
+    if not images:
+        return []
+    lane = caps.get("images")
+    if lane == "native":
+        return embed_images_native(space, images)
+    if lane == "joint":
+        return embed_images_joint(space, caps, images)
+    raise RuntimeError(f"space {space.id} has no direct image lane (capability {lane!r})")
+
+
+def _caption_one(provider: str, model: str, image: Image) -> str:
+    """Seam: one caption call. Tests monkeypatch."""
+    from shared.ai_client.vision_chat import caption_image
+
+    return caption_image(provider, model, image)
+
+
+def caption_images(caps: Dict[str, Any], images: Sequence[Image]) -> List[Optional[str]]:
+    """A caption per image from the resolved vision chat model, None where
+    the call failed or came back empty (soft — captions are best-effort on
+    legacy too; the embed step records the miss and the item is placed
+    from its text, or healed on the next reingest)."""
+    out: List[Optional[str]] = []
+    for image in images:
+        try:
+            text = _caption_one(caps["chat_provider"], caps["chat_model"], image)
+            out.append(text.strip() or None)
+        except Exception as exc:  # noqa: BLE001 — per-image soft failure
+            logger.warning(f"media lane: caption call failed ({exc})")
+            out.append(None)
+    return out
+
+
+def joint_text_vectors(space, caps: Dict[str, Any], texts: Sequence[str]) -> List[List[float]]:
+    """Text through the joint space's vision provider text encoder, with
+    the registry's alignment prefix when the model needs one (Nomic)."""
+    from shared.ai_client.embedding_registry import get_text_alignment_prefix
+
+    vision = _vision_client(caps["vision_provider"])
+    prefix = get_text_alignment_prefix(space.model) or ""
+    vectors = vision.text_embedding([f"{prefix}{t}" for t in texts], model=space.model)
+    if texts and vectors and isinstance(vectors[0], (int, float)):
+        vectors = [vectors]
+    return [list(map(float, v)) for v in vectors]

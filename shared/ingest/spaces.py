@@ -124,7 +124,22 @@ def _heal_unfrozen_space(
         space.provider = provider
         space.model = model
         space.signature = None
+        space.modality_coverage = _coverage_for(space, dataset_settings)
         session.commit()
+
+
+def _coverage_for(space: EmbeddingSpace, dataset_settings: Optional[dict]) -> list:
+    """``modality_coverage`` for a declared space: ``["text", "image"]``
+    when the media lane (ADR-080) can embed images into it, else
+    ``["text"]``. A probe that fails leaves the space text-only; the embed
+    step extends the list the first time an image vector lands."""
+    from shared.ingest.media import modality_coverage_for
+
+    try:
+        return modality_coverage_for(space, dataset_settings)
+    except Exception as exc:  # noqa: BLE001 — never block a declaration
+        logger.debug(f"dataset {space.dataset_id}: media capability probe failed ({exc})")
+        return ["text"]
 
 
 def ensure_primary_space(
@@ -175,10 +190,14 @@ def ensure_primary_space(
         is_primary=True,
         signature_provenance="declared",
     )
+    # What the media lane can do for this pair is decided once, here, and
+    # recorded on the row (ADR-080 §A); the embed step re-reads the lane
+    # per item but never has to guess what the space was declared for.
+    space.modality_coverage = _coverage_for(space, dataset_settings)
     session.add(space)
     session.commit()
     logger.info(
         f"dataset {dataset_id}: primary embedding space frozen to "
-        f"{provider}/{model}"
+        f"{provider}/{model} (modalities: {', '.join(space.modality_coverage)})"
     )
     return space

@@ -802,6 +802,32 @@ def _dataset_slug(session: Session, dataset_id: int) -> Optional[str]:
         return None
 
 
+def _dataset_settings(session: Session, dataset_id: int) -> dict:
+    """The legacy dataset row's ``settings`` JSON (``{}`` when the row,
+    the column or the table is missing — the redesign suites' minimal
+    dataset table). Same savepoint discipline as ``_dataset_slug``: a
+    failed lookup must not poison the caller's transaction."""
+    import json as _json
+
+    from sqlalchemy import text as _text
+
+    try:
+        with session.begin_nested():
+            row = session.execute(
+                _text("SELECT settings FROM dataset WHERE id = :id"), {"id": dataset_id}
+            ).first()
+    except Exception as exc:
+        logger.debug(f"dataset {dataset_id}: settings lookup skipped: {exc}")
+        return {}
+    value = row[0] if row else None
+    if isinstance(value, (str, bytes)):
+        try:
+            value = _json.loads(value)
+        except Exception:
+            return {}
+    return dict(value) if isinstance(value, dict) else {}
+
+
 def drain_queue_sync(
     session_factory, worker: str = "inline", max_jobs: int = 10_000
 ) -> int:

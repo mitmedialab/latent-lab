@@ -6,6 +6,10 @@ export interface DatasetSettings {
     include_images?: boolean;
     image_embedding_method?: string;
     context_enriched_captions?: boolean;
+    // ADR-080: how a v2 item's vector weighs an embedded image chunk —
+    // 'blend' (one text chunk's weight) or 'image_only' (the image IS the
+    // item). Absent = blend.
+    image_item_policy?: string;
     // Recursive/hierarchical HDBSCAN sub-clustering knobs (top-down mode).
     // Editable per-dataset in the Settings drawer; applied on Reprocess.
     // 'auto' scales depth by dataset size; an integer forces the depth.

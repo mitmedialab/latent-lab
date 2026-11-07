@@ -6,14 +6,11 @@ representative items from each HDBSCAN cluster and asks the LLM for a single
 concise topic label per cluster (O(k) calls).
 """
 
-import base64
 import json
 import os
 import re
-from urllib.parse import urlparse
 
 import numpy as np
-import requests
 from shared.ai_client import get_chat_completion_response, get_chat_completion_response_async, get_chat_model
 from shared.ai_client.settings import get_chat_provider
 from shared.database import get_database, Object
@@ -100,46 +97,30 @@ def _get_object_texts(object_ids):
 def _chat_supports_vision():
     """True when the configured chat model can accept image inputs.
 
-    Conservative allowlist — only providers whose multimodal message format
-    is built below (Anthropic, OpenAI). Text-only / unknown models → False,
-    so labeling falls back to the title/text path.
+    The allowlist lives in ``shared.ai_client.vision_chat`` (ADR-080) so the
+    v2 engine's caption lane and labeller take the same decision; text-only
+    / unknown models → False, so labeling falls back to the title/text path.
     """
+    from shared.ai_client.vision_chat import chat_supports_vision
+
     try:
-        provider = get_chat_provider()
-        model = (get_chat_model() or "").lower()
+        return chat_supports_vision(get_chat_provider(), get_chat_model())
     except Exception:
         return False
-    if provider == "anthropic":
-        return "claude" in model
-    if provider == "openai":
-        return any(k in model for k in ("gpt-4o", "gpt-4.1", "gpt-4-turbo", "o1", "o3", "o4-"))
-    return False
 
 
 def _image_to_b64(image_ref):
     """Read an image (GCS/HTTP URL or local/file path) → (base64, mime).
 
-    URL-aware so it works on cloud (GCS) as well as local/Electron. Returns
-    None on any failure so labeling degrades to text rather than erroring.
+    Backed by the shared media fetcher (``shared.ingest.media.fetch_media``,
+    local paths allowed for folder items) so both engines read image refs
+    with the same timeout and size cap. Returns None on any failure so
+    labeling degrades to text rather than erroring.
     """
-    if not image_ref:
-        return None
+    from shared.ai_client.vision_chat import image_to_b64
+
     try:
-        if image_ref.startswith(("http://", "https://")):
-            resp = requests.get(image_ref, timeout=30)
-            resp.raise_for_status()
-            data = resp.content
-            ext = os.path.splitext(urlparse(image_ref).path)[1].lower()
-        else:
-            path = image_ref[7:] if image_ref.startswith("file://") else image_ref
-            with open(path, "rb") as fh:
-                data = fh.read()
-            ext = os.path.splitext(path)[1].lower()
-        mime = {
-            ".png": "image/png", ".gif": "image/gif",
-            ".webp": "image/webp", ".bmp": "image/bmp",
-        }.get(ext, "image/jpeg")
-        return base64.b64encode(data).decode("ascii"), mime
+        return image_to_b64(image_ref)
     except Exception as e:
         logger.warning(f"topic-labeling: could not read image {image_ref}: {e}")
         return None

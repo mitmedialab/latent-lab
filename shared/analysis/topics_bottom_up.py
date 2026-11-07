@@ -106,16 +106,23 @@ def _chat_json(prompt: str):
     monkeypatched in tests, which is how it went unnoticed;
     ``tests/test_v2_chat_json.py`` now drives this function for real
     against a fake provider."""
+    return _chat_json_messages([{"role": "user", "content": prompt}])
+
+
+def _chat_json_messages(messages: List[dict]):
+    """``_chat_json`` over a full message list — the top-down labeller
+    sends a multimodal user turn (text + sampled images, ADR-080 §F)
+    through here with the same provider, model and parsing."""
     from shared.ai_client.factory import get_chat_client
     from shared.ai_client.settings import get_chat_model
 
     client = get_chat_client()
     model = get_chat_model()
-    response = client.chat_completion(
-        model=model,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0,
-    )
+    response = client.chat_completion(model=model, messages=messages, temperature=0)
+    return _parse_json_reply(response)
+
+
+def _parse_json_reply(response):
     text = response if isinstance(response, str) else str(response)
     match = re.search(r"[\[{].*[\]}]", text, re.DOTALL)
     return json.loads(match.group(0) if match else text)
