@@ -339,18 +339,19 @@ def test_cluster_space_is_the_layout_only_when_it_is_umap():
 
 def test_projection_method_resolves_tiers_then_umap_where_installed(monkeypatch):
     pj = mods.projection
-    import shared.ai_client.settings as ai
 
-    monkeypatch.setattr(ai, "get_system_settings", lambda: {})
+    # Patch the module's own seam, not ``shared.ai_client.settings``: in a
+    # whole-suite run another file may have swapped that module for a stub.
+    monkeypatch.setattr(pj, "_deployment_settings", lambda: {})
     assert pj.resolve_projection_method({}, available=True) == "umap"
     assert pj.resolve_projection_method({}, available=False) == "pca"
     assert pj.resolve_projection_method({"projection_method": "pca"}, available=True) == "pca"
     # A pinned umap without the library degrades to pca instead of failing.
     assert pj.resolve_projection_method({"projection_method": "umap"}, available=False) == "pca"
-    monkeypatch.setattr(ai, "get_system_settings", lambda: {"projection_method": "pca"})
+    monkeypatch.setattr(pj, "_deployment_settings", lambda: {"projection_method": "pca"})
     assert pj.resolve_projection_method({}, available=True) == "pca"
     assert pj.resolve_projection_method({"projection_method": "umap"}, available=True) == "umap"
-    monkeypatch.setattr(ai, "get_system_settings", lambda: {})
+    monkeypatch.setattr(pj, "_deployment_settings", lambda: {})
     monkeypatch.setenv("LATENTLAB_PROJECTION_METHOD", "pca")
     assert pj.resolve_projection_method({}, available=True) == "pca"
 

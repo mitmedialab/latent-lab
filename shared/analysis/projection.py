@@ -60,6 +60,21 @@ def umap_available() -> bool:
     return importlib.util.find_spec("umap") is not None
 
 
+def _deployment_settings() -> dict:
+    """Seam: the admin AI Settings document (``get_system_settings``), or
+    ``{}`` when no database is reachable (unit tests, stubbed settings).
+    Resolved here, not where it is imported, so a test patches ONE name —
+    ``from … import`` at call time reads ``sys.modules``, which another
+    test file may have replaced with a stub."""
+    try:
+        from shared.ai_client.settings import get_system_settings
+
+        return dict(get_system_settings() or {})
+    except Exception as exc:  # no DB / stubbed settings
+        logger.debug(f"projection method: AI Settings unavailable ({exc})")
+        return {}
+
+
 def resolve_projection_method(dataset_settings=None, *, available=None) -> str:
     """Which 2D method a NEW fit for this dataset uses, by the same tiers as
     every other analysis knob: the dataset's ``projection_method``, then the
@@ -73,13 +88,7 @@ def resolve_projection_method(dataset_settings=None, *, available=None) -> str:
     settings = dataset_settings or {}
     chosen = settings.get("projection_method")
     if not chosen:
-        try:
-            from shared.ai_client.settings import get_system_settings
-
-            chosen = (get_system_settings() or {}).get("projection_method")
-        except Exception as exc:  # no DB / stubbed settings
-            logger.debug(f"projection method: AI Settings unavailable ({exc})")
-            chosen = None
+        chosen = _deployment_settings().get("projection_method")
     if not chosen:
         chosen = os.getenv("LATENTLAB_PROJECTION_METHOD") or None
     if chosen:
