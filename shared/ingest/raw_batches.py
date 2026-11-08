@@ -211,6 +211,7 @@ def reingest(session: Session, payload: dict) -> dict:
         batch_label=f"reingest-{len((source.config or {}).get('raw_batches') or [])}",
         dataset_status=payload.get("dataset_status"),
         dataset_settings=payload.get("dataset_settings"),
+        rebuild_analysis=bool(payload.get("rebuild_analysis")),
     )
     return {
         "created": len(result.created),

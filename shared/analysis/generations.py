@@ -38,6 +38,8 @@ from shared.jobs import enqueue, step
 from .projection import (
     DEFAULT_METHOD,
     _active_item_vectors,
+    _store_umap_model,
+    _umap_fit_transform,
     _pca_fit,
     _pca_transform,
     get_promoted_projection,
@@ -80,9 +82,8 @@ def _procrustes_align(shared_new, shared_old):
 def project_refit(session: Session, payload: dict) -> dict:
     dataset_id = payload["dataset_id"]
     space_id = payload["space_id"]
-    method = payload.get("method", DEFAULT_METHOD)
-
     promoted = get_promoted_projection(session, dataset_id, "item")
+    method = payload.get("method") or (promoted.method if promoted else None) or DEFAULT_METHOD
     generation = payload.get("generation") or (
         (promoted.generation + 1) if promoted else 1
     )
@@ -108,13 +109,15 @@ def project_refit(session: Session, payload: dict) -> dict:
     if not vectors:
         return {"skipped": "no item embeddings to refit"}
 
-    if method != "pca":
-        raise RuntimeError(
-            f"refit method {method!r} not available in this phase (pca only; "
-            "umap generational refits land with the quality-default work)"
-        )
-    model_blob = _pca_fit(vectors)
-    coords = _pca_transform(model_blob, vectors)
+    if method not in ("pca", "umap"):
+        raise RuntimeError(f"unknown refit method {method!r}")
+    model_blob = None
+    reducer = None
+    if method == "pca":
+        model_blob = _pca_fit(vectors)
+        coords = _pca_transform(model_blob, vectors)
+    else:
+        reducer, coords = _umap_fit_transform(vectors, payload.get("params") or {})
 
     projection = Projection(
         dataset_id=dataset_id,
@@ -128,6 +131,8 @@ def project_refit(session: Session, payload: dict) -> dict:
     )
     session.add(projection)
     session.flush()
+    if reducer is not None:
+        projection.model_ref = _store_umap_model(reducer, dataset_id, projection.id)
 
     drift = {"fitted_units": len(unit_ids)}
     if promoted is not None:
@@ -148,15 +153,23 @@ def project_refit(session: Session, payload: dict) -> dict:
             R, t, residual = _procrustes_align(new_xy, old_xy)
             coords = (np.asarray(coords, dtype=float) @ R + t).tolist()
             # The persisted model must produce ALIGNED coordinates for
-            # future transforms: fold R/t into the PCA components/mean.
-            comps = np.asarray(model_blob["components"], dtype=float)
-            model_blob = {
-                "method": "pca",
-                "mean": model_blob["mean"],
-                "components": (R.T @ comps).tolist(),
-                "offset": t.tolist(),
-            }
-            projection.model_blob = model_blob
+            # future transforms: PCA folds R/t into its components/mean;
+            # a UMAP model cannot be rewritten, so the transform path
+            # applies params["align"] after reducer.transform.
+            if method == "pca":
+                comps = np.asarray(model_blob["components"], dtype=float)
+                model_blob = {
+                    "method": "pca",
+                    "mean": model_blob["mean"],
+                    "components": (R.T @ comps).tolist(),
+                    "offset": t.tolist(),
+                }
+                projection.model_blob = model_blob
+            else:
+                projection.params = {
+                    **(projection.params or {}),
+                    "align": {"R": R.tolist(), "t": t.tolist()},
+                }
             drift.update(
                 shared_units=len(shared),
                 mean_displacement=residual,
@@ -309,13 +322,27 @@ def maybe_enqueue_drift_refit(
         force=True,
     )
     # D23: re-harmonization / topic rebuild bundles with generation
-    # refits — the producer follows the dataset's topic_mode.
-    topic_mode = (settings or {}).get("topic_mode") or os.getenv(
-        "TOPIC_MODE", "bottom_up"
+    # refits — EVERY selected producer rebuilds (the same precedence as the
+    # batch scheduler, ``resolve_topic_modes``: dataset > AI Settings > env
+    # > top-down). It used to read the single ``topic_mode`` key and run one
+    # producer, so a dataset with both selected lost one on every refit.
+    from shared.ingest.engine import TOPIC_BUILD_KIND, resolve_topic_modes
+
+    for producer in resolve_topic_modes(settings):
+        _enqueue_topic_rebuild(
+            session, dataset_id, space_id, settings, next_gen, refit.id,
+            TOPIC_BUILD_KIND[producer],
+        )
+    logger.info(
+        f"dataset {dataset_id}: drift trigger fired "
+        f"({post_fit_fraction:.0%} of items post-fit) — refit gen {next_gen} "
+        f"enqueued (auto_promote={auto_promote})"
     )
-    topic_kind = (
-        "topics_top_down" if topic_mode == "top_down" else "topics_rebuild"
-    )
+    return refit.id
+
+
+def _enqueue_topic_rebuild(session, dataset_id, space_id, settings, next_gen, refit_id, topic_kind):
+    """One producer's full rebuild, chained on the refit (D23)."""
     enqueue(
         session,
         topic_kind,
@@ -329,13 +356,7 @@ def maybe_enqueue_drift_refit(
             "dataset_id": dataset_id, "kind": topic_kind,
             "generation": next_gen,
         },
-        depends_on=[refit.id],
+        depends_on=[refit_id],
         weight_class="cpu",
         force=True,
     )
-    logger.info(
-        f"dataset {dataset_id}: drift trigger fired "
-        f"({post_fit_fraction:.0%} of items post-fit) — refit gen {next_gen} "
-        f"enqueued (auto_promote={auto_promote})"
-    )
-    return refit.id

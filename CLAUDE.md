@@ -190,7 +190,28 @@ behavior:
   `/cluster-labels?reducer_id=`); synthetic ideas are embedded in the
   frozen space and placed with the promoted projection. The v2 topic
   producer follows the legacy precedence (dataset > AI Settings >
-  `TOPIC_MODE` > top-down; `resolve_topic_modes`). Tests:
+  `TOPIC_MODE` > top-down; `resolve_topic_modes`), and a refit rebuilds
+  EVERY selected producer. **The v2 top-down producer has legacy parity**
+  (ADR-072 "D9 revised"): the dataset's clustering knobs
+  (`clustering_methods`, `hdbscan_*`, `kmeans_k`, `topdown_*`) resolve
+  dataset > AI Settings > defaults (`resolve_topdown_settings`); HDBSCAN
+  clusters the promoted layout when it is UMAP, else a mid-dim PCA
+  (`topdown_cluster_space`), noise joins its nearest cluster, and the
+  recursive sub-clustering persists as `topic_node` levels with the
+  COARSEST layer at the highest `level` and complete membership on every
+  node — `serving_v2` colours and lists `/topics` by that layer
+  (`_label_level`) and serves the finer layers as `/cluster-labels`
+  hierarchy levels; labels come from the nearest-centroid sample with
+  body leads (never the title chunk), boilerplate-stripped titles
+  (`title_boilerplate`), the dataset description, the taken labels, and a
+  re-prompt before any `unique_label` suffix. A new v2 layout is UMAP
+  where umap-learn is installed unless `projection_method` pins PCA
+  (`resolve_projection_method`); UMAP refits keep their Procrustes
+  alignment in `params["align"]`. The Settings panel offers the Labelling
+  Method toggle only when both producers have labels
+  (`Settings/labellingToggle.ts`). Tests:
+  `tests/test_topics_top_down_parity.py`,
+  `tests/test_topics_quality_regression.py`,
   `tests/test_default_engine.py`, `tests/test_default_engine_doors.py`,
   `tests/test_v2_viewer_parity.py`, `tests/test_topic_mode_resolution.py`.
 - **Media embedding lane (ADR-080)**: the embed step embeds the image

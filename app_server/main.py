@@ -2382,6 +2382,9 @@ def reprocess_dataset(
                     "dataset_id": dataset.id,
                     "dataset_status": "updating",
                     "dataset_settings": dataset.settings or {},
+                    # Reprocess regenerates the analysis plane too: a new
+                    # promoted layout and every selected producer's labels.
+                    "rebuild_analysis": True,
                 },
                 key_inputs={"dataset_id": dataset.id, "kind": "reingest"},
                 force=True,
@@ -2392,73 +2395,32 @@ def reprocess_dataset(
             }
 
         # No retained batches (pre-retention dataset, or retention failed at
-        # upload time): fall back to refitting the layout from the stored
-        # embeddings as a new promoted generation.
-        from sqlalchemy import func as sa_func
-
-        from shared.database.v2.models import Projection as V2Projection
+        # upload time): rebuild the analysis plane from the stored
+        # embeddings — a new promoted layout generation and every selected
+        # producer's labels — and let finalize wait for it.
+        from shared.ingest.engine import schedule_analysis_rebuild
 
         space = ensure_primary_space(
             session, dataset.id, dataset.settings or {}, heal_unfrozen=True
         )
-        gen = (
-            session.query(sa_func.max(V2Projection.generation))
-            .filter(
-                V2Projection.dataset_id == dataset.id,
-                V2Projection.unit_type == "item",
-            )
-            .scalar()
-            or 0
-        ) + 1
-        method = (dataset.settings or {}).get("projection_method") or "pca"
         dataset_table.update_record(session, dataset, status="updating")
         session.commit()
-        fit_job = enqueue_job(
-            session,
-            "project_fit",
-            dataset_id=dataset.id,
-            payload={
-                "dataset_id": dataset.id,
-                "space_id": space.id,
-                "unit_type": "item",
-                "method": method,
-                "params": {},
-                "generation": gen,
-                "promote": True,
-            },
-            key_inputs={
-                "dataset_id": dataset.id,
-                "space_id": space.id,
-                "unit_type": "item",
-                "generation": gen,
-            },
-            weight_class="cpu",
-            force=True,
-        )
-        # A failed earlier topic build left no ready set: rebuild it on the
-        # new layout, and let finalize wait for it.
-        from shared.ingest.engine import schedule_missing_topic_sets
-
-        topic_jobs = schedule_missing_topic_sets(
-            session,
-            dataset.id,
-            space.id,
-            dataset.settings or {},
-            depends_on=[fit_job.id],
-            batch_label=f"refit-gen{gen}",
+        label = f"reprocess-{int(time.time())}"
+        analysis_jobs = schedule_analysis_rebuild(
+            session, dataset.id, space.id, dataset.settings or {}, [], label
         )
         enqueue_job(
             session,
             "finalize_ingest",
             dataset_id=dataset.id,
-            payload={"dataset_id": dataset.id, "batch": f"refit-gen{gen}"},
-            key_inputs={"dataset_id": dataset.id, "batch": f"refit-gen{gen}"},
-            depends_on=[fit_job.id] + topic_jobs,
+            payload={"dataset_id": dataset.id, "batch": label},
+            key_inputs={"dataset_id": dataset.id, "batch": label},
+            depends_on=analysis_jobs,
             force=True,
         )
         return {
             "status": "ok",
-            "message": f"Dataset {id} projection refit enqueued (v2 engine, generation {gen})",
+            "message": f"Dataset {id} analysis rebuild enqueued (v2 engine)",
         }
 
     # Set status to pending so processing server picks it up
@@ -7509,6 +7471,8 @@ def update_system_settings_endpoint(
         "cluster_selection_method",
         "topdown_sample_size", "topdown_hierarchy_depth",
         "topdown_min_subcluster_size",
+        # v2 analysis plane (ADR-072 parity)
+        "topdown_cluster_space", "projection_method",
         # ADR-064: frontmatter-based article dating
         "date_frontmatter_key",
         # Latent manipulation / concept seeding

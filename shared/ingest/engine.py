@@ -608,6 +608,75 @@ def schedule_missing_topic_sets(
     return jobs
 
 
+def schedule_analysis_rebuild(
+    session: Session,
+    dataset_id: int,
+    space_id: int,
+    dataset_settings: Optional[dict],
+    depends_on: List[int],
+    batch_label: str,
+) -> List[int]:
+    """The analysis plane from scratch, gated on ``depends_on``: a refit of
+    the layout as a new PROMOTED generation (method through
+    ``resolve_projection_method`` — the dataset's / deployment's choice,
+    else UMAP where installed — Procrustes-aligned to the current frame so
+    the map keeps its orientation), then a full build of every selected
+    topic producer on it. The owner's Reprocess, and the recovery path for
+    a dataset whose labels came out of the pre-parity producer. Returns the
+    job ids (finalize should wait on all of them)."""
+    from sqlalchemy import func as _func
+
+    from shared.analysis.projection import resolve_projection_method
+    from shared.database.v2.models import Projection as _Projection
+
+    settings = dataset_settings or {}
+    next_gen = (
+        session.query(_func.max(_Projection.generation))
+        .filter(_Projection.dataset_id == dataset_id, _Projection.unit_type == "item")
+        .scalar()
+        or 0
+    ) + 1
+    method = resolve_projection_method(settings)
+    refit = enqueue(
+        session,
+        "project_refit",
+        dataset_id=dataset_id,
+        payload={
+            "dataset_id": dataset_id,
+            "space_id": space_id,
+            "generation": next_gen,
+            "method": method,
+            "auto_promote": True,
+        },
+        key_inputs={
+            "dataset_id": dataset_id, "space_id": space_id,
+            "kind": "refit", "generation": next_gen, "batch": batch_label,
+        },
+        depends_on=list(depends_on),
+        weight_class="cpu",
+        force=True,
+    )
+    jobs = [refit.id]
+    for producer in resolve_topic_modes(settings):
+        kind = TOPIC_BUILD_KIND[producer]
+        job = enqueue(
+            session,
+            kind,
+            dataset_id=dataset_id,
+            payload={"dataset_id": dataset_id, "space_id": space_id, "settings": settings},
+            key_inputs={"dataset_id": dataset_id, "kind": kind, "batch": batch_label, "rebuild": next_gen},
+            depends_on=[refit.id],
+            weight_class="cpu",
+            force=True,
+        )
+        jobs.append(job.id)
+    logger.info(
+        f"dataset {dataset_id}: analysis rebuild — {method} layout generation {next_gen} "
+        f"+ {', '.join(resolve_topic_modes(settings))} topics ({batch_label})"
+    )
+    return jobs
+
+
 def schedule_batch_followups(
     session: Session,
     dataset_id: int,
@@ -616,6 +685,7 @@ def schedule_batch_followups(
     batch_label: str,
     dataset_status: Optional[str] = None,
     dataset_settings: Optional[dict] = None,
+    rebuild_analysis: bool = False,
 ) -> List[int]:
     """Reconciliation-based post-batch scheduling (shared by live sync and
     re-ingest): projection + finalize gate on this batch's jobs UNION the
@@ -625,7 +695,13 @@ def schedule_batch_followups(
 
     ``dataset_status``: the legacy status at call time; finalize (which
     flips it to complete) is enqueued only when it isn't already
-    'complete'."""
+    'complete'.
+
+    ``rebuild_analysis`` (a manual /reprocess): instead of the incremental
+    legs, a NEW promoted layout generation (``schedule_analysis_rebuild``)
+    and a full build of EVERY selected topic producer, whatever the batch
+    changed — a replay of unchanged content used to touch nothing, so an
+    owner had no way to regenerate labels or move a PCA map to UMAP."""
     from shared.database.v2.models import Job as V2Job
 
     active_item_jobs = [
@@ -652,56 +728,27 @@ def schedule_batch_followups(
         )
 
     followups: List[int] = []
-    if need_projection:
-        project_job = enqueue_projection_for_batch(
-            session, dataset_id, space_id, result, depends_on=deps
-        )
-        followups.append(project_job.id)
-
-    # Topics (Phase 5): the dataset's topic_mode selects the producer.
-    # Bottom-up runs incrementally per batch (§7.4); top-down builds once
-    # per fitted layout (its per-batch nearest-centroid assignment lands
-    # with the streaming-assign work). Gated on the item DAG + projection
-    # so extraction sees chunks and anchoring sees points.
-    topic_modes = resolve_topic_modes(dataset_settings)
     touched = result.touched()
-    scheduled_producers: set = set()
-    if "bottom_up" in topic_modes and (touched or result.retracted):
-        import hashlib as _hashlib
-        import json as _json
-
-        digest = _hashlib.sha256(
-            _json.dumps(
-                [sorted(touched), sorted(result.retracted)],
-                separators=(",", ":"),
-            ).encode()
-        ).hexdigest()
-        topics_job = enqueue(
-            session,
-            "topics_update",
-            dataset_id=dataset_id,
-            payload={
-                "dataset_id": dataset_id,
-                "space_id": space_id,
-                "item_ids": touched,
-                "retracted_ids": result.retracted,
-            },
-            key_inputs={
-                "dataset_id": dataset_id, "kind": "topics_update",
-                "changes": digest,
-            },
-            depends_on=deps + followups,
-            force=True,
+    if rebuild_analysis:
+        followups = schedule_analysis_rebuild(
+            session, dataset_id, space_id, dataset_settings, deps, batch_label
         )
-        followups.append(topics_job.id)
-        scheduled_producers.add("bottom_up")  # topics_update creates the set
-    if "top_down" in topic_modes and (touched or result.retracted):
-        has_ready = _has_ready_topic_set(session, dataset_id, "top_down")
-        if has_ready:
-            # Streaming assign: later batches join the nearest existing
-            # cluster (and retracted items leave theirs) instead of waiting
-            # for the next full rebuild — so appended / synced / pushed
-            # points are coloured and counted like the rest of the map.
+    else:
+        if need_projection:
+            project_job = enqueue_projection_for_batch(
+                session, dataset_id, space_id, result, depends_on=deps,
+                dataset_settings=dataset_settings,
+            )
+            followups.append(project_job.id)
+
+        # Topics (Phase 5): the dataset's topic_mode selects the producer.
+        # Bottom-up runs incrementally per batch (§7.4); top-down builds once
+        # per fitted layout (its per-batch nearest-centroid assignment lands
+        # with the streaming-assign work). Gated on the item DAG + projection
+        # so extraction sees chunks and anchoring sees points.
+        topic_modes = resolve_topic_modes(dataset_settings)
+        scheduled_producers: set = set()
+        if "bottom_up" in topic_modes and (touched or result.retracted):
             import hashlib as _hashlib
             import json as _json
 
@@ -711,9 +758,9 @@ def schedule_batch_followups(
                     separators=(",", ":"),
                 ).encode()
             ).hexdigest()
-            assign_job = enqueue(
+            topics_job = enqueue(
                 session,
-                "topics_assign",
+                "topics_update",
                 dataset_id=dataset_id,
                 payload={
                     "dataset_id": dataset_id,
@@ -722,28 +769,63 @@ def schedule_batch_followups(
                     "retracted_ids": result.retracted,
                 },
                 key_inputs={
-                    "dataset_id": dataset_id, "kind": "topics_assign",
+                    "dataset_id": dataset_id, "kind": "topics_update",
                     "changes": digest,
                 },
                 depends_on=deps + followups,
                 force=True,
             )
-            followups.append(assign_job.id)
-            scheduled_producers.add("top_down")
-    # Producers the batch gave no work to but that have no ready set (a
-    # failed earlier build, replayed unchanged content): full build now,
-    # gated like the rest, so the dataset never completes without topics.
-    followups.extend(
-        schedule_missing_topic_sets(
-            session,
-            dataset_id,
-            space_id,
-            dataset_settings,
-            depends_on=deps + followups,
-            batch_label=batch_label,
-            producers=[m for m in topic_modes if m not in scheduled_producers],
+            followups.append(topics_job.id)
+            scheduled_producers.add("bottom_up")  # topics_update creates the set
+        if "top_down" in topic_modes and (touched or result.retracted):
+            has_ready = _has_ready_topic_set(session, dataset_id, "top_down")
+            if has_ready:
+                # Streaming assign: later batches join the nearest existing
+                # cluster (and retracted items leave theirs) instead of waiting
+                # for the next full rebuild — so appended / synced / pushed
+                # points are coloured and counted like the rest of the map.
+                import hashlib as _hashlib
+                import json as _json
+
+                digest = _hashlib.sha256(
+                    _json.dumps(
+                        [sorted(touched), sorted(result.retracted)],
+                        separators=(",", ":"),
+                    ).encode()
+                ).hexdigest()
+                assign_job = enqueue(
+                    session,
+                    "topics_assign",
+                    dataset_id=dataset_id,
+                    payload={
+                        "dataset_id": dataset_id,
+                        "space_id": space_id,
+                        "item_ids": touched,
+                        "retracted_ids": result.retracted,
+                    },
+                    key_inputs={
+                        "dataset_id": dataset_id, "kind": "topics_assign",
+                        "changes": digest,
+                    },
+                    depends_on=deps + followups,
+                    force=True,
+                )
+                followups.append(assign_job.id)
+                scheduled_producers.add("top_down")
+        # Producers the batch gave no work to but that have no ready set (a
+        # failed earlier build, replayed unchanged content): full build now,
+        # gated like the rest, so the dataset never completes without topics.
+        followups.extend(
+            schedule_missing_topic_sets(
+                session,
+                dataset_id,
+                space_id,
+                dataset_settings,
+                depends_on=deps + followups,
+                batch_label=batch_label,
+                producers=[m for m in topic_modes if m not in scheduled_producers],
+            )
         )
-    )
 
     # Thumbnails / atlases for items that carry image chunks (phase E):
     # one cheap job per batch that touched items; a no-op for text-only

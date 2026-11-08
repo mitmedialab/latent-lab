@@ -43,6 +43,55 @@ from shared.jobs import enqueue, step
 logger = logging.getLogger(__name__)
 
 DEFAULT_METHOD = "pca"
+# The layout the engine fits when nothing pins one: UMAP where umap-learn
+# is installed (every Docker image and the desktop app ship it), else
+# PCA. ``LATENTLAB_PROJECTION_METHOD`` overrides the auto choice.
+QUALITY_METHOD = "umap"
+# The legacy reducer (processing_server/utils/reducer.py): cosine metric,
+# UMAP's own n_neighbors / min_dist defaults, fixed seed.
+UMAP_DEFAULT_PARAMS = {"metric": "cosine", "n_neighbors": 15, "min_dist": 0.1, "random_state": 42}
+
+
+def umap_available() -> bool:
+    """Whether umap-learn can be imported here (a worker's answer, not the
+    app server's: workers run the fit)."""
+    import importlib.util
+
+    return importlib.util.find_spec("umap") is not None
+
+
+def resolve_projection_method(dataset_settings=None, *, available=None) -> str:
+    """Which 2D method a NEW fit for this dataset uses, by the same tiers as
+    every other analysis knob: the dataset's ``projection_method``, then the
+    admin AI Settings', then ``LATENTLAB_PROJECTION_METHOD``, then UMAP when
+    umap-learn is importable, else PCA. ADR-072 shipped PCA as the
+    dependency-light default "this phase" and named UMAP the quality
+    default to come; this is that default. ``available`` (tests) stands in
+    for the import probe."""
+    import os
+
+    settings = dataset_settings or {}
+    chosen = settings.get("projection_method")
+    if not chosen:
+        try:
+            from shared.ai_client.settings import get_system_settings
+
+            chosen = (get_system_settings() or {}).get("projection_method")
+        except Exception as exc:  # no DB / stubbed settings
+            logger.debug(f"projection method: AI Settings unavailable ({exc})")
+            chosen = None
+    if not chosen:
+        chosen = os.getenv("LATENTLAB_PROJECTION_METHOD") or None
+    if chosen:
+        chosen = str(chosen).lower()
+        if chosen in ("pca", "umap"):
+            if chosen == "umap" and not (umap_available() if available is None else available):
+                logger.warning("projection method umap requested but umap-learn is not installed; using pca")
+                return DEFAULT_METHOD
+            return chosen
+        logger.warning(f"unknown projection_method {chosen!r}; using the auto choice")
+    has_umap = umap_available() if available is None else available
+    return QUALITY_METHOD if has_umap else DEFAULT_METHOD
 
 # Advisory-lock class for fit serialization ('v2fi'); pairs with dataset_id.
 _FIT_LOCK_CLASS = 0x76326669
@@ -101,15 +150,33 @@ def _pca_transform(model_blob: dict, vectors: List[List[float]]) -> List[List[fl
 def _umap_fit_transform(vectors, params):
     import umap  # lazy: optional in dev/test environments
 
+    params = {**UMAP_DEFAULT_PARAMS, **(params or {})}
+    # n_neighbors must be below the point count or UMAP raises.
+    n_neighbors = max(2, min(int(params["n_neighbors"]), len(vectors) - 1))
     reducer = umap.UMAP(
         n_components=2,
-        metric=params.get("metric", "cosine"),
-        n_neighbors=int(params.get("n_neighbors", 15)),
-        min_dist=float(params.get("min_dist", 0.1)),
-        random_state=params.get("random_state", 42),
+        metric=params["metric"],
+        n_neighbors=n_neighbors,
+        min_dist=float(params["min_dist"]),
+        random_state=params["random_state"],
     )
     coords = reducer.fit_transform(vectors)
     return reducer, [[float(x), float(y)] for x, y in coords]
+
+
+def _apply_alignment(projection, coords):
+    """A refit's Procrustes alignment (``params["align"]``: 2×2 ``R`` and
+    ``t``) applied to freshly transformed coordinates, so points placed
+    later land in the promoted generation's frame. PCA folds the
+    alignment into its components instead and carries no ``align``."""
+    align = (projection.params or {}).get("align")
+    if not align:
+        return coords
+    import numpy as np
+
+    R = np.asarray(align["R"], dtype=float)
+    t = np.asarray(align["t"], dtype=float)
+    return (np.asarray(coords, dtype=float) @ R + t).tolist()
 
 
 def _store_umap_model(reducer, dataset_id: int, projection_id: int) -> str:
@@ -354,9 +421,10 @@ def project_transform(session: Session, payload: dict) -> dict:
                 coords = _pca_transform(projection.model_blob, vectors)
             elif projection.method == "umap":
                 reducer = _load_umap_model(projection.model_ref)
-                coords = [
-                    [float(x), float(y)] for x, y in reducer.transform(vectors)
-                ]
+                coords = _apply_alignment(
+                    projection,
+                    [[float(x), float(y)] for x, y in reducer.transform(vectors)],
+                )
             else:
                 raise RuntimeError(
                     f"unknown projection method {projection.method!r}"
@@ -397,15 +465,20 @@ def enqueue_projection_for_batch(
     dataset_id: int,
     space_id: int,
     batch_result,
-    method: str = DEFAULT_METHOD,
+    method: Optional[str] = None,
     params: Optional[dict] = None,
     depends_on: Optional[List[int]] = None,
+    dataset_settings: Optional[dict] = None,
 ):
     """After a batch's embed DAG: fit if no promoted projection exists yet,
     else incremental transform of the touched items (+ retraction cleanup).
+    ``method`` None resolves through ``resolve_projection_method`` (the
+    dataset's / deployment's choice, else UMAP where installed).
     Returns the enqueued Job."""
     promoted = get_promoted_projection(session, dataset_id, "item")
     if promoted is None:
+        if method is None:
+            method = resolve_projection_method(dataset_settings)
         fit = enqueue(
             session,
             "project_fit",

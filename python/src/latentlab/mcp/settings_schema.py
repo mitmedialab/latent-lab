@@ -163,6 +163,14 @@ class PipelineSettings(BaseModel):
     kmeans_k: Optional[str] = None  # "auto" or an integer-as-string
     topdown_hierarchy_depth: Optional[int] = Field(default=None, ge=1, le=10)
     topdown_min_subcluster_size: Optional[int] = Field(default=None, ge=2, le=1000)
+    # v2 engine (ADR-072 parity): where the top-down producer clusters —
+    # the promoted 2D layout (what the viewer sees; the legacy stage's
+    # HDBSCAN-on-UMAP), a mid-dimensional PCA of the item vectors, or
+    # "auto" (layout when it is UMAP, else mid-dim).
+    topdown_cluster_space: Optional[Literal["auto", "layout", "mid_dim"]] = None
+    # v2 engine: the 2D layout method a NEW fit uses. Unset = UMAP where
+    # umap-learn is installed (the quality default), else PCA.
+    projection_method: Optional[Literal["pca", "umap"]] = None
 
     # ---- Concept seeding (LLM-pre-labeled clusters) ---------------
     concept_seeding_enabled: Optional[bool] = None
