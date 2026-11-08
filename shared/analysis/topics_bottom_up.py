@@ -55,6 +55,8 @@ from shared.database.v2.models import (
 from shared.events import append_event
 from shared.jobs import step
 
+from .versions import stamp_topic_params
+
 logger = logging.getLogger(__name__)
 
 # Extraction posture (D16/D17): full token-budgeted representation, 1–5
@@ -614,6 +616,7 @@ def _ensure_set(session: Session, dataset_id: int) -> TopicSet:
             producer="bottom_up",
             generation=(prior.generation + 1) if prior else 1,
             state="ready",
+            params=stamp_topic_params({"method": "extraction"}),
         )
         session.add(topic_set)
         session.commit()
@@ -690,6 +693,7 @@ def topics_rebuild(session: Session, payload: dict) -> dict:
         generation=generation,
         state="building",
         projection_id=payload.get("projection_id"),
+        params=stamp_topic_params({"method": "extraction"}),
     )
     session.add(topic_set)
     session.commit()

@@ -62,6 +62,7 @@ from shared.jobs import step
 
 from .topic_labels import unique_label
 from .topic_sets import abandon_topic_set
+from .versions import stamp_topic_params
 
 logger = logging.getLogger(__name__)
 
@@ -949,7 +950,9 @@ def topics_top_down(session: Session, payload: dict) -> dict:
         generation=(prior.generation + 1) if prior else 1,
         state="building",
         projection_id=payload.get("projection_id") or (projection.id if projection else None),
-        params=info,
+        # Stamped with the producer version so an audit never has to infer
+        # the producer from the shape of ``params`` (shared/analysis/versions).
+        params=stamp_topic_params(info),
     )
     session.add(topic_set)
     # Committed up front so a failed build leaves a 'failed' set carrying

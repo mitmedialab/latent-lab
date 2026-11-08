@@ -579,6 +579,9 @@ def test_refit_aligns_frame_and_promotion_applies_retention(
         )
         gen1_id = gen1.id
         assert (gen1.params or {}).get("fitted_units") == 4
+        from shared.analysis.versions import LAYOUT_VERSION
+
+        assert gen1.params.get("layout_version") == LAYOUT_VERSION
         before = {
             p.unit_id: (p.x, p.y)
             for p in s.query(ProjectionPoint).filter(

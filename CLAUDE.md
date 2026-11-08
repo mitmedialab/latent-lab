@@ -318,6 +318,39 @@ behavior:
   `serving_v2.get_progress` says `Complete, but no … topics were built
   (<root failure>)` with a `warnings` list when that still happens.
   Tests: `tests/test_topic_labels.py`, `tests/test_topics_recovery.py`.
+  **Refreshing the analysis plane.** Every topic set and item layout is
+  stamped (`shared/analysis/versions.py`: `params.producer_version` on
+  `topic_set`, `params.layout_version` on `projection`; an unstamped row
+  is implicitly version 1, the placeholder era), so an existing v2 dataset
+  can be brought to the current fidelity WITHOUT re-embedding.
+  `shared/analysis/audit.py` (`audit_dataset`, pure `classify` over
+  collected facts) says per dataset what the promoted layout and each
+  producer's latest ready set were built with and why they are stale —
+  `current` / `stale_layout` (PCA promoted while umap-learn is installed
+  and `projection_method` is not pinned) / `stale_topics` (placeholder
+  `kmeans_mid_dim` or an older / missing `producer_version`) /
+  `missing_producer` (a producer `resolve_topic_modes` selects with no
+  `ready` set) / `busy` / `blocked` (bottom-up selected, frozen space's
+  provider key unconfigured) / `legacy` — with an estimated chat-call
+  count (top-down ≈ nodes × 1.5; bottom-up = items without a cached
+  extraction + 10). `make audit-analysis [ids=…] [public=1] [json=1]`
+  runs it in the processing-server container (where the workers live, so
+  the umap-learn answer is the worker's); `make refresh-analysis ids=…|
+  public=1|all=1 [producers=top_down,bottom_up] [dry_run=0] [include_live=1]
+  [force=1] [inline=1]` (`shared/analysis/refresh.py`) rebuilds each
+  stale dataset ONE AT A TIME through the `/reprocess` no-raw-batches
+  branch — pin `settings.topic_methods` (through `PipelineSettings`,
+  clearing `topic_mode`), status `updating`, `schedule_analysis_rebuild`
+  + a `finalize_ingest` depending on it, then poll the job table until
+  the dataset drains — dry run by default, resumable (a current dataset
+  is skipped unless `force`), never touching `chunk_embedding` /
+  `item_embedding`; live sources (git / push / gdrive / folder) are
+  skipped unless `include_live=1`. The processing server logs one INFO
+  line at boot counting stale v2 datasets and naming `make
+  audit-analysis`; nothing is refreshed automatically. Tests:
+  `tests/test_analysis_audit.py` (pure), `tests/test_analysis_refresh.py`
+  (pgvector Postgres: placeholder → current end to end, embeddings
+  byte-identical, second run a no-op).
 - **Delete-while-processing**: the homescreen tile's delete button renders
   in every status (busy tiles get a stop-and-delete confirm; 'deleting'
   tiles go unclickable). `DELETE /dataset/{id}` marks 'deleting' first, and

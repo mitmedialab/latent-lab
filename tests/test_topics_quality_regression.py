@@ -484,5 +484,11 @@ def test_reprocess_rebuilds_layout_and_every_selected_producer(S, world, fake_ch
             by_producer.setdefault(ts.producer, []).append((ts.generation, ts.state))
         assert by_producer["top_down"] == [(1, "retired"), (2, "ready")]
         assert by_producer["bottom_up"] == [(1, "ready")]
+        # Both producers and the refit stamp their versions
+        # (shared/analysis/versions): the audit classifies on these.
+        from shared.analysis.versions import LAYOUT_VERSION, TOPIC_PRODUCER_VERSION
+
+        assert all((ts.params or {}).get("producer_version") == TOPIC_PRODUCER_VERSION for ts in sets)
+        assert projections[1].params.get("layout_version") == LAYOUT_VERSION
         # The dataset completed only after the rebuild.
         assert world["status_calls"][-1] == (world["dataset_id"], "complete") if world.get("status_calls") else True

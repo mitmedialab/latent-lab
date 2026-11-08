@@ -40,6 +40,8 @@ from shared.database.v2.models import (
 from shared.events import append_event
 from shared.jobs import enqueue, step
 
+from .versions import stamp_layout_params
+
 logger = logging.getLogger(__name__)
 
 DEFAULT_METHOD = "pca"
@@ -297,7 +299,7 @@ def project_fit(session: Session, payload: dict) -> dict:
         method=method,
         # fitted_units feeds the stream drift trigger (spec §5.2): the
         # fraction of items placed AFTER this fit is compared against it.
-        params={**(params or {}), "fitted_units": len(unit_ids)},
+        params=stamp_layout_params({**(params or {}), "fitted_units": len(unit_ids)}),
         generation=generation,
         state="building",
     )

@@ -206,6 +206,40 @@ both producers, the unchanged-replay rescheduling and its idempotence, a
 fail-then-recover run through the real queue, tree-label uniqueness, the
 progress warning).
 
+## Implementation status
+
+- Landed: the schema, both producers, the depth tree, generational
+  refits with promotion / retention, the serving layer, the post-review
+  recovery hardening, the parity top-down producer ("D9 revised") and
+  UMAP-by-default layouts.
+- **Version stamps and the refresh path** (follow-up to the parity work).
+  The first v2 datasets were built by the placeholder top-down producer
+  (k-means in mid-dim, `params = {"method": "kmeans_mid_dim", …}`, labels
+  from the first eight members, no hierarchy) on PCA layouts; nothing on
+  those rows said so except the shape of `params`. Every producer now
+  stamps what it wrote: `topic_set.params.producer_version`
+  (`shared/analysis/versions.TOPIC_PRODUCER_VERSION`, 2; the placeholder
+  is implicitly 1) and `projection.params.layout_version`
+  (`LAYOUT_VERSION`, 2; unstamped PCA layouts are implicitly 1). Bump a
+  constant when a producer's OUTPUT changes in a way existing datasets
+  should be rebuilt for.
+  `shared/analysis/audit.py` classifies each v2 dataset from those stamps
+  and the resolvers (`current`, `stale_layout`, `stale_topics`,
+  `missing_producer`, `busy`, `blocked`, `legacy`) with the reasons and
+  an estimated chat-call count; `shared/analysis/refresh.py` rebuilds the
+  stale ones from the stored vectors through `schedule_analysis_rebuild`
+  — the same path as the owner's `/reprocess` without retained batches —
+  one dataset at a time, dry run by default, resumable, embeddings never
+  touched. Operator entry points: `make audit-analysis`,
+  `make refresh-analysis` (runbook §6.4a). The processing server logs one
+  boot-time INFO line counting stale datasets; no automatic refresh.
+  Live-source datasets are skipped unless asked: their watcher keeps
+  syncing, and a batch landing mid-rebuild is placed by the next sync's
+  transform rather than by the refit.
+- Not yet: user-topic CRUD endpoints (`producer='user'` is schema-ready,
+  `protected` honored by harmonization); the D19 cross-dataset
+  concepts/topics track.
+
 ## Consequences
 
 - The three-store topic split (topic/reduced_topic, cluster_label,

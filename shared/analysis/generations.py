@@ -35,6 +35,7 @@ from shared.database.v2.models import (
 from shared.events import append_event
 from shared.jobs import enqueue, step
 
+from .versions import stamp_layout_params
 from .projection import (
     DEFAULT_METHOD,
     _active_item_vectors,
@@ -124,7 +125,7 @@ def project_refit(session: Session, payload: dict) -> dict:
         space_id=space_id,
         unit_type="item",
         method=method,
-        params={"fitted_units": len(unit_ids)},
+        params=stamp_layout_params({"fitted_units": len(unit_ids)}),
         generation=generation,
         state="building",
         model_blob=model_blob,
