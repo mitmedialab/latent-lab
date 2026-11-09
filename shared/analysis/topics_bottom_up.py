@@ -64,6 +64,8 @@ logger = logging.getLogger(__name__)
 EXTRACTION_CHAR_BUDGET = int(6_000)  # ≈1.5k tokens
 TAU_BLOCK = 0.80  # H2 cosine blocking threshold
 LEXICAL_JACCARD = 0.5
+EXTRACTION_COMMIT_EVERY = 25  # items extracted between commits
+BLOCK_ROWS = 256  # rows per similarity product in H2 blocking
 
 _EXTRACT_PROMPT = """Extract 1-5 short topics (soft target: 3) from this \
 document. Each topic is at most 4 words, lowercase. Preserve punctuation \
@@ -231,6 +233,7 @@ def ensure_extractions(
             ItemTopicExtraction.item_id.in_([i.id for i in items])
         )
     }
+    pending = 0
     for item in items:
         row = cached.get(item.id)
         if row is not None and row.content_hash == item.content_hash:
@@ -248,6 +251,12 @@ def ensure_extractions(
             row.topics = topics
             row.extracted_at = datetime.datetime.now(datetime.timezone.utc)
         out[item.id] = topics
+        pending += 1
+        if pending >= EXTRACTION_COMMIT_EVERY:
+            # One chat call per item: a build that dies at item 7,000 must
+            # not lose the 6,999 extractions it already paid for.
+            _commit_keep_loaded(session)
+            pending = 0
     session.commit()
     return out
 
@@ -284,6 +293,123 @@ def _lexical_near(a: str, b: str) -> bool:
     if not wa or not wb:
         return False
     return len(wa & wb) / len(wa | wb) >= LEXICAL_JACCARD
+
+
+def _commit_keep_loaded(session: Session) -> None:
+    """Commit WITHOUT expiring the rows this build still holds.
+
+    Ends the transaction, which hands the connection back to the pool: a
+    connection left idle inside a transaction for longer than
+    ``DB_IDLE_IN_TX_TIMEOUT_MS`` (10 min) is closed by Postgres, and the
+    next statement then dies with pg8000's "network error". Any stretch of
+    this build that computes or calls a provider for minutes must start
+    from here. The default expire-on-commit would turn every later
+    attribute read into its own SELECT."""
+    previous = getattr(session, "expire_on_commit", True)
+    try:
+        session.expire_on_commit = False
+    except Exception:  # a stub session in a unit test
+        pass
+    try:
+        session.commit()
+    finally:
+        try:
+            session.expire_on_commit = previous
+        except Exception:
+            pass
+
+
+def _unit_rows(vectors):
+    """Row-normalised float matrix; an all-zero row stays zero, so its
+    cosine with anything is 0.0 exactly like ``_cosine``."""
+    import numpy as np
+
+    X = np.asarray(vectors, dtype=np.float64)
+    if X.ndim != 2:
+        X = X.reshape(len(vectors), -1)
+    norms = np.linalg.norm(X, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    return X / norms
+
+
+def _lexical_keys(texts: Sequence[str]):
+    norms = [_norm(t) for t in texts]
+    return norms, [frozenset(n.split()) for n in norms]
+
+
+def _lexical_near_keys(na: str, wa, nb: str, wb) -> bool:
+    """``_lexical_near`` over pre-normalised keys."""
+    if na in nb or nb in na:
+        return True
+    if not wa or not wb:
+        return False
+    shared = len(wa & wb)
+    return shared > 0 and shared / len(wa | wb) >= LEXICAL_JACCARD
+
+
+def blocking_pairs(
+    reps: Sequence[str], vectors, initiates: Sequence[bool]
+) -> List[Tuple[int, int]]:
+    """H2 blocking between new forms: every ``(i, j)``, ``i < j``, whose
+    cosine is at least ``TAU_BLOCK`` or whose texts are lexically near,
+    AND where at least one of the two may initiate a group (long-tail
+    protection). Same pairs as the all-pairs ``_cosine`` / ``_lexical_near``
+    loop it replaces — that loop was pure Python over full vectors, hours
+    of CPU at 10k forms — computed as chunked matrix products, with the
+    lexical test run only for pairs an initiator takes part in."""
+    import numpy as np
+
+    n = len(reps)
+    if n < 2:
+        return []
+    pairs = set()
+    X = _unit_rows(vectors)
+    flags = np.asarray(list(initiates), dtype=bool)
+    for start in range(0, n, BLOCK_ROWS):
+        sims = X[start:start + BLOCK_ROWS] @ X.T
+        rows, cols = np.nonzero(sims >= TAU_BLOCK)
+        for a, j in zip(rows.tolist(), cols.tolist()):
+            i = start + a
+            if i < j and (flags[i] or flags[j]):
+                pairs.add((i, j))
+    norms, words = _lexical_keys(reps)
+    for i in range(n):
+        if not initiates[i]:
+            continue
+        na, wa = norms[i], words[i]
+        for j in range(n):
+            if j == i or (j < i and initiates[j]):
+                continue  # an initiator pair is visited once, from its lower index
+            if _lexical_near_keys(na, wa, norms[j], words[j]):
+                pairs.add((i, j) if i < j else (j, i))
+    return sorted(pairs)
+
+
+def blocking_node_pairs(
+    reps: Sequence[str], vectors, node_texts: Sequence[str], node_vectors
+) -> List[Tuple[int, int]]:
+    """H2 blocking of new forms against existing canonicals: every
+    ``(form index, node index)`` that is cosine- or lexically near."""
+    import numpy as np
+
+    if not len(reps) or not len(node_texts):
+        return []
+    pairs = set()
+    X = _unit_rows(vectors)
+    N = _unit_rows(node_vectors)
+    if X.shape[1] == N.shape[1]:
+        for start in range(0, len(reps), BLOCK_ROWS):
+            sims = X[start:start + BLOCK_ROWS] @ N.T
+            rows, cols = np.nonzero(sims >= TAU_BLOCK)
+            pairs.update((start + a, b) for a, b in zip(rows.tolist(), cols.tolist()))
+    norms, words = _lexical_keys(reps)
+    node_norms, node_words = _lexical_keys(node_texts)
+    for i in range(len(reps)):
+        na, wa = norms[i], words[i]
+        for b in range(len(node_texts)):
+            if _lexical_near_keys(na, wa, node_norms[b], node_words[b]):
+                pairs.add((i, b))
+    return sorted(pairs)
 
 
 def _active_set(session: Session, dataset_id: int) -> Optional[TopicSet]:
@@ -352,8 +478,11 @@ def _harmonize_attach(
         # normalized form; compare against existing canonicals + each other.
         forms = sorted(unmatched)
         reps = [unmatched[f][0][1] for f in forms]
-        vectors = _embed_topic_texts(space, reps)
         node_vecs = [(n, n.embedding) for n in nodes if n.embedding]
+        # The embedding calls and the blocking below touch no table for
+        # minutes on a large dataset: do not sit in a transaction for it.
+        _commit_keep_loaded(session)
+        vectors = _embed_topic_texts(space, reps)
 
         # Union-find over (new forms + involved existing nodes).
         parent: Dict[str, str] = {}
@@ -375,19 +504,15 @@ def _harmonize_attach(
         def initiates(f: str) -> bool:
             return len(unmatched[f]) > 1
 
-        for i, fi in enumerate(forms):
-            for j in range(i + 1, len(forms)):
-                fj = forms[j]
-                sim = _cosine(vectors[i], vectors[j])
-                if sim >= TAU_BLOCK or _lexical_near(reps[i], reps[j]):
-                    if initiates(fi) or initiates(fj):
-                        union(fi, fj)
-            for node, nvec in node_vecs:
-                if (
-                    _cosine(vectors[i], nvec) >= TAU_BLOCK
-                    or _lexical_near(reps[i], node.canonical_text)
-                ):
-                    union(f"node:{node.id}", fi)
+        for i, j in blocking_pairs(reps, vectors, [initiates(f) for f in forms]):
+            union(forms[i], forms[j])
+        for i, b in blocking_node_pairs(
+            reps,
+            vectors,
+            [node.canonical_text for node, _ in node_vecs],
+            [nvec for _, nvec in node_vecs],
+        ):
+            union(f"node:{node_vecs[b][0].id}", forms[i])
 
         groups: Dict[str, dict] = {}
         for i, f in enumerate(forms):

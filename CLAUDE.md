@@ -318,6 +318,17 @@ behavior:
   `serving_v2.get_progress` says `Complete, but no … topics were built
   (<root failure>)` with a `warnings` list when that still happens.
   Tests: `tests/test_topic_labels.py`, `tests/test_topics_recovery.py`.
+  **The bottom-up build never idles inside a transaction.** Postgres
+  closes a connection left idle in a transaction for
+  `DB_IDLE_IN_TX_TIMEOUT_MS` (10 min) and the next statement dies with
+  pg8000's "network error", so `_commit_keep_loaded` (commit without
+  expiring the loaded rows) runs before any stretch that computes or
+  calls a provider for minutes; extractions commit every
+  `EXTRACTION_COMMIT_EVERY` items; H2 blocking is chunked matrix products
+  (`blocking_pairs` / `blocking_node_pairs`, same pairs as the all-pairs
+  loop, which was hours of pure Python at 10k forms); the depth tree's
+  k-means builds an (n, k) distance matrix, never n × k × dims.
+  `tests/test_topics_bottom_up_scale.py`.
   **Refreshing the analysis plane.** Every topic set and item layout is
   stamped (`shared/analysis/versions.py`: `params.producer_version` on
   `topic_set`, `params.layout_version` on `projection`; an unstamped row
