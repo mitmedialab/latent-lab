@@ -341,6 +341,32 @@ def test_decide_refreshes_only_stale_unblocked_complete_datasets():
     assert blocked[0] == "skip" and blocked[1].startswith("blocked:")
 
 
+def test_an_errored_dataset_without_active_jobs_is_refreshable_not_busy():
+    # A build that exhausted its retries parks the dataset in 'error' with
+    # nothing queued: the refresh is its recovery, so it must not be skipped.
+    errored = classify(_facts(dataset=_row(status="error"), selected_producers=("top_down", "bottom_up")))
+    assert "busy" not in errored.flags
+    assert errored.classification == "missing_producer"
+    assert errored.needs_refresh is True
+    assert any(r.startswith("status is 'error'") for r in errored.reasons)
+    assert decide(errored, RefreshOptions(ids=[456])) == ("refresh", "missing_producer")
+    # ... current sets, errored row (a failed finalize): still recovered.
+    assert decide(classify(_facts(dataset=_row(status="error"))), RefreshOptions(ids=[456])) == (
+        "refresh",
+        "status is 'error'",
+    )
+    # ... but jobs still in flight (a retry in backoff) keep it busy.
+    retrying = classify(_facts(dataset=_row(status="error"), active_jobs=2))
+    assert retrying.classification == "busy"
+    assert decide(retrying, RefreshOptions(ids=[456]))[0] == "skip"
+
+
+def test_the_default_wait_outlasts_a_long_bottom_up_build():
+    from shared.analysis.refresh import DEFAULT_TIMEOUT_SECONDS
+
+    assert RefreshOptions(ids=[1]).timeout_seconds == DEFAULT_TIMEOUT_SECONDS >= 4 * 3600
+
+
 def test_decide_skips_live_sources_unless_asked():
     stale_live = classify(_facts(adapter_type="git", topic_sets=[_set(version=None)]))
     action, why = decide(stale_live, RefreshOptions(ids=[461]))

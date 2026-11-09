@@ -427,7 +427,12 @@ def classify(facts: AuditFacts) -> AnalysisAudit:
             estimated_chat_calls={"total": 0},
         )
 
-    if (ds.status or "") != "complete":
+    if (ds.status or "") == "error":
+        # A failed build is not in flight: with no active jobs the dataset
+        # is refreshable (the rebuild is what recovers it), so it is judged
+        # like a complete one. Jobs still queued / running make it busy below.
+        reasons.append("status is 'error' (a build failed; a refresh rebuilds what is missing)")
+    elif (ds.status or "") != "complete":
         flags.append("busy")
         reasons.append(f"status is {ds.status!r}, not 'complete'")
     if facts.active_jobs:
