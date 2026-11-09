@@ -117,13 +117,20 @@ answers from the unguarded endpoints instead of empty ones.
 
 `topic_mode` is honoured (`shared/ingest/engine.py:555-616`;
 `topics_update` per batch for bottom-up, `topics_top_down` once per
-layout). `clustering_method`, `hdbscan_min_cluster_size_pct`,
-`hdbscan_min_samples`, `cluster_selection_method` appear nowhere under
-`shared/analysis`, `shared/ingest` or `shared/jobs`; top-down clustering is
-always PCA mid-dim + k-means (`shared/analysis/topics_top_down.py:69-86,
-137-143`). The initial projection is always `pca`
-(`engine.py:543`, `projection.py:45`); `projection_method` is read only by
-the `/reprocess` refit fallback (`main.py:2185`). `concept_seeding_*` has no
+layout). **Closed (ADR-072 "Top-down producer, D9 revised"):** the
+top-down producer now reads `clustering_methods` / `clustering_method`,
+the HDBSCAN knobs, `kmeans_k`, `topdown_sample_size`,
+`topdown_hierarchy_depth`, `topdown_min_subcluster_size` and the new
+`topdown_cluster_space` through the same tiers as the legacy stage, builds
+the HDBSCAN hierarchy, and labels from nearest-centroid samples with body
+leads, boilerplate-stripped titles and duplicate avoidance. Every fit
+(initial, `/reprocess`, drift refit) resolves its method through
+`resolve_projection_method` — the new `projection_method` key, then the
+AI Settings, then UMAP where installed — so the v2 layout is UMAP on every
+Docker image and the desktop app. At the time of the audit none of that
+held: clustering was always PCA mid-dim + k-means and the layout always
+PCA, which is how the first maps on the default came up with numbered
+duplicate labels (the regression this closes). `concept_seeding_*` has no
 v2 counterpart.
 
 ### D. Summary of the audit

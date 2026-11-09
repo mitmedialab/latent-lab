@@ -190,7 +190,28 @@ behavior:
   `/cluster-labels?reducer_id=`); synthetic ideas are embedded in the
   frozen space and placed with the promoted projection. The v2 topic
   producer follows the legacy precedence (dataset > AI Settings >
-  `TOPIC_MODE` > top-down; `resolve_topic_modes`). Tests:
+  `TOPIC_MODE` > top-down; `resolve_topic_modes`), and a refit rebuilds
+  EVERY selected producer. **The v2 top-down producer has legacy parity**
+  (ADR-072 "D9 revised"): the dataset's clustering knobs
+  (`clustering_methods`, `hdbscan_*`, `kmeans_k`, `topdown_*`) resolve
+  dataset > AI Settings > defaults (`resolve_topdown_settings`); HDBSCAN
+  clusters the promoted layout when it is UMAP, else a mid-dim PCA
+  (`topdown_cluster_space`), noise joins its nearest cluster, and the
+  recursive sub-clustering persists as `topic_node` levels with the
+  COARSEST layer at the highest `level` and complete membership on every
+  node — `serving_v2` colours and lists `/topics` by that layer
+  (`_label_level`) and serves the finer layers as `/cluster-labels`
+  hierarchy levels; labels come from the nearest-centroid sample with
+  body leads (never the title chunk), boilerplate-stripped titles
+  (`title_boilerplate`), the dataset description, the taken labels, and a
+  re-prompt before any `unique_label` suffix. A new v2 layout is UMAP
+  where umap-learn is installed unless `projection_method` pins PCA
+  (`resolve_projection_method`); UMAP refits keep their Procrustes
+  alignment in `params["align"]`. The Settings panel offers the Labelling
+  Method toggle only when both producers have labels
+  (`Settings/labellingToggle.ts`). Tests:
+  `tests/test_topics_top_down_parity.py`,
+  `tests/test_topics_quality_regression.py`,
   `tests/test_default_engine.py`, `tests/test_default_engine_doors.py`,
   `tests/test_v2_viewer_parity.py`, `tests/test_topic_mode_resolution.py`.
 - **Media embedding lane (ADR-080)**: the embed step embeds the image
@@ -297,6 +318,39 @@ behavior:
   `serving_v2.get_progress` says `Complete, but no … topics were built
   (<root failure>)` with a `warnings` list when that still happens.
   Tests: `tests/test_topic_labels.py`, `tests/test_topics_recovery.py`.
+  **Refreshing the analysis plane.** Every topic set and item layout is
+  stamped (`shared/analysis/versions.py`: `params.producer_version` on
+  `topic_set`, `params.layout_version` on `projection`; an unstamped row
+  is implicitly version 1, the placeholder era), so an existing v2 dataset
+  can be brought to the current fidelity WITHOUT re-embedding.
+  `shared/analysis/audit.py` (`audit_dataset`, pure `classify` over
+  collected facts) says per dataset what the promoted layout and each
+  producer's latest ready set were built with and why they are stale —
+  `current` / `stale_layout` (PCA promoted while umap-learn is installed
+  and `projection_method` is not pinned) / `stale_topics` (placeholder
+  `kmeans_mid_dim` or an older / missing `producer_version`) /
+  `missing_producer` (a producer `resolve_topic_modes` selects with no
+  `ready` set) / `busy` / `blocked` (bottom-up selected, frozen space's
+  provider key unconfigured) / `legacy` — with an estimated chat-call
+  count (top-down ≈ nodes × 1.5; bottom-up = items without a cached
+  extraction + 10). `make audit-analysis [ids=…] [public=1] [json=1]`
+  runs it in the processing-server container (where the workers live, so
+  the umap-learn answer is the worker's); `make refresh-analysis ids=…|
+  public=1|all=1 [producers=top_down,bottom_up] [dry_run=0] [include_live=1]
+  [force=1] [inline=1]` (`shared/analysis/refresh.py`) rebuilds each
+  stale dataset ONE AT A TIME through the `/reprocess` no-raw-batches
+  branch — pin `settings.topic_methods` (through `PipelineSettings`,
+  clearing `topic_mode`), status `updating`, `schedule_analysis_rebuild`
+  + a `finalize_ingest` depending on it, then poll the job table until
+  the dataset drains — dry run by default, resumable (a current dataset
+  is skipped unless `force`), never touching `chunk_embedding` /
+  `item_embedding`; live sources (git / push / gdrive / folder) are
+  skipped unless `include_live=1`. The processing server logs one INFO
+  line at boot counting stale v2 datasets and naming `make
+  audit-analysis`; nothing is refreshed automatically. Tests:
+  `tests/test_analysis_audit.py` (pure), `tests/test_analysis_refresh.py`
+  (pgvector Postgres: placeholder → current end to end, embeddings
+  byte-identical, second run a no-op).
 - **Delete-while-processing**: the homescreen tile's delete button renders
   in every status (busy tiles get a stop-and-delete confirm; 'deleting'
   tiles go unclickable). `DELETE /dataset/{id}` marks 'deleting' first, and

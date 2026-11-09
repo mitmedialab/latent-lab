@@ -3,10 +3,12 @@ import { FaGear } from "react-icons/fa6";
 import { FaCircleInfo } from "react-icons/fa6";
 import { Tooltip } from '@mui/material';
 import Data from '@/types/Data';
+import Topic from '@/types/Topic';
 import Dataset from '@/types/Dataset';
 import { DatasetSettings, LiveSourceInfo } from '@/types/Dataset';
 import { useUIPanelStore } from '@/stores/useUIPanelStore';
 import { useVisualizationConfigStore, ContourRenderMode, ClusteringViewMethod, LabellingMethod, THUMBNAIL_FILL_MIN, THUMBNAIL_FILL_MAX } from '@/stores/useVisualizationConfigStore';
+import { labellingToggleAvailable } from './labellingToggle';
 import { useThemeStore } from '@/stores/useThemeStore';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import { useDatasetUpdates } from '@/hooks/useDatasetUpdates';
@@ -30,9 +32,12 @@ interface SettingsProps {
     // The legend's colour-by field list (ADR-079): what the owner may pick
     // as the dataset's default colouring.
     metadata?: ColorByMetadataField[];
+    // The dataset's topics, tagged by producer: the Labelling Method
+    // toggle is offered only when both producers have labels.
+    topics?: Topic[];
 }
 
-const Settings = ({ dataset, data, setData, colorSchemes, metadata }: SettingsProps) => {
+const Settings = ({ dataset, data, setData, colorSchemes, metadata, topics }: SettingsProps) => {
     // UI Panel store
     const { settingsSelected } = useUIPanelStore();
 
@@ -155,8 +160,10 @@ const Settings = ({ dataset, data, setData, colorSchemes, metadata }: SettingsPr
         || data.some(d => d.hdbscan_cluster != null);
     const hasKmeans = (dsSettings.clustering_methods || []).includes('kmeans')
         || data.some(d => d.cluster != null);
-    const hasBottomUpTopics = (dsSettings.topic_methods || []).includes('bottom_up')
-        || data.some(d => d.cluster_topic != null);
+    // Both producers must have labels for the Top-Down / Bottom-Up toggle
+    // to mean anything: a single-producer dataset viewed in the other mode
+    // falls back to the same labels, re-sized.
+    const hasBottomUpTopics = labellingToggleAvailable(topics, dsSettings, data);
 
     const handleToggleRerunUmap = useCallback(async () => {
         const newValue = !datasetSettings.rerun_umap_on_new_files;

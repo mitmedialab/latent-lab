@@ -1086,6 +1086,7 @@ export default function DatasetViz({
                 setData={setDataPoints}
                 colorSchemes={colorSchemes}
                 metadata={colorByMetadata}
+                topics={topics}
             />
             <ProjectionTransform
                 dataset={dataset}

@@ -16,6 +16,7 @@ import logging
 import math
 from typing import Optional
 
+from sqlalchemy import func as sa_func
 from sqlalchemy.orm import Session
 
 from shared.database.v2.models import (
@@ -523,7 +524,7 @@ def get_topics(session: Session, dataset) -> list:
         method = _PRODUCER_TO_METHOD.get(ts.producer)  # 'user' → None (both modes)
         for node in (
             session.query(TopicNode)
-            .filter(TopicNode.topic_set_id == ts.id, TopicNode.level == 0)
+            .filter(TopicNode.topic_set_id == ts.id, TopicNode.level == _label_level(session, ts))
             .order_by(TopicNode.rank)
         ):
             if node.anchor_x is None or node.member_count <= 0:
@@ -544,6 +545,24 @@ def get_topics(session: Session, dataset) -> list:
                 "member_count": node.member_count,
             })
     return rows
+
+
+def _label_level(session: Session, topic_set: TopicSet) -> int:
+    """The level whose nodes play the legacy "topic" / "cluster" role for a
+    set. Bottom-up and user sets: the leaves (level 0; internal nodes are
+    the depth tree's umbrellas and hold no members of their own). Top-down
+    sets: the COARSEST layer — the HDBSCAN clusters the legacy stage
+    coloured by and listed in /topics; the finer layers are its
+    sub-clusters, served as zoom-band labels by /cluster-labels. Every
+    top-down node carries its complete membership, so counts are direct."""
+    if topic_set.producer != "top_down":
+        return 0
+    top = (
+        session.query(sa_func.max(TopicNode.level))
+        .filter(TopicNode.topic_set_id == topic_set.id)
+        .scalar()
+    )
+    return int(top or 0)
 
 
 def get_topic_tree(session: Session, dataset, producer: str = "bottom_up") -> dict:
@@ -786,7 +805,8 @@ def cluster_assignments(session: Session, dataset_id: int, item_ids: list) -> di
     topic_set = cluster_topic_set(session, dataset_id)
     if topic_set is None:
         return {}
-    leaves = [n for n in _cluster_nodes(session, topic_set) if n.level == 0]
+    label_level = _label_level(session, topic_set)
+    leaves = [n for n in _cluster_nodes(session, topic_set) if n.level == label_level]
     if not leaves:
         return {}
     index_of = {n.id: i for i, n in enumerate(leaves)}
@@ -830,33 +850,36 @@ def get_cluster_labels(session: Session, dataset, method: Optional[str] = None) 
         if n.parent_id is not None:
             children.setdefault(n.parent_id, []).append(n.id)
 
-    leaf_members: dict = {}
-    leaf_ids = [n.id for n in nodes if n.level == 0]
-    for start in range(0, len(leaf_ids), 5000):
+    direct_members: dict = {}
+    node_ids = [n.id for n in nodes]
+    for start in range(0, len(node_ids), 5000):
         for topic_id, unit_id in (
             session.query(TopicMember.topic_id, TopicMember.unit_id)
             .join(Item, Item.id == TopicMember.unit_id)
             .filter(
-                TopicMember.topic_id.in_(leaf_ids[start : start + 5000]),
+                TopicMember.topic_id.in_(node_ids[start : start + 5000]),
                 Item.lifecycle == "active",
             )
             .all()
         ):
-            leaf_members.setdefault(topic_id, set()).add(unit_id)
+            direct_members.setdefault(topic_id, set()).add(unit_id)
 
     members_cache: dict = {}
 
     def _members(node_id: int) -> set:
         if node_id in members_cache:
             return members_cache[node_id]
-        node = by_id[node_id]
-        acc = set(leaf_members.get(node_id, ())) if node.level == 0 else set()
+        acc = set(direct_members.get(node_id, ()))
         for child in children.get(node_id, ()):
             acc |= _members(child)
         members_cache[node_id] = acc
         return acc
 
-    leaves = [n for n in nodes if n.level == 0]
+    # The cluster index counts the nodes of the colouring layer (the
+    # coarsest for top-down, the leaves otherwise) in their stable order,
+    # matching the index cluster_assignments stamps on /data rows.
+    label_level = _label_level(session, topic_set)
+    leaves = [n for n in nodes if n.level == label_level]
     cluster_index = {n.id: i for i, n in enumerate(leaves)}
     wire_method = method or "hdbscan"
     rows = []

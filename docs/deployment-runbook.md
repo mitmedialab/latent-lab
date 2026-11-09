@@ -716,6 +716,69 @@ make backfill-author-chunks id=<id> [min_lines=N] [cloud=1]
 make migrate-v2 id=<id> [inline=1] [cloud=1]
 ```
 
+### 6.4a Refreshing the v2 analysis plane (layouts + topic labels)
+
+A v2 dataset's embeddings are frozen; its layout and topic sets are
+derived and can be rebuilt from the stored vectors (ADR-072 "Implementation
+status"). Do this after deploying a release that improved a producer —
+the first v2 datasets were built by the placeholder top-down producer on
+PCA layouts and show it as numbered duplicate labels ("… (2)", "… (3)")
+and no sub-cluster hierarchy. The order matters: **deploy first** (the
+rebuild runs in the job workers of the running processing-server, so the
+new producers must already be in the image), then audit, dry-run, refresh,
+spot-check.
+
+```bash
+# 1. Audit: what every v2 dataset's layout / topic sets were built with and
+#    why they are stale (read-only; runs in the processing-server container).
+make audit-analysis [cloud=1]                       # every dataset
+make audit-analysis ids="455 456 461" json=1        # a few, machine-readable
+make audit-analysis producers=top_down,bottom_up    # judge against these producers
+
+# 2. Dry run (the default): the audit plus what WOULD be enqueued.
+make refresh-analysis ids="455 456 461" producers=top_down,bottom_up [cloud=1]
+
+# 3. Refresh: one dataset at a time — status 'updating' (the map keeps
+#    serving the old generation), a new promoted layout generation (UMAP
+#    where umap-learn is installed unless projection_method pins pca), a
+#    fresh set per producer, finalize restores 'complete'. The command waits
+#    for each dataset's jobs to drain before starting the next; it is
+#    resumable (a current dataset is skipped) and never touches embeddings.
+make refresh-analysis ids="455 456 461" producers=top_down,bottom_up dry_run=0
+make refresh-analysis public=1 dry_run=0            # every public v2 dataset
+make refresh-analysis all=1 include_live=1 dry_run=0  # live sources too (see below)
+#    force=1 rebuilds datasets that are already current; inline=1 runs the
+#    queue in the exec'd process (no workers needed, e.g. Electron);
+#    timeout=SECONDS bounds the wait per dataset (default 3600).
+
+# 4. Spot-check: the audit again (everything 'current'), then open a map —
+#    labels distinct, a hierarchy under the cluster labels, Settings →
+#    Dataset Details shows the new topic mode(s).
+make audit-analysis ids="455 456 461"
+```
+
+Notes:
+- `producers=…` pins `settings.topic_methods` on each refreshed row (a
+  conflicting single `topic_mode` is cleared). Without it the resolver's
+  answer is used (row `topic_methods` / `topic_mode` > AI Settings >
+  `TOPIC_MODE` > top-down) — a row stamped `topic_mode: top_down` never
+  builds bottom-up on its own.
+- Bottom-up embeds topic names in the dataset's FROZEN space, so that
+  provider's key must be configured; the audit says `blocked` otherwise
+  (top-down calls no embedding provider). First-run bottom-up is one chat
+  call per item (cached by content hash afterwards); the audit's `calls`
+  column is the rough budget.
+- `busy` (not `complete`, or jobs active) datasets are skipped; so are
+  live sources (git / push / gdrive / folder) unless `include_live=1` —
+  their watcher keeps syncing, and a batch landing mid-rebuild is placed
+  by the next sync's transform rather than by the refit.
+- A failed rebuild leaves the dataset in `error` with its topic set parked
+  `failed`; `POST /dataset/{id}/reprocess` (or the refresh again) recovers
+  it. The previous generation is retired, never deleted, until retention.
+- At boot the processing server logs one INFO line counting stale v2
+  datasets and naming `make audit-analysis`. Nothing is refreshed
+  automatically.
+
 ### 6.5 Stuck states and their causes
 
 | Symptom | Cause | Fix |

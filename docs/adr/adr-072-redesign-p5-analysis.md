@@ -64,15 +64,58 @@ motivated argmax is demoted to a secondary, exploratory feature — D19).
   (which catches two canonicals converging over time) bundles with
   generation refits only.
 
-### Top-down producer (`topics_top_down`, D9)
+### Top-down producer (`topics_top_down`, D9 revised)
 
-Item embeddings reduce to a mid-dimensional working space (PCA ≤30
-components this phase; UMAP slots in where installed) and cluster THERE —
-never in 2D (correcting the docs-vs-code fiction ADR-046 left). Each
-cluster gets an LLM label from member samples; membership is complete
-(`provenance='assign'`) with anchors at member medians. Built when a
-dataset's `topic_mode` is `top_down`; per-batch nearest-centroid
-assignment for streams lands with the streaming-assign follow-up.
+**As first shipped** the producer was a dependency-light placeholder —
+PCA to 30 dims, k-means with k = min(50, √(n/2)), the first eight members
+of each cluster by id as the sample, titles only, one generic prompt, and
+a `" (2)"` suffix on a duplicate answer — and ADR-078 moved the deployment
+default to v2 on ingest and viewer parity alone, so the first real maps
+came up with 19 of 50 clusters named "the daily show segments (n)".
+The producer now has parity with the legacy stage
+(`processing_server/dataset_processor.py` + `utils/topics_topdown.py`):
+
+- **Clustering** follows the dataset's knobs by the legacy precedence
+  (dataset tier → AI Settings → defaults; `resolve_topdown_settings`):
+  `clustering_methods` / `clustering_method` (HDBSCAN when listed and
+  importable, else k-means), `hdbscan_min_cluster_size_pct` (pct of n,
+  floored at 5, capped at 50), `hdbscan_min_samples`,
+  `cluster_selection_method`, `kmeans_k` (`auto` = silhouette over
+  2–10); an explicit `kmeans_n_clusters` forces k-means. HDBSCAN noise
+  joins its nearest cluster so every item is coloured and counted.
+- **Clustering space** (`topdown_cluster_space`: `auto` / `layout` /
+  `mid_dim`). D9 said "never in 2D"; the legacy stage clustered the
+  rendered UMAP layout, which is why its labels named the islands the
+  viewer saw. Auto now clusters the promoted layout when it is UMAP and
+  the mid-dimensional PCA otherwise (a 2D PCA has no islands to find).
+- **Hierarchy**: HDBSCAN clusters are sub-clustered recursively
+  (`topdown_hierarchy_depth`, auto = min(4, floor(log10 n));
+  `topdown_min_subcluster_size`; a sub-blob too small to be a cluster of
+  the whole map becomes one inside its island, where the percentage is of
+  the island). The tree persists as `topic_node` rows with the COARSEST
+  layer at the highest `level` and the finest at level 0, every node
+  carrying its complete membership (a parent's is the union of its
+  children's plus what no sub-cluster took). The serving layer colours by
+  the coarsest layer (`cluster_assignments`), lists it in `/topics`
+  (`_label_level`), and serves the finer layers as zoom-band labels in
+  `/cluster-labels` with the legacy inverted `hierarchy_level`.
+- **Labels**: the `topdown_sample_size` members nearest the raw-space
+  centroid, each as title + up to 500 chars of body lead (the first text
+  chunk that is not the title itself — the CSV door makes the title column
+  chunk 0); the shared title boilerplate (`title_boilerplate`, a segment
+  ≥ 40 % of multi-segment titles carry, "| The Daily Show") is stripped;
+  the dataset's description frames the prompt and the model is told not
+  to name the collection; the labels already given are listed and a
+  duplicate or word-overlapping (Jaccard ≥ 0.5) answer is re-prompted
+  twice; only an exact collision that survives takes a `unique_label`
+  suffix. `_llm_label_cluster(samples, context)` is the seam (a
+  one-argument monkeypatch still works).
+- **Streaming assign** descends the hierarchy: a later item joins the
+  nearest coarsest node, then the nearest child, and so on.
+
+Anchors are member medians in the promoted layout; membership is
+`provenance='assign'`. Built when the dataset's resolved topic modes
+include `top_down`.
 
 ### Persisted depth tree (§7.5, D24)
 
@@ -163,6 +206,40 @@ both producers, the unchanged-replay rescheduling and its idempotence, a
 fail-then-recover run through the real queue, tree-label uniqueness, the
 progress warning).
 
+## Implementation status
+
+- Landed: the schema, both producers, the depth tree, generational
+  refits with promotion / retention, the serving layer, the post-review
+  recovery hardening, the parity top-down producer ("D9 revised") and
+  UMAP-by-default layouts.
+- **Version stamps and the refresh path** (follow-up to the parity work).
+  The first v2 datasets were built by the placeholder top-down producer
+  (k-means in mid-dim, `params = {"method": "kmeans_mid_dim", …}`, labels
+  from the first eight members, no hierarchy) on PCA layouts; nothing on
+  those rows said so except the shape of `params`. Every producer now
+  stamps what it wrote: `topic_set.params.producer_version`
+  (`shared/analysis/versions.TOPIC_PRODUCER_VERSION`, 2; the placeholder
+  is implicitly 1) and `projection.params.layout_version`
+  (`LAYOUT_VERSION`, 2; unstamped PCA layouts are implicitly 1). Bump a
+  constant when a producer's OUTPUT changes in a way existing datasets
+  should be rebuilt for.
+  `shared/analysis/audit.py` classifies each v2 dataset from those stamps
+  and the resolvers (`current`, `stale_layout`, `stale_topics`,
+  `missing_producer`, `busy`, `blocked`, `legacy`) with the reasons and
+  an estimated chat-call count; `shared/analysis/refresh.py` rebuilds the
+  stale ones from the stored vectors through `schedule_analysis_rebuild`
+  — the same path as the owner's `/reprocess` without retained batches —
+  one dataset at a time, dry run by default, resumable, embeddings never
+  touched. Operator entry points: `make audit-analysis`,
+  `make refresh-analysis` (runbook §6.4a). The processing server logs one
+  boot-time INFO line counting stale datasets; no automatic refresh.
+  Live-source datasets are skipped unless asked: their watcher keeps
+  syncing, and a batch landing mid-rebuild is placed by the next sync's
+  transform rather than by the refit.
+- Not yet: user-topic CRUD endpoints (`producer='user'` is schema-ready,
+  `protected` honored by harmonization); the D19 cross-dataset
+  concepts/topics track.
+
 ## Consequences
 
 - The three-store topic split (topic/reduced_topic, cluster_label,
@@ -171,11 +248,25 @@ progress warning).
 - Streams converge cheaply: day-2 topics H1-match day-1 aliases; the
   expensive calls (extraction per content version, canonicalization per
   novel merge group) amortize toward zero on stable streams.
-- Not yet: per-batch nearest-centroid assignment for top-down streams;
-  UMAP as the refit quality default; user-topic CRUD endpoints
-  (`producer='user'` is schema-ready, `protected` honored by
-  harmonization); the D19 cross-dataset concepts/topics track (scoped
-  next, per the owner's rider).
+- Landed since: per-batch nearest-centroid assignment for top-down
+  streams (`topics_assign`); UMAP as the quality default — a new fit
+  resolves its method through `projection.resolve_projection_method`
+  (dataset `projection_method` → AI Settings → `LATENTLAB_PROJECTION_METHOD`
+  → UMAP where umap-learn is installed, else PCA), `project_refit` refits
+  a UMAP generation as UMAP (Procrustes alignment kept in
+  `params["align"]` and applied by `project_transform`), and a refit
+  rebuilds EVERY selected topic producer (`resolve_topic_modes`), not the
+  one named by the single `topic_mode` key.
+- Not yet: user-topic CRUD endpoints (`producer='user'` is schema-ready,
+  `protected` honored by harmonization); the D19 cross-dataset
+  concepts/topics track (scoped next, per the owner's rider).
+- Tests for the parity work: `tests/test_topics_top_down_parity.py`
+  (pure: boilerplate, sampling, prompt, re-prompt loop, settings, the
+  HDBSCAN hierarchy mechanism, the projection resolver) and
+  `tests/test_topics_quality_regression.py` (pgvector Postgres: a
+  repetitive-title corpus against a fake chat model that labels from
+  what it is shown — distinct body-derived labels, the hierarchy served
+  through `serving_v2`, streaming assign descending it).
 - Tests: `tests/test_redesign_p5_topics.py` (harmonization merge/veto/
   punctuation/fixpoint/cache, stream increments + retraction, top-down
   scoping, tree completeness, Procrustes refit + retention, drift

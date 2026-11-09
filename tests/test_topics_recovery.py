@@ -189,6 +189,10 @@ def test_identical_cluster_labels_no_longer_abort_the_build(S, world, monkeypatc
 
     sets = _sets(S, world)
     assert [(st, gen) for _, st, gen, _ in sets] == [("ready", 1)]
+    # Every set the parity producer writes is stamped (shared/analysis/versions).
+    from shared.analysis.versions import TOPIC_PRODUCER_VERSION
+
+    assert sets[0][3]["producer_version"] == TOPIC_PRODUCER_VERSION
     with S() as s:
         nodes = (
             s.query(TopicNode)

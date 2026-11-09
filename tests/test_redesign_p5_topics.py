@@ -579,6 +579,9 @@ def test_refit_aligns_frame_and_promotion_applies_retention(
         )
         gen1_id = gen1.id
         assert (gen1.params or {}).get("fitted_units") == 4
+        from shared.analysis.versions import LAYOUT_VERSION
+
+        assert gen1.params.get("layout_version") == LAYOUT_VERSION
         before = {
             p.unit_id: (p.x, p.y)
             for p in s.query(ProjectionPoint).filter(
@@ -652,30 +655,34 @@ def test_drift_trigger_builds_but_does_not_promote(
             for i in range(6)]
     _ingest(S, world, more)
 
+    # Both producers selected: the refit rebuilds BOTH (it used to read the
+    # single topic_mode key and rebuild one).
+    both = {"topic_methods": ["bottom_up", "top_down"]}
     with S() as s:
         refit_id = maybe_enqueue_drift_refit(
-            s, world["dataset_id"], world["space_id"], {}
+            s, world["dataset_id"], world["space_id"], both
         )
         assert refit_id is not None
         refit = s.get(Job, refit_id)
         assert refit.kind == "project_refit"
         assert refit.payload["auto_promote"] is False   # D26 default
         assert refit.payload["generation"] == 2
-        # D23: the topic rebuild is chained on the refit.
-        rebuild = (
-            s.query(Job)
-            .filter(
-                Job.dataset_id == world["dataset_id"],
-                Job.kind == "topics_rebuild",
-                Job.state == "queued",
+        # D23: every selected producer's rebuild is chained on the refit.
+        for kind in ("topics_rebuild", "topics_top_down"):
+            rebuild = (
+                s.query(Job)
+                .filter(
+                    Job.dataset_id == world["dataset_id"],
+                    Job.kind == kind,
+                    Job.state == "queued",
+                )
+                .one()
             )
-            .one()
-        )
-        assert refit_id in (rebuild.depends_on or [])
+            assert refit_id in (rebuild.depends_on or [])
 
         # Idempotent: a second tick dedupes into the same refit.
         again = maybe_enqueue_drift_refit(
-            s, world["dataset_id"], world["space_id"], {}
+            s, world["dataset_id"], world["space_id"], both
         )
         assert again == refit_id
 

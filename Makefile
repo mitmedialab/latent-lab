@@ -1,4 +1,4 @@
-.PHONY: run down logs db env help dev prod local-prod cloud client-dev electron-dev create-migration migrate init reset run-parser stop-parser test test-unit test-db test-mirror test-client test-all tenant user promote demote encryption rotate backfill-author-chunks backfill-trajectory-alignment migrate-v2 render-arch
+.PHONY: run down logs db env help dev prod local-prod cloud client-dev electron-dev create-migration migrate init reset run-parser stop-parser test test-unit test-db test-mirror test-client test-all tenant user promote demote encryption rotate backfill-author-chunks backfill-trajectory-alignment migrate-v2 audit-analysis refresh-analysis render-arch
 
 # Default target
 help:
@@ -92,6 +92,55 @@ migrate-v2:
 	EXTRA=""; \
 	if [ "$(inline)" = "1" ] || [ "$(inline)" = "true" ]; then EXTRA="--inline"; fi; \
 	$$COMPOSE exec processing-server python migrate_v2.py $$EXTRA $(id)
+
+# Audit the v2 analysis plane (ADR-072 follow-up): what each v2 dataset's
+# layout and topic sets were built with, and why they are stale. Read-only.
+# Runs in the processing-server container — where the job workers live, so
+# "is umap-learn installed" is the worker's answer.
+#
+#   make audit-analysis                      # every dataset
+#   make audit-analysis ids="455 456 461"
+#   make audit-analysis public=1 json=1
+#   make audit-analysis producers=top_down,bottom_up   # judge against these producers
+audit-analysis:
+	@COMPOSE="docker compose"; \
+	if [ "$(cloud)" = "1" ] || [ "$(cloud)" = "true" ]; then \
+		COMPOSE="docker compose -f docker-compose.cloud.yaml"; \
+	fi; \
+	EXTRA=""; \
+	if [ "$(public)" = "1" ] || [ "$(public)" = "true" ]; then EXTRA="$$EXTRA --public"; fi; \
+	if [ "$(json)" = "1" ] || [ "$(json)" = "true" ]; then EXTRA="$$EXTRA --json"; fi; \
+	if [ -n "$(producers)" ]; then EXTRA="$$EXTRA --producers $(producers)"; fi; \
+	$$COMPOSE exec processing-server python -m shared.analysis.audit $$EXTRA $(ids)
+
+# Rebuild stale v2 layouts and topic sets from the STORED embeddings (no
+# re-embedding), one dataset at a time, through the same path as the owner's
+# /reprocess. Dry run by default: pass dry_run=0 (or apply=1) to enqueue.
+#
+#   make refresh-analysis ids="455 456 461" producers=top_down,bottom_up   # dry run
+#   make refresh-analysis ids="455 456 461" producers=top_down,bottom_up dry_run=0
+#   make refresh-analysis public=1 dry_run=0
+#   make refresh-analysis all=1 include_live=1 force=1 dry_run=0
+#   make refresh-analysis ids=455 inline=1 dry_run=0   # run the queue in-process (no workers needed)
+refresh-analysis:
+	@if [ -z "$(ids)" ] && [ "$(public)" != "1" ] && [ "$(all)" != "1" ]; then \
+		echo "Usage: make refresh-analysis ids=<id> | ids=\"<id1> <id2>\" | public=1 | all=1 [producers=top_down,bottom_up] [dry_run=0] [include_live=1] [force=1] [inline=1] [timeout=SECONDS] [cloud=1]"; \
+		exit 1; \
+	fi; \
+	COMPOSE="docker compose"; \
+	if [ "$(cloud)" = "1" ] || [ "$(cloud)" = "true" ]; then \
+		COMPOSE="docker compose -f docker-compose.cloud.yaml"; \
+	fi; \
+	EXTRA=""; \
+	if [ "$(public)" = "1" ] || [ "$(public)" = "true" ]; then EXTRA="$$EXTRA --public"; fi; \
+	if [ "$(all)" = "1" ] || [ "$(all)" = "true" ]; then EXTRA="$$EXTRA --all"; fi; \
+	if [ -n "$(producers)" ]; then EXTRA="$$EXTRA --producers $(producers)"; fi; \
+	if [ "$(dry_run)" = "0" ] || [ "$(dry_run)" = "false" ] || [ "$(apply)" = "1" ] || [ "$(apply)" = "true" ]; then EXTRA="$$EXTRA --apply"; fi; \
+	if [ "$(include_live)" = "1" ] || [ "$(include_live)" = "true" ]; then EXTRA="$$EXTRA --include-live"; fi; \
+	if [ "$(force)" = "1" ] || [ "$(force)" = "true" ]; then EXTRA="$$EXTRA --force"; fi; \
+	if [ "$(inline)" = "1" ] || [ "$(inline)" = "true" ]; then EXTRA="$$EXTRA --inline"; fi; \
+	if [ -n "$(timeout)" ]; then EXTRA="$$EXTRA --timeout $(timeout)"; fi; \
+	$$COMPOSE exec processing-server python -m shared.analysis.refresh $$EXTRA $(ids)
 
 # Re-render the architecture figures (docs/img/architecture-{light,dark}.png,
 # docs/architecture-figure.pdf) from docs/architecture-diagram.html.

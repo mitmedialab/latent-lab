@@ -1041,6 +1041,12 @@ async def main():
     from jobs_worker import maybe_start_worker_pool
     job_worker_pool = maybe_start_worker_pool()
 
+    # ADR-072 follow-up: one INFO line counting the v2 datasets whose layout
+    # or topic sets were built before the current producers, naming
+    # `make audit-analysis`. A hint only — nothing is ever refreshed here.
+    from shared.analysis.audit import log_stale_analysis_hint
+    log_stale_analysis_hint(logger)
+
     logger.info("Initializing Folder watcher...")
     # Initialize multi-watcher for live folder datasets
     multi_watcher = MultiWatcher()

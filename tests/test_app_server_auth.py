@@ -995,17 +995,27 @@ def test_v2_reprocess_csv_refits_and_recovers_from_error(world, monkeypatch):
     with world["S"]() as s:
         ds = s.get(Dataset, ds_id)
         assert ds.status == "updating"     # NOT 'pending' — poller-proof
+        # The analysis plane is rebuilt from scratch: a refit of the layout
+        # as a new PROMOTED generation (``schedule_analysis_rebuild``), with
+        # one topic build per selected producer gated on it.
         fit = (
             s.query(Job)
             .filter(
                 Job.dataset_id == ds_id,
-                Job.kind == "project_fit",
+                Job.kind == "project_refit",
                 Job.state == "queued",
             )
             .one()
         )
         assert fit.payload["generation"] == 2
-        assert fit.payload["promote"] is True
+        assert fit.payload["auto_promote"] is True
+        assert fit.payload["method"] in ("pca", "umap")
+        topic_builds = (
+            s.query(Job)
+            .filter(Job.dataset_id == ds_id, Job.kind.in_(["topics_top_down", "topics_rebuild"]), Job.state == "queued")
+            .all()
+        )
+        assert topic_builds and all(fit.id in (j.depends_on or []) for j in topic_builds)
 
     from shared.ingest import drain_queue_sync
 
