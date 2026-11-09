@@ -330,7 +330,9 @@ behavior:
   and `projection_method` is not pinned) / `stale_topics` (placeholder
   `kmeans_mid_dim` or an older / missing `producer_version`) /
   `missing_producer` (a producer `resolve_topic_modes` selects with no
-  `ready` set) / `busy` / `blocked` (bottom-up selected, frozen space's
+  `ready` set) / `busy` (not `complete`, or jobs queued / running; an
+  `error` dataset with no active job is NOT busy, the refresh is its
+  recovery) / `blocked` (bottom-up selected, frozen space's
   provider key unconfigured) / `legacy` — with an estimated chat-call
   count (top-down ≈ nodes × 1.5; bottom-up = items without a cached
   extraction + 10). `make audit-analysis [ids=…] [public=1] [json=1]`
@@ -342,7 +344,9 @@ behavior:
   branch — pin `settings.topic_methods` (through `PipelineSettings`,
   clearing `topic_mode`), status `updating`, `schedule_analysis_rebuild`
   + a `finalize_ingest` depending on it, then poll the job table until
-  the dataset drains — dry run by default, resumable (a current dataset
+  the dataset drains (`timeout=` seconds per dataset, default 4 h; a
+  dataset still building when the wait ends keeps its jobs and is not a
+  failure) — dry run by default, resumable (a current dataset
   is skipped unless `force`), never touching `chunk_embedding` /
   `item_embedding`; live sources (git / push / gdrive / folder) are
   skipped unless `include_live=1`. The processing server logs one INFO

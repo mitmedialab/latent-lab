@@ -57,6 +57,13 @@ logger = logging.getLogger(__name__)
 FINAL_JOB_STATES = ("done", "failed")
 
 
+# How long the driver waits on ONE dataset before moving to the next. A
+# bottom-up build is one chat call per item without a cached extraction, on
+# a single worker: several thousand items take hours, and a driver that
+# stops waiting early starts the next dataset behind the same worker.
+DEFAULT_TIMEOUT_SECONDS = 4 * 3600.0
+
+
 @dataclasses.dataclass
 class RefreshOptions:
     ids: Optional[List[int]] = None
@@ -67,7 +74,7 @@ class RefreshOptions:
     include_live: bool = False
     force: bool = False
     inline: bool = False
-    timeout_seconds: float = 3600.0
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     poll_seconds: float = 5.0
     umap: Optional[bool] = None
 
@@ -116,6 +123,10 @@ def decide(audit: AnalysisAudit, options: RefreshOptions) -> tuple:
     if audit.needs_refresh:
         stale = [f for f in audit.flags if f in ("stale_layout", "stale_topics", "missing_producer")]
         return "refresh", ", ".join(stale)
+    if (audit.status or "") == "error":
+        # Sets and layout are current but the dataset is parked in error
+        # (say, the finalize failed): the rebuild's finalize completes it.
+        return "refresh", "status is 'error'"
     if options.force:
         return "refresh", "forced (analysis is current)"
     return "skip", "current"
@@ -331,7 +342,10 @@ def refresh_one(
         outcome.reason = f"job failed: {failure.get('kind')}: {failure.get('error')}" if failure else "a job failed"
         log(f"dataset {row.id}: FAILED — {outcome.reason} (status {status!r}; /reprocess recovers it)")
     else:
-        outcome.reason = f"timed out after {options.timeout_seconds:.0f}s; jobs keep running"
+        outcome.reason = (
+            f"still building after {options.timeout_seconds:.0f}s: the driver stopped waiting, "
+            "its jobs keep running (not a failure; re-audit later)"
+        )
         log(f"dataset {row.id}: {outcome.reason}")
     return outcome
 
@@ -396,7 +410,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--include-live", action="store_true", help="also refresh live-source datasets")
     parser.add_argument("--force", action="store_true", help="rebuild datasets whose analysis is current")
     parser.add_argument("--inline", action="store_true", help="run the queue in this process (no workers needed)")
-    parser.add_argument("--timeout", type=float, default=3600.0, help="seconds to wait per dataset")
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        help="seconds to wait per dataset before moving on (its jobs keep running)",
+    )
     parser.add_argument("--poll", type=float, default=5.0, help="job-table poll interval in seconds")
     parser.add_argument("--json", action="store_true", help="print the outcomes as JSON at the end")
     return parser
@@ -440,7 +459,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     outcomes = run(_factory, options, log=print)
     if args.json:
         print(json.dumps([o.to_dict() for o in outcomes], indent=2, default=str))
-    return 1 if any(o.action in ("failed", "timeout") for o in outcomes) else 0
+    # A dataset the driver stopped waiting on is still building: only a
+    # failed build is a non-zero exit.
+    return 1 if any(o.action == "failed" for o in outcomes) else 0
 
 
 if __name__ == "__main__":  # pragma: no cover
