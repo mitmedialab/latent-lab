@@ -56,8 +56,12 @@ def _kmeans(vectors, k: int, iterations: int = 25):
     rng = np.random.RandomState(42)
     centroids = X[rng.choice(len(X), size=k, replace=False)]
     labels = np.zeros(len(X), dtype=int)
+    x_sq = (X ** 2).sum(axis=1)
     for _ in range(iterations):
-        dists = ((X[:, None, :] - centroids[None, :, :]) ** 2).sum(axis=2)
+        # |x - c|^2 = |x|^2 - 2 x.c + |c|^2 as an (n, k) matrix. The
+        # broadcast difference it replaces allocated n * k * dims floats:
+        # 6,000 leaves in 750 clusters of 1,536 dims is 55 GB.
+        dists = x_sq[:, None] - 2.0 * (X @ centroids.T) + (centroids ** 2).sum(axis=1)[None, :]
         new_labels = dists.argmin(axis=1)
         if (new_labels == labels).all():
             break
