@@ -15,13 +15,13 @@ Latent Lab is the work of the people below. Thank you.
 - Shafick Kayemba ([@Shafick-Kayemba](https://github.com/Shafick-Kayemba))
 - Katherine Yang ([@katherinehyang](https://github.com/katherinehyang))
 - Olivia Stoner ([@oliviastoner](https://github.com/oliviastoner))
-- [@sashajh2](https://github.com/sashajh2)
+- Sasha Jovanovic-Hacon ([@sashajh2](https://github.com/sashajh2))
 - Phi Nguyen ([@Ph1so](https://github.com/Ph1so))
 - Ayush Bhardwaj ([@ay-bh](https://github.com/ay-bh))
 - Washieu Anan ([@washieuanan](https://github.com/washieuanan))
 - Rob Lincourt ([@lincjr](https://github.com/lincjr))
-- [@zjperry](https://github.com/zjperry)
-- Dannell ([@dannellLopez](https://github.com/dannellLopez))
+- Zachary Perry ([@zjperry](https://github.com/zjperry))
+- Dannell Lopez ([@dannellLopez](https://github.com/dannellLopez))
 - Kene Nnolim ([@knnolim](https://github.com/knnolim))
 - Serena Cao
 
