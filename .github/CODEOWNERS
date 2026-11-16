@@ -1,0 +1,7 @@
+# Who may approve pull requests into main.
+#
+# The repository ruleset "Protect main" requires every change to main to
+# arrive by pull request with one approving review from a code owner, so
+# the owners listed here are the only reviewers whose approval counts.
+# GitHub reads this file from the default branch; keep it there.
+*   @kevinfd @yuikondo-ui
