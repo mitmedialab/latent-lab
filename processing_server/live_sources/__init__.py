@@ -14,10 +14,12 @@ from . import git_adapter  # noqa: F401
 from . import push_adapter  # noqa: F401
 from . import google_drive_adapter  # noqa: F401
 from . import folder_adapter  # noqa: F401
+from . import apple_mail_adapter  # noqa: F401
 
 __all__ = [
     "git_adapter",
     "push_adapter",
     "google_drive_adapter",
     "folder_adapter",
+    "apple_mail_adapter",
 ]

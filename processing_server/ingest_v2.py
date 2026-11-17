@@ -339,6 +339,11 @@ def _materialize_delivery(
     from utils.document_text import document_mime, needs_parser_service
 
     native_id = _relative_native_id(adapter, identifier)
+    # A source whose items are not plain files (Apple Mail messages,
+    # ADR-082) reads them itself.
+    custom = getattr(adapter, "materialize_delivery", None)
+    if callable(custom):
+        return custom(identifier, native_id, lambda reason: _note_skip(skipped, reason))
     try:
         size = os.path.getsize(identifier)
     except OSError as e:

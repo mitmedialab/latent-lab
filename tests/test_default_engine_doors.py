@@ -709,6 +709,113 @@ def test_live_url_folder_source_stays_legacy_under_the_legacy_knob(
     assert ds.status != "processing" and v2_live == []
 
 
+# ── source_type="apple_mail" (ADR-082): filescape desktop, macOS, v2 ──
+
+@pytest.fixture()
+def mail_store(tmp_path, monkeypatch):
+    """A synthetic Mail directory under an allowlisted root, on a "Mac"
+    running the filescape desktop app."""
+    import sys as _sys
+
+    store = tmp_path / "Library" / "Mail"
+    (store / "V10").mkdir(parents=True)
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+    monkeypatch.setenv("LATENTLAB_APP", "filescape")
+    monkeypatch.setenv("LATENTLAB_SURFACE", "electron")
+    monkeypatch.setattr(_sys, "platform", "darwin")
+    return store
+
+
+def _mail_body(store, settings=None):
+    body = {"name": "Mail", "source_type": "apple_mail", "source_url": str(store), "public": False}
+    if settings is not None:
+        body["settings"] = settings
+    return body
+
+
+def test_apple_mail_is_a_v2_dataset_whatever_the_default_engine(world, mail_store, monkeypatch, v2_live):
+    monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "legacy")   # no legacy lane exists for mail
+    _user(world, settings={"engine": "legacy"})                # nor does a user pin change that
+    r = world["client"].post("/create-live-url-dataset", json=_mail_body(mail_store))
+    assert r.status_code == 200, r.text
+    from shared.database import Dataset
+
+    with world["S"]() as s:
+        ds = s.get(Dataset, r.json()["dataset_id"])
+    assert ds.data_type == "live_folder" and ds.source_type == "apple_mail"
+    assert ds.source_url == str(mail_store.resolve()) and ds.settings["engine"] == "v2"
+    assert ds.sync_interval_seconds == 300 and ds.webhook_secret is None
+    assert v2_live == [(ds.id, "apple_mail", str(mail_store.resolve()))]
+
+
+def test_apple_mail_settings_are_kept_and_an_explicit_legacy_is_refused(world, mail_store, v2_live):
+    r = world["client"].post(
+        "/create-live-url-dataset",
+        json=_mail_body(mail_store, {"mail_max_messages": 500, "mail_strip_quoted": False}),
+    )
+    assert r.status_code == 200, r.text
+    from shared.database import Dataset
+
+    with world["S"]() as s:
+        ds = s.get(Dataset, r.json()["dataset_id"])
+    assert ds.settings["mail_max_messages"] == 500 and ds.settings["mail_strip_quoted"] is False
+
+    r = world["client"].post("/create-live-url-dataset", json=_mail_body(mail_store, {"engine": "legacy"}))
+    assert r.status_code == 422 and "v2 engine only" in r.json()["detail"]
+    assert len(v2_live) == 1
+
+
+def test_apple_mail_is_refused_outside_the_filescape_desktop_app(world, mail_store, monkeypatch, v2_live):
+    for app, surface in (("platform", "web"), ("platform", "electron"), ("filescape", "web"), ("mirror", "web")):
+        monkeypatch.setenv("LATENTLAB_APP", app)
+        monkeypatch.setenv("LATENTLAB_SURFACE", surface)
+        r = world["client"].post("/create-live-url-dataset", json=_mail_body(mail_store))
+        assert r.status_code == 404, (app, surface, r.text)
+        assert "'mail' upload method" in r.json()["detail"]
+    assert v2_live == []
+
+
+def test_apple_mail_says_what_is_wrong_before_creating_anything(world, mail_store, monkeypatch, v2_live, tmp_path):
+    import sys as _sys
+
+    from shared import live_sources
+    from shared.database import Dataset
+
+    def _count():
+        with world["S"]() as s:
+            return s.query(Dataset).filter(Dataset.source_type == "apple_mail").count()
+
+    before = _count()
+
+    # macOS has not granted Full Disk Access.
+    def _denied(path):
+        raise PermissionError(1, "Operation not permitted", path)
+
+    with monkeypatch.context() as m:
+        m.setattr(live_sources, "apple_mail_store", _denied)
+        r = world["client"].post("/create-live-url-dataset", json=_mail_body(mail_store))
+    assert r.status_code == 403 and "Full Disk Access" in r.json()["detail"]
+
+    # Mail was never set up (no V<n> store).
+    empty = tmp_path / "Library" / "Empty"
+    empty.mkdir()
+    r = world["client"].post("/create-live-url-dataset", json=_mail_body(empty))
+    assert r.status_code == 400 and "Set up Apple Mail" in r.json()["detail"]
+
+    # Outside the folder allowlist.
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path / "elsewhere"))
+    r = world["client"].post("/create-live-url-dataset", json=_mail_body(mail_store))
+    assert r.status_code == 403
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+
+    # Not a Mac.
+    monkeypatch.setattr(_sys, "platform", "linux")
+    r = world["client"].post("/create-live-url-dataset", json=_mail_body(mail_store))
+    assert r.status_code == 400 and "macOS only" in r.json()["detail"]
+
+    assert _count() == before and v2_live == []
+
+
 def test_live_url_explicit_v2_plus_author_chunking_is_422_with_no_row(world):
     r = world["client"].post(
         "/create-live-url-dataset",

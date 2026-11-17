@@ -204,6 +204,7 @@ export default function FilescapeLanding({ downloadUrl }: LandingProps) {
                 </a>
                 <div className={styles.links}>
                     <a href="#overview">Overview</a>
+                    <a href="#sources">Sources</a>
                     <a href="#how-it-works">How it works</a>
                     <a href="#privacy">Privacy</a>
                     <a href="#research">Research</a>
@@ -221,8 +222,9 @@ export default function FilescapeLanding({ downloadUrl }: LandingProps) {
                     <span className={styles.h1Gradient}>A living map of everything you keep.</span>
                 </h1>
                 <p className={styles.lede}>
-                    Filescape turns any folder into a semantic terrain — documents, images, and notes
-                    settling into a landscape you can read at a glance. Entirely on your Mac.
+                    Filescape turns any folder — and your Apple Mail — into a semantic terrain: documents,
+                    images, notes and messages settling into a landscape you can read at a glance.
+                    Entirely on your Mac.
                 </p>
                 <div className={styles.ctas}>
                     <DownloadButton url={downloadUrl} className={styles.cta}>
@@ -252,9 +254,41 @@ export default function FilescapeLanding({ downloadUrl }: LandingProps) {
                     <i />
                     Watches your folders
                 </span>
+                <span className={`fs-glass fs-glass--flush ${styles.chip}`}>
+                    <i />
+                    Maps your Apple Mail
+                </span>
             </div>
 
             <ProductWindow />
+
+            <section id="sources" className={styles.section}>
+                <h2 className={styles.h2}>What you can map</h2>
+                <div className={styles.sources}>
+                    <div className={`fs-glass ${styles.source}`}>
+                        <h3 className={styles.sourceTitle}>Folders</h3>
+                        <p className={styles.sourceBody}>
+                            Choose any folder on your Mac. PDFs, Word, PowerPoint and Excel files, Markdown,
+                            code and images each become a point, with the file&rsquo;s folder, type and size
+                            beside it to colour and filter by. Add, edit, move or delete a file and the map
+                            follows.
+                        </p>
+                    </div>
+                    <div className={`fs-glass ${styles.source}`}>
+                        <h3 className={styles.sourceTitle}>Apple Mail</h3>
+                        <p className={styles.sourceBody}>
+                            Map the mail the Mail app keeps on your Mac: one point per message, coloured by
+                            the mailbox you filed it in, with sender, subject, thread and date beside it.
+                            New and refiled mail appears as it arrives. Filescape only reads — it never
+                            changes your mail, and it does not open attachments.
+                        </p>
+                        <p className={styles.sourceNote}>
+                            macOS asks you to allow this once: System Settings → Privacy &amp; Security → Full
+                            Disk Access.
+                        </p>
+                    </div>
+                </div>
+            </section>
 
             <section id="how-it-works" className={styles.section}>
                 <h2 className={styles.h2}>How it works</h2>
@@ -266,14 +300,15 @@ export default function FilescapeLanding({ downloadUrl }: LandingProps) {
                     <li>
                         <span className={styles.stepN}>1</span>
                         <p className={styles.stepBody}>
-                            <strong>Reads locally.</strong> Point filescape at a folder. Files stay where they
-                            are; it reads text and images in place and keeps a small index on your Mac.
+                            <strong>Reads locally.</strong> Point filescape at a folder, or at your Apple Mail.
+                            Files and messages stay where they are; it reads them in place and keeps a small
+                            index on your Mac.
                         </p>
                     </li>
                     <li>
                         <span className={styles.stepN}>2</span>
                         <p className={styles.stepBody}>
-                            <strong>Embeds.</strong> Each document becomes a vector — by default with a local
+                            <strong>Embeds.</strong> Each document or message becomes a vector — by default with a local
                             model running on your Mac, or with a provider you choose.
                         </p>
                     </li>
@@ -290,9 +325,10 @@ export default function FilescapeLanding({ downloadUrl }: LandingProps) {
             <section id="privacy" className={styles.section}>
                 <h2 className={styles.h2}>Privacy</h2>
                 <p className={styles.body}>
-                    Your files never leave your Mac. Filescape indexes them in place, and with the default
-                    local models nothing is sent anywhere. If you choose a cloud provider for embeddings,
-                    the content being embedded is sent to that provider — and nothing else is.
+                    Your files and your mail never leave your Mac. Filescape indexes them in place, and
+                    with the default local models nothing is sent anywhere. If you choose a cloud provider
+                    for embeddings, the content being embedded — including the text of your messages — is
+                    sent to that provider, and nothing else is; the app tells you before it maps your mail.
                 </p>
             </section>
 

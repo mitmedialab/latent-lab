@@ -422,3 +422,42 @@
         height: 260px;
     }
 }
+
+/* ── What you can map: folders and Apple Mail (ADR-082) ────────────── */
+.sources {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    text-align: left;
+}
+
+.source {
+    padding: 20px 22px;
+}
+
+.sourceTitle {
+    margin: 0 0 8px;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+.sourceBody {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.55;
+    opacity: 0.82;
+}
+
+.sourceNote {
+    margin: 10px 0 0;
+    font-size: 12px;
+    line-height: 1.5;
+    opacity: 0.62;
+}
+
+@media (max-width: 720px) {
+    .sources {
+        grid-template-columns: 1fr;
+    }
+}

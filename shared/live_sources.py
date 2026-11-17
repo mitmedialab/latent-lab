@@ -367,6 +367,37 @@ register_source(
     )
 )
 
+register_source(
+    LiveSourceSpec(
+        source_type="apple_mail",
+        label="Apple Mail",
+        description=(
+            "Map the mail Apple Mail keeps on this Mac (~/Library/Mail): one "
+            "item per message, tagged with the mailbox it is filed in, with "
+            "sender, recipients, subject, thread and date as metadata. "
+            "Read-only; attachments are not read. macOS only, and the app "
+            "needs Full Disk Access to read the Mail store."
+        ),
+        impl="live_sources.apple_mail_adapter:AppleMailSourceAdapter",
+        default_sync_interval_seconds=300,
+        supports_webhooks=False,
+        materialises_on_disk=True,
+        provides_embeddings=False,
+        is_multi_tenant=False,
+        accepts_push=False,
+        extra={
+            # A local path, validated against the folder allowlist like the
+            # `folder` source; defaults to the standard Mail store.
+            "local_path_source": True,
+            "default_source_url": "~/Library/Mail",
+            # No legacy lane exists: the dataset is always a v2 dataset.
+            "v2_only": True,
+            # The door checks the store is present and readable first.
+            "apple_mail": True,
+        },
+    )
+)
+
 # Future: register http_json, atom_feed, s3_prefix, …
 
 
@@ -404,6 +435,53 @@ def v2_source_config(source_type: Optional[str]) -> dict:
     source); the serving layer's group column resolves through this map.
     Without it the map has nothing to colour by under "Group"."""
     return {"source_type": source_type, "field_map": {"group": "group"}}
+
+
+# ---------------------------------------------------------------------------
+# Apple Mail store (ADR-082)
+# ---------------------------------------------------------------------------
+
+APPLE_MAIL_ACCESS_HELP = (
+    "This app is not allowed to read Apple Mail. Open System Settings → "
+    "Privacy & Security → Full Disk Access, turn it on for this app, then "
+    "quit and reopen the app."
+)
+
+
+def apple_mail_store(root: str) -> str:
+    """The message store inside an Apple Mail directory: ``root`` itself
+    when it is a ``V<n>`` directory, else its highest-numbered ``V<n>``
+    child (``~/Library/Mail/V10``).
+
+    Raises ``PermissionError`` when macOS refuses the listing (the app
+    lacks Full Disk Access — callers say so with
+    ``APPLE_MAIL_ACCESS_HELP``), ``FileNotFoundError`` when the directory
+    or a ``V<n>`` store is absent (Apple Mail was never set up here)."""
+    import re as _re
+
+    version = _re.compile(r"^V(\d+)$")
+    if not os.path.isdir(root):
+        # isdir() is False for a protected directory too: ask for the
+        # listing so a permission refusal surfaces as what it is.
+        os.listdir(root)
+        raise FileNotFoundError(f"No Apple Mail directory at {root}")
+    if version.match(os.path.basename(os.path.normpath(root))):
+        os.listdir(root)
+        return root
+    best = None
+    for name in os.listdir(root):
+        m = version.match(name)
+        if m and os.path.isdir(os.path.join(root, name)):
+            if best is None or int(m.group(1)) > best[0]:
+                best = (int(m.group(1)), name)
+    if best is None:
+        raise FileNotFoundError(
+            f"No Apple Mail message store (a V<n> directory) in {root}. "
+            "Set up Apple Mail on this Mac first."
+        )
+    store = os.path.join(root, best[1])
+    os.listdir(store)
+    return store
 
 
 #: Source adapters whose items are files on this server's disk (a watched

@@ -217,6 +217,11 @@ layer, and — where no image lane exists — image files (skipped, counted).
 This phase landed before the lanes had been run in a packaged desktop
 build or against a live parser service; the tests stub those.
 
+A source whose items are not plain files reads them itself: ADR-082 (Apple
+Mail) adds a `materialize_delivery` hook on the adapter that the file
+lane calls first, and makes a relinked (renamed) item take the delivery's
+metadata.
+
 ## Consequences
 
 - A filescape landscape of documents has points, colours by file type and

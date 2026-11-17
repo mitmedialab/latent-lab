@@ -40,6 +40,7 @@ from shared.app_registry import (
     UPLOAD_GENERATE,
     UPLOAD_LIVE_FOLDER,
     UPLOAD_LIVE_URL,
+    UPLOAD_MAIL,
     UPLOAD_MIRROR,
     UPLOAD_SHEET,
     UPLOAD_TENANT_PUSH,
@@ -82,6 +83,8 @@ DOOR_V2_SUPPORT: dict = {
     UPLOAD_SHEET: (V2_DEFAULT, None),
     UPLOAD_TENANT_PUSH: (V2_DEFAULT, None),
     UPLOAD_GENERATE: (V2_DEFAULT, None),
+    # Apple Mail (ADR-082) exists on v2 only; its door forces the engine.
+    UPLOAD_MAIL: (V2_DEFAULT, None),
     UPLOAD_LIVE_URL: (
         V2_EXPLICIT,
         "the v2 live sync skips images unless the embedding space has an "

@@ -23,7 +23,20 @@ import styles from './NewLandscape.module.css';
  * processing state is the existing /upload-progress page, "Recent
  * landscapes" are the user's live-folder datasets, and the embedding step
  * names the provider actually configured rather than asserting on-device.
+ *
+ * "Map your Mail" (ADR-082) is the second door on this sheet: the same
+ * endpoint with source_type=apple_mail. macOS lets an app read
+ * ~/Library/Mail only with Full Disk Access, so the card asks the launcher
+ * first (electronAPI.mailAccess) and, when the answer is no, says exactly
+ * what to switch on. Before anything is created it states where the text
+ * of the messages will be embedded — on the Mac, or by the configured
+ * provider — and the user confirms.
  */
+
+type MailStep = 'idle' | 'checking' | 'denied' | 'missing' | 'confirm';
+
+/** Messages a mail landscape keeps by default (the server's adapter default). */
+const MAIL_DEFAULT_MESSAGES = 25000;
 
 interface EffectiveSettings {
     embedding_provider?: string;
@@ -144,8 +157,8 @@ export default function NewLandscape() {
             : `${ai.embedding_model || 'the configured model'} via ${ai.embedding_provider || 'your provider'}`
         : 'the configured model';
 
-    const createLandscape = useCallback(
-        async (folderPath: string) => {
+    const createSource = useCallback(
+        async (source: { name: string; source_type: string; source_url: string }) => {
             setBusy(true);
             setError(null);
             try {
@@ -154,10 +167,8 @@ export default function NewLandscape() {
                     credentials: 'include',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        name: baseName(folderPath),
+                        ...source,
                         description: '',
-                        source_type: 'folder',
-                        source_url: folderPath,
                         public: false,
                         settings: { engine: 'v2' },
                     }),
@@ -182,6 +193,37 @@ export default function NewLandscape() {
         },
         [router],
     );
+
+    const createLandscape = useCallback(
+        (folderPath: string) =>
+            createSource({ name: baseName(folderPath), source_type: 'folder', source_url: folderPath }),
+        [createSource],
+    );
+
+    // ── Map your Mail (ADR-082) ──────────────────────────────────────
+    const canMapMail = typeof api?.mailAccess === 'function';
+    const [mailStep, setMailStep] = useState<MailStep>('idle');
+    const [mailPath, setMailPath] = useState<string>('~/Library/Mail');
+
+    const checkMail = useCallback(async () => {
+        if (!api?.mailAccess) return;
+        setMailStep('checking');
+        setError(null);
+        try {
+            const access = await api.mailAccess();
+            if (access.path) setMailPath(access.path);
+            if (access.status === 'granted') setMailStep('confirm');
+            else if (access.status === 'denied') setMailStep('denied');
+            else setMailStep('missing');
+        } catch {
+            setMailStep('missing');
+        }
+    }, [api]);
+
+    const createMailLandscape = useCallback(async () => {
+        setMailStep('idle');
+        await createSource({ name: 'Mail', source_type: 'apple_mail', source_url: mailPath });
+    }, [createSource, mailPath]);
 
     const chooseFolder = useCallback(async () => {
         if (!api?.chooseFolder) return;
@@ -251,6 +293,91 @@ export default function NewLandscape() {
                         <div className={styles.formats}>PDF · DOCX · Markdown · Images · Code</div>
                     </div>
                 </div>
+
+                {canMapMail && (
+                    <div className={`fs-glass ${styles.mail}`} data-testid="mail-door">
+                        <div className={styles.mailRow}>
+                            <div className={styles.mailText}>
+                                <div className={styles.mailTitle}>Map your Mail</div>
+                                <div className={styles.mailSub}>
+                                    Every message in Apple Mail as a point, coloured by the mailbox
+                                    you filed it in. Read-only; attachments are not read.
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                className={`fs-btn-accent ${styles.mailButton}`}
+                                onClick={checkMail}
+                                disabled={busy || mailStep === 'checking' || mailStep === 'confirm'}
+                            >
+                                {mailStep === 'checking' ? 'Checking…' : 'Map Apple Mail…'}
+                            </button>
+                        </div>
+
+                        {mailStep === 'denied' && (
+                            <div className={styles.mailNote} role="alert">
+                                <strong>macOS has not let filescape read your Mail yet.</strong>
+                                <ol>
+                                    <li>Open System Settings → Privacy &amp; Security → Full Disk Access.</li>
+                                    <li>Turn on filescape.</li>
+                                    <li>Quit filescape and open it again, then come back here.</li>
+                                </ol>
+                                <button
+                                    type="button"
+                                    className={styles.mailLink}
+                                    onClick={() => api?.openFullDiskAccessSettings?.()}
+                                >
+                                    Open Privacy Settings
+                                </button>
+                            </div>
+                        )}
+
+                        {mailStep === 'missing' && (
+                            <div className={styles.mailNote} role="alert">
+                                No Apple Mail messages were found on this Mac ({tildePath(mailPath, home) || mailPath}).
+                                Set up an account in the Mail app first, then try again.
+                            </div>
+                        )}
+
+                        {mailStep === 'confirm' && (
+                            <div className={styles.mailNote}>
+                                <p>
+                                    filescape will read your messages where Mail keeps them and map the{' '}
+                                    {MAIL_DEFAULT_MESSAGES.toLocaleString()} most recent. Trash, Junk and Drafts
+                                    are left out. New and refiled mail appears on the map as it arrives.
+                                </p>
+                                <p>
+                                    {ai === null || onDevice ? (
+                                        <>Your mail and its embeddings stay on your Mac.</>
+                                    ) : (
+                                        <strong>
+                                            The text of your messages will be sent to {ai.embedding_provider} to
+                                            compute embeddings. Choose a local model in AI Settings to keep it on
+                                            your Mac.
+                                        </strong>
+                                    )}
+                                </p>
+                                <div className={styles.mailActions}>
+                                    <button
+                                        type="button"
+                                        className={`fs-btn-accent ${styles.mailButton}`}
+                                        onClick={createMailLandscape}
+                                        disabled={busy}
+                                    >
+                                        Create mail landscape
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className={styles.mailLink}
+                                        onClick={() => setMailStep('idle')}
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                )}
 
                 <ol className={styles.steps}>
                     <li>

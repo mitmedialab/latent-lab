@@ -117,7 +117,7 @@ def test_every_registered_door_has_a_parity_row(er):
     doors = {
         reg.UPLOAD_SHEET, reg.UPLOAD_FOLDER, reg.UPLOAD_LIVE_URL,
         reg.UPLOAD_LIVE_FOLDER, reg.UPLOAD_MIRROR, reg.UPLOAD_GENERATE,
-        reg.UPLOAD_TENANT_PUSH,
+        reg.UPLOAD_TENANT_PUSH, reg.UPLOAD_MAIL,
     }
     assert set(er.DOOR_V2_SUPPORT) == doors
     for door, (level, reason) in er.DOOR_V2_SUPPORT.items():
