@@ -7,13 +7,16 @@ output for the same (item version, params) and nothing else.
 Slice scope: text-modality items with inline text or pre-parsed content,
 plus image chunks through the media lane (ADR-080, ``shared/ingest/media``:
 native multimodal provider, joint-space vision model, or a VLM caption
-embedded as text — decided by the frozen space). Binary parsing (Docling
-structure chunking) plugs into the 'parse' step when the parser
-integration lands; the chunker here is the word-window default strategy,
-with the strategy field ready for others.
+embedded as text — decided by the frozen space). Items delivered as a
+``raw_ref`` with no inline parts (scanned PDFs, legacy Office files —
+ADR-081 phase 2) are read by the parser service in the 'parse' step; the
+text travels to the 'chunk' step in the parse job's result. The chunker
+here is the word-window default strategy, with the strategy field ready
+for others.
 """
 
 import logging
+import os
 from typing import List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
@@ -25,6 +28,8 @@ from shared.database.v2.models import (
     EmbeddingSpace,
     Item,
     ItemEmbedding,
+    ItemVersion,
+    Job,
 )
 from shared.jobs import step
 
@@ -43,21 +48,90 @@ class SpaceSignatureError(RuntimeError):
     generalized ADR-053 409."""
 
 
+# Parsed text travels in the parse job's result; clip it like the sync
+# clips in-process document text (same variable, same default).
+MAX_PARSED_CHARS = int(os.getenv("LATENTLAB_V2_MAX_DOCUMENT_CHARS", "1000000"))
+
+
+def _version_row(session: Session, item_id: int, version: int) -> Optional[ItemVersion]:
+    return (
+        session.query(ItemVersion)
+        .filter(ItemVersion.item_id == item_id, ItemVersion.version == version)
+        .first()
+    )
+
+
+def _parse_raw(raw_ref: str, mime: Optional[str], name: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
+    """Seam: ``(text, parser_id, reason)`` for a raw file from the parser
+    backend — ``processing_server/utils/document_parse.py`` when this
+    process is a processing-server job worker. Never raises; a process
+    without the backend answers with a reason. Tests monkeypatch."""
+    try:
+        from utils.document_parse import parse_raw_file
+    except Exception as exc:  # noqa: BLE001 — not the processing server
+        return None, None, f"no parser backend in this process ({type(exc).__name__}: {exc})"
+    try:
+        return parse_raw_file(raw_ref, mime, name)
+    except Exception as exc:  # noqa: BLE001 — a parser problem is per-item
+        return None, None, f"{type(exc).__name__}: {exc}"
+
+
+def _parse_raw_item(session: Session, item: Item, version: int) -> dict:
+    """Read a ``raw_ref`` item through the parser service.
+
+    A miss (parser disabled or unreachable, a file it cannot read) is a
+    per-item SOFT failure: one WARNING, a ``parse_failed`` result, and the
+    downstream steps skip — the item stays active without a vector, exactly
+    like an image the media lane could not fetch, so one unreadable scan
+    never errors a dataset. ``/reprocess`` re-enqueues such items
+    (``heal_missing_embeddings`` on the full re-read)."""
+    row = _version_row(session, item.id, version)
+    raw_ref = (row.raw_ref if row is not None else None) or item.raw_ref
+    item_id, mime = item.id, item.mime
+    name = os.path.basename(item.native_id or "") or f"item-{item_id}"
+    # A parse can take minutes: end the transaction first so the connection
+    # is not left idle-in-transaction for Postgres to close under us.
+    session.commit()
+
+    text, parser_id, reason = _parse_raw(raw_ref, mime, name)
+    text = (text or "").strip()
+    if not text:
+        reason = reason or "the parser returned no text"
+        logger.warning(f"parse: item {item_id} ({name}) produced no content: {reason}")
+        return {"parse_failed": str(reason)[:400], "chars": 0}
+    if len(text) > MAX_PARSED_CHARS:
+        text = text[:MAX_PARSED_CHARS].rstrip()
+    row = _version_row(session, item_id, version)
+    if row is not None:
+        row.parser_id = (parser_id or "parser-service")[:64]
+        session.commit()
+    return {"chars": len(text), "parser": parser_id, "text": text}
+
+
 @step("parse")
 def parse_item(session: Session, payload: dict) -> dict:
     """Inline content parts ARE the canonical parsed content for text-mode
-    deliveries, so parse validates and measures. Binary items (raw_ref, no
-    parts) are where the Docling/OCR integration mounts; until then they
-    fail loudly rather than silently producing empty content."""
+    deliveries, so parse validates and measures. An item delivered as a
+    ``raw_ref`` with no parts is read by the parser service here
+    (``_parse_raw_item``); its text rides in this job's result, where the
+    chunk step picks it up."""
     item = session.get(Item, payload["item_id"])
     if item is None:
         return {"skipped": "item deleted"}
     parts = payload.get("parts")
     if not parts:
-        if item.modality != "text" or item.raw_ref:
+        version = payload.get("version", item.version)
+        row = _version_row(session, item.id, version)
+        if (row is not None and row.raw_ref) or (row is None and item.raw_ref):
+            if item.lifecycle != "active":
+                return {"skipped": "item retracted"}
+            if item.version != version:
+                return {"skipped": f"superseded (item at v{item.version}, job for v{version})"}
+            return _parse_raw_item(session, item, version)
+        if item.modality != "text":
             raise RuntimeError(
-                f"binary/ref parse not implemented in this phase "
-                f"(item {item.id}, modality={item.modality})"
+                f"no parse lane for modality {item.modality!r} without a raw_ref "
+                f"(item {item.id})"
             )
         raise RuntimeError(f"item {item.id} delivered no content")
     chars = sum(len(p.get("text") or "") for p in parts)
@@ -65,6 +139,36 @@ def parse_item(session: Session, payload: dict) -> dict:
     if chars == 0 and media == 0:
         raise RuntimeError(f"item {item.id} delivered only empty parts")
     return {"chars": chars, "parts": len(parts), "media_parts": media}
+
+
+def _parsed_text(session: Session, item: Item, version: int, parse_job_id: Optional[int]) -> Optional[str]:
+    """The text the parse step extracted for a raw item: the result of the
+    parse job this chunk job depends on, else the newest finished parse job
+    for this item version."""
+    job = session.get(Job, parse_job_id) if parse_job_id else None
+    if job is None or job.kind != "parse" or job.state != "done":
+        job = None
+        for candidate in (
+            session.query(Job)
+            .filter(
+                Job.dataset_id == item.dataset_id,
+                Job.kind == "parse",
+                Job.state == "done",
+                Job.payload["item_id"].as_integer() == item.id,
+            )
+            .order_by(Job.id.desc())
+            .all()
+        ):
+            if (candidate.payload or {}).get("version") == version:
+                job = candidate
+                break
+    text = ((job.result or {}).get("text") if job is not None else None) or ""
+    return text if text.strip() else None
+
+
+def _is_raw_version(session: Session, item: Item, version: int) -> bool:
+    row = _version_row(session, item.id, version)
+    return bool(row.raw_ref) if row is not None else bool(item.raw_ref)
 
 
 def _word_window_chunks(text: str, target_words: int, overlap_words: int):
@@ -114,10 +218,16 @@ def chunk_item(session: Session, payload: dict) -> dict:
     params = payload.get("params") or {}
     parts = payload.get("parts")
     if not parts:
-        raise RuntimeError(
-            f"chunk step for item {item.id} has no content parts (binary "
-            "path lands with the parser integration)"
-        )
+        if not _is_raw_version(session, item, version):
+            raise RuntimeError(
+                f"chunk step for item {item.id} has no content parts"
+            )
+        text = _parsed_text(session, item, version, payload.get("parse_job_id"))
+        if text is None:
+            # The parse step's soft failure: nothing to chunk, nothing to
+            # embed. The item keeps no chunk set and no vector.
+            return {"skipped": "no parsed content", "chunks": 0}
+        parts = [{"field": "text", "text": text}]
     # Strategy: explicit param wins; multi-field deliveries default to
     # 'fields' (one chunk run per unstructured column, spec §2.3); a lone
     # text part keeps the plain word-window strategy. "whole" (one chunk =
@@ -360,6 +470,8 @@ def embed_item_chunks(session: Session, payload: dict) -> dict:
         .first()
     )
     if chunk_set is None:
+        if _is_raw_version(session, item, version):
+            return {"skipped": "no chunk set (the parse step produced no content)", "embedded": 0}
         raise RuntimeError(f"no chunk set for item {item.id} v{version}")
     all_chunks = (
         session.query(Chunk)

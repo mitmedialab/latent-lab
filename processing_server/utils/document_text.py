@@ -16,9 +16,10 @@ Everything here runs in-process, with no service round trip:
 What it deliberately does NOT do: OCR (a scanned PDF has no text layer),
 the legacy binary Office formats (``.doc`` / ``.ppt`` / ``.xls``) and
 layout analysis. Those need the parser service, which costs seconds to
-minutes per file; they mount at the per-item ``parse`` job in a later
-phase rather than inside the one ``source_sync`` job. A file this module
-cannot read is reported with a reason, never silently dropped.
+minutes per file, so they are read by the per-item ``parse`` job
+(``utils/document_parse.py``) rather than inside the one ``source_sync``
+job. A file this module cannot read is reported with a reason, never
+silently dropped.
 
 Dependency-light on purpose (stdlib at import time; pypdfium2 is imported
 lazily) so unit tests and the app server can import it.
@@ -71,6 +72,9 @@ class ExtractedDocument:
     reason: Optional[str] = None
     #: Page / slide / sheet count where the format has one.
     units: Optional[int] = None
+    #: True when the file is sound but only the parser service can read it
+    #: (a scanned PDF: pages, no text layer).
+    needs_parser: bool = False
 
 
 def document_mime(path: str) -> Optional[str]:
@@ -118,6 +122,7 @@ def _pdf(path: str) -> ExtractedDocument:
             None,
             reason="the PDF has no text layer (a scan); it needs OCR from the parser service",
             units=count,
+            needs_parser=count > 0,
         )
     return ExtractedDocument(text, parser="pdfium", units=count)
 

@@ -235,6 +235,10 @@ def _enqueue_item_dag(
     }
     if parts_payload is not None:
         chunk_payload["parts"] = parts_payload
+    else:
+        # A raw_ref item: the chunk step reads its text from this parse
+        # job's result (a deduped parse resolves to the finished row).
+        chunk_payload["parse_job_id"] = parse.id
     chunk = enqueue(
         session,
         "chunk",

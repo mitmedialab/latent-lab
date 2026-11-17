@@ -140,8 +140,8 @@ behavior:
   gated by the per-door parity table `DOOR_V2_SUPPORT`: the
   default moves `sheet` (CSV / Google Sheets / SDK), `tenant-push` and
   `generate`; `live-url` is explicit-only (the v2 sync reads text and
-  PDF / DOCX / PPTX / XLSX but skips images, scans and legacy Office files,
-  and has no author lane; its `folder` source type has its own row, see
+  documents but skips images, needs the parser service for scans and
+  legacy Office files, and has no author lane; its `folder` source type has its own row, see
   the file lane below); `folder`, `live-folder` and `mirror` have no v2
   lane, stay on legacy with the reason logged, and answer an explicit `v2`
   with a 422 (a user-tier pin is normalised to `legacy` on the row — it used
@@ -271,16 +271,28 @@ behavior:
   door). `/reprocess` on a v2 live dataset sends `full_state: true` in the
   `source_sync` payload (the sync token is withheld, the whole source is
   re-read, hashes keep it a no-op) — how a dataset from an older release
-  gains its PDFs and metadata. Still skipped, counted by reason in the
-  sync result's `skipped_files` and one INFO line: images, scanned PDFs,
-  `.doc` / `.ppt` / `.xls`, files over `LATENTLAB_V2_MAX_TEXT_BYTES` /
-  `LATENTLAB_V2_MAX_DOCUMENT_BYTES`; extracted text is clipped at
+  gains its PDFs and metadata. **Parser lane (phase 2)**: with
+  `OCR_PARSING=true`, scanned PDFs (`ExtractedDocument.needs_parser`) and
+  `.doc` / `.ppt` / `.xls` are delivered as `raw_ref=file://…` items with
+  no parts and the file's SHA-256 as content hash (`_raw_delivery`); the
+  per-item `parse` job reads them through the parser service
+  (`steps._parse_raw` seam → `utils/document_parse.parse_raw_file`, which
+  checks the path against the folder allowlist and `GIT_REPOS_PATH` and
+  never raises), committing before the call; the text travels to `chunk`
+  in the parse job's `result` (`parse_job_id` in the chunk payload — no
+  storage prefix), `item_version.parser_id` records provenance. A parser
+  miss is a per-item soft failure (`parse_failed`; `chunk` / `embed` skip;
+  the item stays active, vector-less, never a failed job) and the full
+  re-read retries it via `heal_missing_embeddings` (file sources only).
+  Never call the parser from `source_sync`. Still skipped, counted by
+  reason in the sync result's `skipped_files` and one INFO line: images,
+  the parser-only formats while `OCR_PARSING` is off, files over
+  `LATENTLAB_V2_MAX_TEXT_BYTES` / `LATENTLAB_V2_MAX_DOCUMENT_BYTES`; extracted text is clipped at
   `LATENTLAB_V2_MAX_DOCUMENT_CHARS`. The sync commits before reading the
   tree so no transaction idles through a long extraction. Routing: the
   `folder` source has its own row, `engine_routing.LIVE_SOURCE_V2_SUPPORT`
   (`V2_EXPLICIT`; `decide_engine(..., source_type=)`), the switch for the
-  later phases (parser at the `parse` step, images + local tiles, then the
-  default). Tests: `tests/test_v2_file_lane.py`, the folder cases in
+  later phases (images + local tiles, then the default). Tests: `tests/test_v2_file_lane.py`, the folder cases in
   `tests/test_redesign_p2_doors.py`, `tests/test_default_engine.py`,
   `tests/test_default_engine_doors.py`.
 - **Live bridge + serving (ADR-070)**: v2 live git datasets sync via

@@ -360,6 +360,151 @@ def test_folder_door_documents_metadata_and_full_reread(
 
 
 @needs_pg
+def test_folder_door_parser_lane_soft_failure_and_recovery(
+    engine, S, tmp_path, monkeypatch, fake_embedder
+):
+    """ADR-081 phase 2: a file only the parser service can read is an item
+    whose ``parse`` job calls the parser. A parser miss is a per-item soft
+    failure (the dataset still completes, the other items are placed); the
+    full re-read retries it; an unchanged parsed file is never parsed
+    twice; an edit re-parses."""
+    from shared.database.v2.models import (
+        Chunk, ChunkSet, Item, ItemEmbedding, ItemVersion, Job,
+    )
+    from shared.ingest import drain_queue_sync, steps
+
+    root = tmp_path / "scans"
+    root.mkdir()
+    (root / "a.md").write_text("plain notes about archives")
+    (root / "memo.doc").write_bytes(b"\xd0\xcf\x11\xe0 legacy word bytes")
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+    monkeypatch.setenv("LIVE_SOURCES_PATH", str(tmp_path / "state4"))
+
+    world = _mk_world(engine, S, "folder", root, monkeypatch)
+    world["dataset"].status = "processing"
+
+    import ingest_v2
+
+    monkeypatch.setattr(ingest_v2, "_parser_enabled", lambda: True)
+    parser = {"answer": (None, None, "parser service call failed (ConnectError)"), "calls": []}
+
+    def _fake_parse(raw_ref, mime, name):
+        parser["calls"].append((raw_ref, mime, name))
+        return parser["answer"]
+
+    monkeypatch.setattr(steps, "_parse_raw", _fake_parse)
+
+    def _adapter():
+        from live_sources.folder_adapter import FolderSourceAdapter
+
+        return FolderSourceAdapter(
+            dataset_id=world["dataset_id"],
+            source_url=str(root),
+            is_processable=lambda p: p.endswith((".md", ".doc")),
+        )
+
+    def _state():
+        with S() as s:
+            items = {
+                i.native_id: i
+                for i in s.query(Item).filter(
+                    Item.dataset_id == world["dataset_id"], Item.lifecycle == "active"
+                )
+            }
+            embedded = {
+                native: s.query(ItemEmbedding).filter(ItemEmbedding.item_id == i.id).count()
+                for native, i in items.items()
+            }
+            failed = (
+                s.query(Job)
+                .filter(Job.dataset_id == world["dataset_id"], Job.state == "failed")
+                .count()
+            )
+            return items, embedded, failed
+
+    # ── the parser is down: the scan is a soft failure, nothing errors ──
+    result = _sync(S, world, _adapter())
+    assert result["created"] == 2 and result["skipped_files"] == {}
+    items, embedded, failed = _state()
+    assert set(items) == {"a.md", "memo.doc"}
+    assert items["memo.doc"].raw_ref == f"file://{root / 'memo.doc'}"
+    assert items["memo.doc"].item_metadata["parser"] == "parser-service"
+    assert embedded == {"a.md": 1, "memo.doc": 0}
+    assert failed == 0
+    assert parser["calls"] == [(f"file://{root / 'memo.doc'}", "application/msword", "memo.doc")]
+    with S() as s:
+        parse_job = (
+            s.query(Job)
+            .filter(Job.dataset_id == world["dataset_id"], Job.kind == "parse")
+            .order_by(Job.id.desc())
+            .all()
+        )
+        soft = [j for j in parse_job if (j.result or {}).get("parse_failed")]
+        assert len(soft) == 1 and "ConnectError" in soft[0].result["parse_failed"]
+
+    # A delta sync does not retry (nothing changed on disk).
+    _sync(S, world, _adapter())
+    assert len(parser["calls"]) == 1
+
+    # ── the parser is back: the full re-read heals the item ─────────────
+    parser["answer"] = ("Recognised memo text about budgets", "parser-service", None)
+    with S() as s:
+        result = ingest_v2.sync_dataset_to_v2(
+            s, world["dataset"], adapter=_adapter(), full_state=True
+        )
+    drain_queue_sync(S)
+    assert result["created"] == 0 and len(parser["calls"]) == 2
+    items, embedded, failed = _state()
+    assert embedded == {"a.md": 1, "memo.doc": 1} and failed == 0
+    with S() as s:
+        memo = items["memo.doc"]
+        row = (
+            s.query(ItemVersion)
+            .filter(ItemVersion.item_id == memo.id, ItemVersion.version == memo.version)
+            .one()
+        )
+        assert row.parser_id == "parser-service" and row.raw_ref == memo.raw_ref
+        texts = [
+            c.text
+            for c in s.query(Chunk)
+            .join(ChunkSet, Chunk.chunk_set_id == ChunkSet.id)
+            .filter(ChunkSet.item_id == memo.id)
+        ]
+        assert texts == ["Recognised memo text about budgets"]
+    assert any("Recognised memo text" in t for call in fake_embedder for t in call)
+
+    # ── parsed once: another full re-read does not call the parser ──────
+    with S() as s:
+        result = ingest_v2.sync_dataset_to_v2(
+            s, world["dataset"], adapter=_adapter(), full_state=True
+        )
+    drain_queue_sync(S)
+    assert result["unchanged"] == 2 and len(parser["calls"]) == 2
+
+    # ── an edit is new bytes: a new version, parsed again ───────────────
+    import time as _time
+
+    _time.sleep(0.01)
+    (root / "memo.doc").write_bytes(b"\xd0\xcf\x11\xe0 edited legacy word bytes")
+    parser["answer"] = ("Second edition of the memo", "parser-service", None)
+    result = _sync(S, world, _adapter())
+    assert result["modified"] == 1 and len(parser["calls"]) == 3
+    items, embedded, failed = _state()
+    assert items["memo.doc"].version == 2 and embedded["memo.doc"] == 1 and failed == 0
+    with S() as s:
+        texts = [
+            c.text
+            for c in s.query(Chunk)
+            .join(ChunkSet, Chunk.chunk_set_id == ChunkSet.id)
+            .filter(
+                ChunkSet.item_id == items["memo.doc"].id,
+                ChunkSet.item_version == 2,
+            )
+        ]
+        assert texts == ["Second edition of the memo"]
+
+
+@needs_pg
 def test_folder_cleanup_never_touches_the_watched_tree(
     engine, S, tmp_path, monkeypatch
 ):

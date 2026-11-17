@@ -44,7 +44,7 @@ MAX_DOCUMENT_CHARS = int(os.getenv("LATENTLAB_V2_MAX_DOCUMENT_CHARS", "1000000")
 
 # Why a changed file produced no delivery (keys of the per-sync summary).
 SKIP_IMAGE = "image (not embedded by the file lane yet)"
-SKIP_PARSER_ONLY = "legacy Office format (needs the parser service)"
+SKIP_PARSER_ONLY = "legacy Office format (needs the parser service; OCR_PARSING is off)"
 SKIP_NO_TEXT = "document without extractable text"
 SKIP_TOO_LARGE = "too large"
 SKIP_UNREADABLE = "not readable as text"
@@ -184,7 +184,9 @@ def _read_text_file(identifier: str, native_id: str, size: int, skipped: Optiona
 
 def _read_document(identifier: str, native_id: str, size: int, skipped: Optional[dict]):
     """``ExtractedDocument`` for a PDF / DOCX / PPTX / XLSX, or None (the
-    reason logged and counted). Seam: tests may monkeypatch."""
+    reason logged and counted). A sound document that only the parser
+    service can read (``needs_parser``: a scan) is returned as it is, with
+    ``text=None``, for the caller to route. Seam: tests may monkeypatch."""
     from utils.document_text import extract_document_text
 
     if size > MAX_DOCUMENT_BYTES:
@@ -194,11 +196,67 @@ def _read_document(identifier: str, native_id: str, size: int, skipped: Optional
         _note_skip(skipped, SKIP_TOO_LARGE)
         return None
     doc = extract_document_text(identifier, max_chars=MAX_DOCUMENT_CHARS)
-    if doc.text is None:
+    if doc.text is None and not (doc.needs_parser and _parser_enabled()):
         logger.info(f"v2 sync: {native_id} skipped: {doc.reason}")
         _note_skip(skipped, SKIP_NO_TEXT)
         return None
     return doc
+
+
+def _parser_enabled() -> bool:
+    """Whether files only the parser service can read are worth delivering
+    (``OCR_PARSING``). Seam: tests monkeypatch."""
+    from utils.document_parse import parser_enabled
+
+    return parser_enabled()
+
+
+def _file_sha256(path: str) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _raw_delivery(
+    adapter, identifier: str, native_id: str, mime: str, size: int,
+    units: Optional[int], skipped: Optional[dict],
+) -> Optional[ItemDelivery]:
+    """A file only the parser service can read (a scanned PDF, a legacy
+    Office document), delivered as a ``raw_ref``: no inline text, content
+    identity = the file's bytes. The per-item ``parse`` job sends it to the
+    parser (``utils/document_parse.py``) — never this sync job, which would
+    sit for hours on a folder of scans."""
+    if size > MAX_DOCUMENT_BYTES:
+        logger.warning(
+            f"v2 sync: {native_id} is {size} bytes (> {MAX_DOCUMENT_BYTES}); skipped"
+        )
+        _note_skip(skipped, SKIP_TOO_LARGE)
+        return None
+    try:
+        content_hash = _file_sha256(identifier)
+    except OSError as e:
+        logger.warning(f"v2 sync: cannot read {native_id}: {e}")
+        _note_skip(skipped, SKIP_UNREADABLE)
+        return None
+    link = None
+    try:
+        link = adapter.link_for(identifier)
+    except Exception:
+        pass
+    return ItemDelivery(
+        native_id=native_id,
+        raw_ref=f"file://{identifier}",
+        content_hash=content_hash,
+        title=os.path.basename(native_id),
+        link=link,
+        event_date=_event_date_for(identifier, native_id, "", []),
+        metadata=file_metadata(native_id, mime, size, parser="parser-service", units=units),
+        mime=mime,
+    )
 
 
 def _materialize_delivery(
@@ -211,11 +269,13 @@ def _materialize_delivery(
 
     Text files are delivered as they are; PDF, DOCX, PPTX and XLSX files
     are delivered as their extracted text (``utils/document_text.py`` —
-    in-process, no parser round trip). Every delivery carries the file's
-    metadata (``file_metadata``). Returns None for what this lane cannot
-    read yet — images, legacy Office formats, scanned PDFs, oversized or
-    undecodable files — with the reason counted in ``skipped`` (never
-    silent)."""
+    in-process, no parser round trip). Scanned PDFs and legacy Office
+    files are delivered as a ``raw_ref`` for the per-item ``parse`` job when
+    the parser service is on (``_raw_delivery``). Every delivery carries
+    the file's metadata (``file_metadata``). Returns None for what this
+    lane cannot read — images, oversized or undecodable files, and the
+    parser-only formats while ``OCR_PARSING`` is off — with the reason
+    counted in ``skipped`` (never silent)."""
     from utils.document_text import document_mime, needs_parser_service
 
     native_id = _relative_native_id(adapter, identifier)
@@ -233,8 +293,16 @@ def _materialize_delivery(
         doc = _read_document(identifier, native_id, size, skipped)
         if doc is None:
             return None
+        if doc.text is None:  # a scan, and the parser service is on
+            return _raw_delivery(
+                adapter, identifier, native_id, mime, size, doc.units, skipped
+            )
         text, parser, units = doc.text, doc.parser, doc.units
     elif needs_parser_service(native_id):
+        if _parser_enabled():
+            return _raw_delivery(
+                adapter, identifier, native_id, mime, size, None, skipped
+            )
         logger.debug(f"v2 sync: {native_id} skipped: {SKIP_PARSER_ONLY}")
         _note_skip(skipped, SKIP_PARSER_ONLY)
         return None
@@ -541,6 +609,16 @@ def sync_dataset_to_v2(session, dataset, adapter=None, full_state: bool = False)
         retractions=retractions,
         chunk_params=chunk_params,
     )
+
+    if full_state and chunk_params is None:
+        # An explicit full re-read (/reprocess) also retries the items that
+        # ended without a vector — a scan parsed while the parser service
+        # was down, an embed that failed: their content keys read "done",
+        # so only a forced re-enqueue recomputes. (File sources only: a
+        # push source's items carry their own vectors and chunk strategy.)
+        from shared.ingest.engine import heal_missing_embeddings
+
+        heal_missing_embeddings(session, dataset.id, space.id, deliveries, result)
 
     # Scheduling state is RECONCILED, not derived from this run's diff
     # alone: a retried sync re-delivers content that hashes unchanged

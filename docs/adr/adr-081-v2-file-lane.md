@@ -1,6 +1,6 @@
 # ADR-081: The v2 file lane (documents and per-file metadata for folder sources)
 
-**Status:** Accepted (phase 1 landed; phases 2–4 planned)
+**Status:** Accepted (phases 1 and 2 landed; phases 3–4 planned)
 **Date:** 2026-11-17
 **Builds on:** ADR-069 (the v2 ingest DAG), ADR-070 (the live bridge),
 ADR-071 (the v2 `folder` source), ADR-074 (branded deployments: filescape),
@@ -17,12 +17,12 @@ no filescape screen calls them.
 
 What it got from v2 was much less than the legacy folder lanes give:
 
-| Capability | Legacy folder lanes | v2 folder source before this ADR | After phase 1 |
+| Capability | Legacy folder lanes | v2 folder source before this ADR | After phases 1–2 |
 |---|---|---|---|
 | Plain text / code | read directly | read (≤ 2 MiB, UTF-8) | unchanged |
 | PDF | parser service, or pypdfium2 text | **skipped** (not UTF-8) | text layer via pypdfium2 |
 | DOCX / PPTX / XLSX | parser service | **skipped** | text via the standard library |
-| Scanned PDF, `.doc` / `.ppt` / `.xls` | parser service (OCR / docling) | skipped | skipped, counted by reason (phase 2) |
+| Scanned PDF, `.doc` / `.ppt` / `.xls` | parser service (OCR / docling) | skipped | parser service, one `parse` job per file, when `OCR_PARSING` is on (phase 2); otherwise skipped, counted by reason |
 | Images | vision embed or parser caption | skipped | skipped, counted by reason (phase 3) |
 | `group` (colour by file type) | MIME type | **none**: no metadata, and the door's `source` row had no field map | MIME type |
 | Other metadata | none | none | `folder`, `top_folder`, `extension`, `size_bytes`, `parser`, `pages` |
@@ -77,15 +77,42 @@ Limits: `LATENTLAB_V2_MAX_DOCUMENT_BYTES` (200 MB, the file) and
 `LATENTLAB_V2_MAX_DOCUMENT_CHARS` (1,000,000, the extracted text) beside
 the existing `LATENTLAB_V2_MAX_TEXT_BYTES`.
 
+### Phase 2 (landed): the parser at the `parse` step
+
+1. **Parser-only files travel as raw refs.** With `OCR_PARSING=true`
+   (the desktop app's default), a scanned PDF (pages, no text layer) and a
+   `.doc` / `.ppt` / `.xls` file are delivered with
+   `raw_ref = file://<path>`, no inline parts, and the SHA-256 of the
+   file's bytes as content identity (`ingest_v2._raw_delivery`). A PDF
+   with a text layer stays on the in-process lane. With the parser off
+   they are skipped and counted, as in phase 1.
+2. **The `parse` job reads the file.** `steps.parse_item` →
+   `_parse_raw_item` → `processing_server/utils/document_parse.py`, which
+   calls the same parser client the legacy step 2 uses, one file per job:
+   parallel with the worker pool, visible on the progress ladder, retried
+   by content key only when the bytes change, and never inside
+   `source_sync`. The step commits before the call, so no transaction
+   idles through a long parse. The path is checked against the roots a
+   live source may occupy (the folder allowlist, the git / Drive working
+   trees) before anything is opened.
+3. **The text rides in the parse job's result** to the `chunk` step
+   (`parse_job_id` in the chunk payload) — the same place inline parts
+   already live, so there is no new storage prefix to purge, transfer or
+   leak. `item_version.parser_id` records the provenance.
+4. **A parser miss is a per-item soft failure**, like an image the media
+   lane could not fetch: one WARNING, a `parse_failed` result, `chunk` and
+   `embed` skip, and the item stays active without a vector. One
+   unreadable scan never errors a dataset.
+5. **Reprocess retries.** The full re-read calls
+   `heal_missing_embeddings` for file sources, force-re-enqueueing the DAG
+   of every active item without a vector — the scans parsed while the
+   parser was down.
+
+Not in phase 2: layout-aware parsing of PDFs that already have a text
+layer (they keep the fast lane), and parser-extracted images.
+
 ### Later phases
 
-- **Phase 2 — the parser at the `parse` step.** Scanned PDFs, legacy
-  Office formats and layout-aware parsing go through the OCR parser
-  service as per-item `parse` jobs on a `raw_ref` delivery (content hash =
-  file bytes), with the parsed text stored (`item_version.parsed_ref`,
-  `parser_id`) for the `chunk` step. Per item, so it is parallel,
-  retriable and visible in the progress ladder; never inside
-  `source_sync`.
 - **Phase 3 — images and tiles.** Image files as media parts with a local
   ref (`fetch_media(allow_local=True)`, allowed only for refs under the
   dataset's own source root), embedded by the ADR-080 lanes;
@@ -101,16 +128,21 @@ the existing `LATENTLAB_V2_MAX_TEXT_BYTES`.
 - A filescape landscape of documents has points, colours by file type and
   filters by folder, extension and size. Existing landscapes get there
   with Reprocess.
-- Document text is extracted without layout analysis: multi-column PDFs
-  read in PDFium's order, tables flatten. Phase 2 is the answer where that
-  matters.
+- Document text with a text layer is extracted without layout analysis:
+  multi-column PDFs read in PDFium's order, tables flatten.
+- Parsed text lives in the job table (the parse job's result), as inline
+  parts already do in job payloads. Job rows are not pruned today except
+  with their dataset; a future pruner must keep a finished parse row until
+  its chunk job has run (a chunk job that finds no text skips softly, and
+  Reprocess re-parses).
 - A full re-read costs one read (and one extraction) per file; nothing is
   re-embedded unless its text changed.
 
 ## Tests
 
 `tests/test_v2_file_lane.py` (pure: extractors, deliveries, metadata, skip
-reasons), `tests/test_redesign_p2_doors.py::
-test_folder_door_documents_metadata_and_full_reread` (pgvector Postgres),
+reasons, raw deliveries, the parser backend), `tests/test_redesign_p2_doors.py::
+test_folder_door_documents_metadata_and_full_reread` and
+`::test_folder_door_parser_lane_soft_failure_and_recovery` (pgvector Postgres),
 the folder-source cases in `tests/test_default_engine.py` and
 `tests/test_default_engine_doors.py`.

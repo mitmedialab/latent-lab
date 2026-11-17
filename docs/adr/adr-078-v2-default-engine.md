@@ -442,10 +442,15 @@ tests in `tests/test_v2_viewer_parity.py`:
   an explicit `engine: v2` — has its own parity row
   (`LIVE_SOURCE_V2_SUPPORT`, still `V2_EXPLICIT`). `tests/test_v2_file_lane.py`,
   `tests/test_redesign_p2_doors.py`.
-- **Still legacy-only** — the parser lane (scanned PDFs, legacy Office
-  formats), image files and local-file tiles on the live sync (ADR-081
-  phases 2–3) and the author lane; the Mirror enrichment stages as v2 job
+- **Phase S — the v2 file lane, phase 2 (done; ADR-081).** With
+  `OCR_PARSING=true`, scanned PDFs and `.doc` / `.ppt` / `.xls` files are
+  delivered as `raw_ref` items and read by the parser service in the
+  per-item `parse` job (`processing_server/utils/document_parse.py`); the
+  text reaches `chunk` through the parse job's result; a parser miss is a
+  per-item soft failure that Reprocess retries.
+- **Still legacy-only** — image files and local-file tiles on the live
+  sync (ADR-081 phase 3) and the author lane; the Mirror enrichment stages as v2 job
   kinds; the multipart folder and local live-folder doors; the Nomic text
   + Nomic vision pair as a joint lane. `DOOR_V2_SUPPORT` levels are
-  unchanged by phases A–R.
+  unchanged by phases A–S.
 

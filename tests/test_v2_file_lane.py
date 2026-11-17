@@ -10,6 +10,11 @@ Pure tests — no database. They pin
   metadata (``group`` = MIME type, as the legacy folder ingest records it),
   and what the lane cannot read yet is counted by reason, never silent.
 
+- the parser lane (phase 2): scanned PDFs and legacy Office files travel
+  as a ``raw_ref`` when the parser service is on, and
+  ``utils/document_parse.py`` reads one for the ``parse`` step without
+  ever raising.
+
 The Postgres-backed end of the same lane (items, served group / metadata,
 refresh of unchanged items, the full re-read) is in
 ``tests/test_redesign_p2_doors.py``.
@@ -327,3 +332,150 @@ def test_v2_source_config_maps_the_group_column():
     assert v2_source_config("folder") == {
         "source_type": "folder", "field_map": {"group": "group"},
     }
+
+
+# ── phase 2: the parser lane ─────────────────────────────────────────
+
+def test_pdf_scan_is_flagged_for_the_parser_and_a_broken_file_is_not(tmp_path):
+    pytest.importorskip("pypdfium2")
+    from utils.document_text import extract_document_text
+
+    scan = extract_document_text(str(write_pdf(tmp_path / "scan.pdf", [])))
+    assert scan.text is None and scan.needs_parser and scan.units == 1
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(b"not a pdf at all")
+    doc = extract_document_text(str(broken))
+    assert doc.text is None and not doc.needs_parser
+
+
+def test_parser_only_files_are_delivered_as_raw_refs_when_the_parser_is_on(
+    ingest_v2, tmp_path, monkeypatch
+):
+    import hashlib
+
+    monkeypatch.setattr(ingest_v2, "_parser_enabled", lambda: True)
+    (tmp_path / "old").mkdir()
+    path = tmp_path / "old" / "memo.doc"
+    path.write_bytes(b"\xd0\xcf\x11\xe0 legacy word bytes")
+    skipped = {}
+    d = ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path), skipped=skipped)
+    assert skipped == {}
+    assert d.native_id == "old/memo.doc" and d.title == "memo.doc"
+    # No inline content: the per-item parse job reads the file.
+    assert d.text is None and d.parts is None and d.resolved_parts() is None
+    assert d.raw_ref == f"file://{path}"
+    assert d.content_hash == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert d.resolved_hash() == d.content_hash
+    assert d.mime == "application/msword"
+    assert d.metadata["group"] == "application/msword"
+    assert d.metadata["parser"] == "parser-service" and d.metadata["folder"] == "old"
+    assert d.link == f"file://{path}" and d.event_date is not None
+
+
+def test_a_scanned_pdf_follows_the_parser_switch(ingest_v2, tmp_path, monkeypatch):
+    pytest.importorskip("pypdfium2")
+    path = write_pdf(tmp_path / "scan.pdf", [])
+
+    monkeypatch.setattr(ingest_v2, "_parser_enabled", lambda: False)
+    skipped = {}
+    assert ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path), skipped=skipped) is None
+    assert skipped == {ingest_v2.SKIP_NO_TEXT: 1}
+
+    monkeypatch.setattr(ingest_v2, "_parser_enabled", lambda: True)
+    d = ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path))
+    assert d.raw_ref == f"file://{path}" and d.resolved_parts() is None
+    assert d.metadata["pages"] == 1 and d.metadata["parser"] == "parser-service"
+
+
+def test_a_pdf_with_a_text_layer_never_goes_to_the_parser(ingest_v2, tmp_path, monkeypatch):
+    pytest.importorskip("pypdfium2")
+    monkeypatch.setattr(ingest_v2, "_parser_enabled", lambda: True)
+    path = write_pdf(tmp_path / "paper.pdf", ["Readable text"])
+    d = ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path))
+    assert d.raw_ref is None and "Readable text" in d.text
+    assert d.metadata["parser"] == "pdfium"
+
+
+def test_an_oversized_parser_file_is_skipped_unhashed(ingest_v2, tmp_path, monkeypatch):
+    monkeypatch.setattr(ingest_v2, "_parser_enabled", lambda: True)
+    monkeypatch.setattr(ingest_v2, "MAX_DOCUMENT_BYTES", 4)
+    path = tmp_path / "big.ppt"
+    path.write_bytes(b"0123456789")
+    skipped = {}
+    assert ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path), skipped=skipped) is None
+    assert skipped == {ingest_v2.SKIP_TOO_LARGE: 1}
+
+
+@pytest.fixture()
+def document_parse(tmp_path, monkeypatch):
+    from utils import document_parse as module
+
+    monkeypatch.setenv("OCR_PARSING", "true")
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path / "allowed"))
+    monkeypatch.setenv("GIT_REPOS_PATH", str(tmp_path / "repos"))
+    (tmp_path / "allowed").mkdir()
+    (tmp_path / "repos" / "7").mkdir(parents=True)
+    return module
+
+
+def test_parse_raw_file_returns_the_parser_text(document_parse, tmp_path, monkeypatch):
+    path = tmp_path / "allowed" / "scan.pdf"
+    path.write_bytes(b"%PDF scan")
+    seen = []
+
+    def _service(p, mime, name):
+        seen.append((p, mime, name))
+        return {"text": "  recognised words  "}
+
+    monkeypatch.setattr(document_parse, "_parse_with_service", _service)
+    text, parser_id, reason = document_parse.parse_raw_file(
+        f"file://{path}", "application/pdf", "scan.pdf"
+    )
+    assert (text, parser_id, reason) == ("recognised words", "parser-service", None)
+    assert seen == [(os.path.realpath(path), "application/pdf", "scan.pdf")]
+    # A git / Drive working tree is an allowed root too.
+    tree_file = tmp_path / "repos" / "7" / "old.doc"
+    tree_file.write_bytes(b"x")
+    assert document_parse.parse_raw_file(f"file://{tree_file}", None, "old.doc")[0] == "recognised words"
+
+
+def test_parse_raw_file_never_raises_and_always_says_why(document_parse, tmp_path, monkeypatch):
+    inside = tmp_path / "allowed" / "scan.pdf"
+    inside.write_bytes(b"%PDF scan")
+    outside = tmp_path / "elsewhere.pdf"
+    outside.write_bytes(b"%PDF")
+    calls = []
+    monkeypatch.setattr(
+        document_parse, "_parse_with_service", lambda *a: calls.append(a) or {"text": "t"}
+    )
+
+    def reason_for(ref):
+        text, parser_id, reason = document_parse.parse_raw_file(ref, "application/pdf", "f.pdf")
+        assert text is None and parser_id is None
+        return reason
+
+    # Nothing outside the allowed roots is ever opened or sent.
+    assert "outside every allowed source root" in reason_for(f"file://{outside}")
+    assert "outside every allowed source root" in reason_for(
+        f"file://{tmp_path}/allowed/../elsewhere.pdf"
+    )
+    assert "not a local file reference" in reason_for("https://example.com/a.pdf")
+    assert "not a local file reference" in reason_for(None)
+    assert "no such file" in reason_for(f"file://{tmp_path}/allowed/missing.pdf")
+    assert calls == []
+
+    monkeypatch.setattr(
+        document_parse, "_parse_with_service", lambda *a: {"text": "", "error": "Timeout"}
+    )
+    assert reason_for(f"file://{inside}") == "parser service: Timeout"
+    monkeypatch.setattr(document_parse, "_parse_with_service", lambda *a: {})
+    assert "returned no text" in reason_for(f"file://{inside}")
+
+    def _boom(*a):
+        raise ConnectionError("refused")
+
+    monkeypatch.setattr(document_parse, "_parse_with_service", _boom)
+    assert "ConnectionError" in reason_for(f"file://{inside}")
+
+    monkeypatch.setenv("OCR_PARSING", "false")
+    assert "disabled" in reason_for(f"file://{inside}")
