@@ -134,8 +134,58 @@ def test_parity_levels_match_the_audit(er):
     assert level["generate"] == er.V2_DEFAULT
     assert level["live-url"] == er.V2_EXPLICIT
     assert level["folder"] == er.V2_NONE
-    assert level["live-folder"] == er.V2_NONE
+    assert level["live-folder"] == er.V2_DEFAULT   # ADR-081 phase 4
     assert level["mirror"] == er.V2_NONE
+
+
+# ── the folder source: filescape's door (ADR-081) ────────────────────
+
+
+def test_folder_source_has_its_own_row_on_the_live_url_door(er):
+    """``POST /create-live-url-dataset`` serves several adapters; the local
+    ``folder`` source — the one the filescape desktop app creates every
+    landscape through — answers with its own parity row, at the default
+    since ADR-081 phase 4."""
+    assert er.door_v2_support("live-url", "folder") == er.LIVE_SOURCE_V2_SUPPORT["folder"]
+    assert er.LIVE_SOURCE_V2_SUPPORT["folder"] == (er.V2_DEFAULT, None)
+    # Other adapters, and other doors, are untouched by the source type.
+    assert er.door_v2_support("live-url", "git") == er.DOOR_V2_SUPPORT["live-url"]
+    assert er.door_v2_support("live-url") == er.DOOR_V2_SUPPORT["live-url"]
+    assert er.door_v2_support("sheet", "folder") == er.DOOR_V2_SUPPORT["sheet"]
+    for level, reason in er.LIVE_SOURCE_V2_SUPPORT.values():
+        assert level in (er.V2_DEFAULT, er.V2_EXPLICIT, er.V2_NONE)
+        assert (reason is None) == (level == er.V2_DEFAULT)
+
+
+def test_folder_source_follows_the_default_and_git_does_not(er):
+    assert er.decide_engine("live-url", system={}, source_type="folder").is_v2
+    d = er.decide_engine("live-url", system={"default_engine": "v2"}, source_type="folder")
+    assert d.is_v2 and d.source == "deployment" and d.note is None
+    assert not er.decide_engine("live-url", system={}, source_type="git").is_v2
+    # What filescape sends is still honoured as a request.
+    asked = er.decide_engine(
+        "live-url", request_overrides={"engine": "v2"}, settings_seed={"engine": "v2"},
+        system={}, source_type="folder",
+    )
+    assert asked.is_v2 and asked.source == "request"
+
+
+def test_legacy_knob_keeps_the_folder_doors_on_legacy(er, monkeypatch):
+    """``LATENTLAB_DEFAULT_ENGINE=legacy`` (or the admin AI Setting) is the
+    way back: both folder doors stay on the 12-step pipeline."""
+    for system in ({"default_engine": "legacy"},):
+        assert not er.decide_engine("live-url", system=system, source_type="folder").is_v2
+        assert not er.decide_engine("live-folder", system=system).is_v2
+    monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "legacy")
+    assert not er.decide_engine("live-folder", system={}).is_v2
+    # An explicit request, or a user pin, still decides either way.
+    assert er.decide_engine(
+        "live-url", request_overrides={"engine": "v2"}, settings_seed={"engine": "v2"},
+        system={}, source_type="folder",
+    ).is_v2
+    assert not er.decide_engine(
+        "live-folder", settings_seed={"engine": "legacy"}, system={"default_engine": "v2"}
+    ).is_v2
 
 
 def test_unregistered_door_fails_closed(er):
@@ -146,13 +196,13 @@ def test_unregistered_door_fails_closed(er):
 # ── decide_engine: knob unset ────────────────────────────────────────
 
 
-@pytest.mark.parametrize("door", ["sheet", "tenant-push", "generate"])
+@pytest.mark.parametrize("door", ["sheet", "tenant-push", "generate", "live-folder"])
 def test_knob_unset_doors_at_parity_are_v2(er, door):
     d = er.decide_engine(door, system={})
     assert d.is_v2 and d.source == "builtin" and d.note is None
 
 
-@pytest.mark.parametrize("door", ["live-url", "folder", "live-folder", "mirror"])
+@pytest.mark.parametrize("door", ["live-url", "folder", "mirror"])
 def test_knob_unset_doors_without_parity_stay_legacy_with_a_reason(er, door):
     d = er.decide_engine(door, system={})
     assert d.engine == "legacy" and not d.is_v2
@@ -162,13 +212,13 @@ def test_knob_unset_doors_without_parity_stay_legacy_with_a_reason(er, door):
 # ── decide_engine: knob = v2 ─────────────────────────────────────────
 
 
-@pytest.mark.parametrize("door", ["sheet", "tenant-push", "generate"])
+@pytest.mark.parametrize("door", ["sheet", "tenant-push", "generate", "live-folder"])
 def test_knob_v2_moves_the_doors_at_parity(er, door):
     d = er.decide_engine(door, system={"default_engine": "v2"})
     assert d.is_v2 and d.source == "deployment" and d.note is None
 
 
-@pytest.mark.parametrize("door", ["live-url", "folder", "live-folder", "mirror"])
+@pytest.mark.parametrize("door", ["live-url", "folder", "mirror"])
 def test_knob_v2_leaves_the_other_doors_on_legacy_with_a_reason(er, door, monkeypatch):
     for system, env in (({"default_engine": "v2"}, None), ({}, "v2")):
         if env:
@@ -225,7 +275,7 @@ def test_request_beats_user_pin(er):
 # ── doors with no v2 lane ────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("door", ["folder", "live-folder", "mirror"])
+@pytest.mark.parametrize("door", ["folder", "mirror"])
 def test_explicit_request_v2_on_a_door_without_a_lane_is_refused(er, door):
     with pytest.raises(er.EngineUnavailable) as exc_info:
         er.decide_engine(
@@ -237,7 +287,7 @@ def test_explicit_request_v2_on_a_door_without_a_lane_is_refused(er, door):
     assert "settings.engine" in str(exc) and exc.reason in str(exc)
 
 
-@pytest.mark.parametrize("door", ["folder", "live-folder", "mirror"])
+@pytest.mark.parametrize("door", ["folder", "mirror"])
 def test_user_pin_v2_on_a_door_without_a_lane_is_normalised_not_refused(er, door, caplog):
     """The person did not ask for v2 on THIS upload; a stale pin must not
     block them, and must not flag the row v2 either."""

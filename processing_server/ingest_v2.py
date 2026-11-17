@@ -31,9 +31,28 @@ from shared.jobs import enqueue, step
 
 logger = logging.getLogger(__name__)
 
-# Text files larger than this are skipped this phase (the binary/parser
-# lane mounts at the parse step later).
+# Text files larger than this are skipped (they would ride whole in the job
+# payloads).
 MAX_TEXT_BYTES = int(os.getenv("LATENTLAB_V2_MAX_TEXT_BYTES", str(2 * 1024 * 1024)))
+# Documents (PDF, DOCX, PPTX, XLSX) are read for their text in-process
+# (``utils/document_text.py``); the file may be far larger than its text.
+MAX_DOCUMENT_BYTES = int(
+    os.getenv("LATENTLAB_V2_MAX_DOCUMENT_BYTES", str(200 * 1024 * 1024))
+)
+# …and the extracted text is clipped to this many characters.
+MAX_DOCUMENT_CHARS = int(os.getenv("LATENTLAB_V2_MAX_DOCUMENT_CHARS", "1000000"))
+
+# Why a changed file produced no delivery (keys of the per-sync summary).
+SKIP_IMAGE = "image (include_images is off for this dataset)"
+SKIP_IMAGE_NO_LANE = (
+    "image (this embedding space cannot embed images and no vision-capable "
+    "chat model is configured to caption them)"
+)
+SKIP_PARSER_ONLY = "legacy Office format (needs the parser service; OCR_PARSING is off)"
+SKIP_NO_TEXT = "document without extractable text"
+SKIP_TOO_LARGE = "too large"
+SKIP_UNREADABLE = "not readable as text"
+SKIP_EMPTY = "empty"
 
 
 def enqueue_source_sync(session, dataset_id: int):
@@ -99,30 +118,273 @@ def _event_date_for(identifier: str, native_id: str, text: str, date_keys: list)
         return None
 
 
-def _materialize_delivery(
-    adapter, identifier: str, date_keys: Optional[list] = None
+def _mime_for(native_id: str) -> str:
+    """The MIME type the legacy folder ingest records as an item's ``group``
+    (extension table first, then the stdlib guess)."""
+    import mimetypes
+
+    from shared.utils.file_types import get_mime_for_extension
+
+    return (
+        get_mime_for_extension(native_id)
+        or mimetypes.guess_type(native_id)[0]
+        or "application/octet-stream"
+    )
+
+
+def file_metadata(
+    native_id: str,
+    mime: str,
+    size: int,
+    parser: Optional[str] = None,
+    units: Optional[int] = None,
+) -> dict:
+    """Per-file metadata every file-source delivery carries.
+
+    ``group`` is the MIME type — exactly what the legacy folder ingest puts
+    in the group column, so a v2 landscape colours by file type like a
+    legacy one. The rest is what the legacy lane never recorded and the
+    viewer can colour and filter by: ``folder`` (the file's directory
+    inside the source), ``top_folder`` (its first path segment — few
+    values, a good default colouring for a large tree), ``extension``,
+    ``size_bytes`` (numeric), ``parser`` (how the text was read) and
+    ``pages`` (PDF pages / slides / sheets). Keys without a value are left
+    out, so the metadata panel lists only what applies."""
+    rel = native_id.replace(os.sep, "/")
+    folder = os.path.dirname(rel)
+    meta = {
+        "group": mime,
+        "folder": folder or "/",
+        "top_folder": rel.split("/", 1)[0] if "/" in rel else "/",
+        "extension": os.path.splitext(rel)[1].lower() or None,
+        "size_bytes": int(size),
+        "parser": parser,
+        "pages": units,
+    }
+    return {k: v for k, v in meta.items() if v is not None}
+
+
+def _note_skip(skipped: Optional[dict], reason: str) -> None:
+    if skipped is not None:
+        skipped[reason] = skipped.get(reason, 0) + 1
+
+
+def _read_text_file(identifier: str, native_id: str, size: int, skipped: Optional[dict]):
+    if size > MAX_TEXT_BYTES:
+        logger.warning(
+            f"v2 sync: {native_id} is {size} bytes (> {MAX_TEXT_BYTES}); skipped"
+        )
+        _note_skip(skipped, SKIP_TOO_LARGE)
+        return None
+    try:
+        with open(identifier, "rb") as f:
+            raw = f.read()
+        return raw.decode("utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        logger.warning(f"v2 sync: {native_id} not readable as text ({e}); skipped")
+        _note_skip(skipped, SKIP_UNREADABLE)
+        return None
+
+
+def _rtf_to_text(raw: str) -> Optional[str]:
+    """Plain text of an RTF document (striprtf, the legacy lane's
+    converter), or None when the converter is missing or the file is
+    malformed. Seam: tests may monkeypatch."""
+    try:
+        from striprtf.striprtf import rtf_to_text
+
+        return rtf_to_text(raw)
+    except Exception as exc:  # noqa: BLE001 — optional dependency / bad markup
+        logger.debug(f"v2 sync: RTF conversion failed: {exc}")
+        return None
+
+
+def _read_document(identifier: str, native_id: str, size: int, skipped: Optional[dict]):
+    """``ExtractedDocument`` for a PDF / DOCX / PPTX / XLSX, or None (the
+    reason logged and counted). A sound document that only the parser
+    service can read (``needs_parser``: a scan) is returned as it is, with
+    ``text=None``, for the caller to route. Seam: tests may monkeypatch."""
+    from utils.document_text import extract_document_text
+
+    if size > MAX_DOCUMENT_BYTES:
+        logger.warning(
+            f"v2 sync: {native_id} is {size} bytes (> {MAX_DOCUMENT_BYTES}); skipped"
+        )
+        _note_skip(skipped, SKIP_TOO_LARGE)
+        return None
+    doc = extract_document_text(identifier, max_chars=MAX_DOCUMENT_CHARS)
+    if doc.text is None and not (doc.needs_parser and _parser_enabled()):
+        logger.info(f"v2 sync: {native_id} skipped: {doc.reason}")
+        _note_skip(skipped, SKIP_NO_TEXT)
+        return None
+    return doc
+
+
+def _parser_enabled() -> bool:
+    """Whether files only the parser service can read are worth delivering
+    (``OCR_PARSING``). Seam: tests monkeypatch."""
+    from utils.document_parse import parser_enabled
+
+    return parser_enabled()
+
+
+def _file_sha256(path: str) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _raw_delivery(
+    adapter, identifier: str, native_id: str, mime: str, size: int,
+    units: Optional[int], skipped: Optional[dict],
 ) -> Optional[ItemDelivery]:
-    """Read one changed file into a delivery. Returns None for binary /
-    oversized / unreadable files (logged, never silent)."""
+    """A file only the parser service can read (a scanned PDF, a legacy
+    Office document), delivered as a ``raw_ref``: no inline text, content
+    identity = the file's bytes. The per-item ``parse`` job sends it to the
+    parser (``utils/document_parse.py``) — never this sync job, which would
+    sit for hours on a folder of scans."""
+    if size > MAX_DOCUMENT_BYTES:
+        logger.warning(
+            f"v2 sync: {native_id} is {size} bytes (> {MAX_DOCUMENT_BYTES}); skipped"
+        )
+        _note_skip(skipped, SKIP_TOO_LARGE)
+        return None
+    try:
+        content_hash = _file_sha256(identifier)
+    except OSError as e:
+        logger.warning(f"v2 sync: cannot read {native_id}: {e}")
+        _note_skip(skipped, SKIP_UNREADABLE)
+        return None
+    link = None
+    try:
+        link = adapter.link_for(identifier)
+    except Exception:
+        pass
+    return ItemDelivery(
+        native_id=native_id,
+        raw_ref=f"file://{identifier}",
+        content_hash=content_hash,
+        title=os.path.basename(native_id),
+        link=link,
+        event_date=_event_date_for(identifier, native_id, "", []),
+        metadata=file_metadata(native_id, mime, size, parser="parser-service", units=units),
+        mime=mime,
+    )
+
+
+def _image_delivery(
+    adapter, identifier: str, native_id: str, mime: str, size: int,
+    skipped: Optional[dict],
+) -> Optional[ItemDelivery]:
+    """An image file as an image-modality item: one media part whose ref is
+    the local file and whose identity is the file's bytes (an image edited
+    in place is a modified item; its old vector is not reused). The embed
+    step's media lane (ADR-080) embeds or captions it by what the frozen
+    space can do, and ``thumbnails_v2`` draws its tile either way."""
+    try:
+        content_hash = _file_sha256(identifier)
+    except OSError as e:
+        logger.warning(f"v2 sync: cannot read {native_id}: {e}")
+        _note_skip(skipped, SKIP_UNREADABLE)
+        return None
+    link = None
+    try:
+        link = adapter.link_for(identifier)
+    except Exception:
+        pass
+    return ItemDelivery(
+        native_id=native_id,
+        parts=[
+            ContentPart(
+                field="image",
+                media_ref=f"file://{identifier}",
+                modality="image",
+                content_hash=content_hash,
+            )
+        ],
+        content_hash=content_hash,
+        title=os.path.basename(native_id),
+        link=link,
+        event_date=_event_date_for(identifier, native_id, "", []),
+        metadata=file_metadata(native_id, mime, size, parser="image"),
+        mime=mime,
+        modality="image",
+    )
+
+
+def _materialize_delivery(
+    adapter,
+    identifier: str,
+    date_keys: Optional[list] = None,
+    skipped: Optional[dict] = None,
+    include_images: bool = True,
+    image_skip_reason: str = SKIP_IMAGE,
+) -> Optional[ItemDelivery]:
+    """Read one changed file into a delivery.
+
+    Text files are delivered as they are; PDF, DOCX, PPTX and XLSX files
+    are delivered as their extracted text (``utils/document_text.py`` —
+    in-process, no parser round trip). Scanned PDFs and legacy Office
+    files are delivered as a ``raw_ref`` for the per-item ``parse`` job when
+    the parser service is on (``_raw_delivery``). Every delivery carries
+    the file's metadata (``file_metadata``). Image files are image items
+    (``_image_delivery``) unless the dataset's ``include_images`` is off.
+    Returns None for what this lane cannot read — oversized or undecodable
+    files, and the parser-only formats while ``OCR_PARSING`` is off — with
+    the reason counted in ``skipped`` (never silent)."""
+    from utils.document_text import document_mime, needs_parser_service
+
     native_id = _relative_native_id(adapter, identifier)
     try:
         size = os.path.getsize(identifier)
     except OSError as e:
         logger.warning(f"v2 sync: cannot stat {identifier}: {e}")
+        _note_skip(skipped, SKIP_UNREADABLE)
         return None
-    if size > MAX_TEXT_BYTES:
-        logger.warning(
-            f"v2 sync: {native_id} is {size} bytes (> {MAX_TEXT_BYTES}); "
-            "skipped until the binary lane lands"
-        )
+
+    mime = _mime_for(native_id)
+    parser = "text"
+    units = None
+    if document_mime(native_id):
+        doc = _read_document(identifier, native_id, size, skipped)
+        if doc is None:
+            return None
+        if doc.text is None:  # a scan, and the parser service is on
+            return _raw_delivery(
+                adapter, identifier, native_id, mime, size, doc.units, skipped
+            )
+        text, parser, units = doc.text, doc.parser, doc.units
+    elif needs_parser_service(native_id):
+        if _parser_enabled():
+            return _raw_delivery(
+                adapter, identifier, native_id, mime, size, None, skipped
+            )
+        logger.debug(f"v2 sync: {native_id} skipped: {SKIP_PARSER_ONLY}")
+        _note_skip(skipped, SKIP_PARSER_ONLY)
         return None
-    try:
-        with open(identifier, "rb") as f:
-            raw = f.read()
-        text = raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError) as e:
-        logger.warning(f"v2 sync: {native_id} not readable as text ({e}); skipped")
-        return None
+    elif mime.startswith("image/"):
+        if not include_images:
+            logger.debug(f"v2 sync: {native_id} skipped: {image_skip_reason}")
+            _note_skip(skipped, image_skip_reason)
+            return None
+        return _image_delivery(adapter, identifier, native_id, mime, size, skipped)
+    else:
+        text = _read_text_file(identifier, native_id, size, skipped)
+        if text is None:
+            return None
+        if mime == "application/rtf":
+            # RTF is text on disk but markup, not prose: embed what the
+            # legacy lane embeds (striprtf), not the control words.
+            text = _rtf_to_text(text)
+            if text is None:
+                logger.info(f"v2 sync: {native_id} skipped: RTF could not be converted")
+                _note_skip(skipped, SKIP_NO_TEXT)
+                return None
+            parser = "rtf"
     if not text.strip():
         # Empty/whitespace-only files (a repo's __init__.py, py.typed, …)
         # carry nothing to embed. Delivering them would create items whose
@@ -130,6 +392,7 @@ def _materialize_delivery(
         # the failure cascade, erroring the whole batch. Treat as absent:
         # the caller retracts (no-op if never ingested).
         logger.info(f"v2 sync: {native_id} is empty; treated as absent")
+        _note_skip(skipped, SKIP_EMPTY)
         return None
 
     link = None
@@ -143,13 +406,23 @@ def _materialize_delivery(
         title=os.path.basename(native_id),
         link=link,
         event_date=_event_date_for(identifier, native_id, text, date_keys or []),
+        metadata=file_metadata(native_id, mime, size, parser=parser, units=units),
+        mime=mime,
     )
 
 
 def changes_to_batch(
-    adapter, change_set, date_keys: Optional[list] = None
+    adapter,
+    change_set,
+    date_keys: Optional[list] = None,
+    skipped: Optional[dict] = None,
+    include_images: bool = True,
+    image_skip_reason: str = SKIP_IMAGE,
 ) -> Tuple[List[ItemDelivery], List[str]]:
     """Translate a LiveSourceChangeSet into (deliveries, retractions).
+
+    ``skipped``, when given, is filled with ``{reason: count}`` for the
+    changed files that produced no delivery.
 
     new + modified → deliveries (the modified leg is finally consumed);
     deleted → retractions; renamed (old, new) pairs → retraction of old +
@@ -157,15 +430,14 @@ def changes_to_batch(
     into relinks and rename+edit into its honest decomposition.
 
     A CHANGED file that can no longer be materialized (grew past
-    MAX_TEXT_BYTES, became binary/unreadable, or emptied out) is RETRACTED,
+    the size caps, became unreadable, lost its text, or emptied out) is RETRACTED,
     not left alone: keeping the previous version's item would serve stale
     content on the map. The same applies to ``filtered_files`` — changed
     paths the ADAPTER's own filters rejected before they ever reached us
     (git's 1MiB listing cap, extension exclusions added after ingest).
     Retraction of a never-ingested native_id is a harmless no-op in
     upsert_batch, so first-time oversized new files simply don't appear
-    (nothing to retract). When the binary lane lands, such items come back
-    through the normal delivery path."""
+    (nothing to retract)."""
     deliveries: List[ItemDelivery] = []
     retractions: List[str] = []
     delivered_ids: set = set()
@@ -180,7 +452,10 @@ def changes_to_batch(
         retractions.append(_relative_native_id(adapter, identifier))
 
     for identifier in changed:
-        d = _materialize_delivery(adapter, identifier, date_keys)
+        d = _materialize_delivery(
+            adapter, identifier, date_keys, skipped,
+            include_images=include_images, image_skip_reason=image_skip_reason,
+        )
         if d is None:
             # Unmaterializable change → retract so we never serve the old
             # content as if current (no-op if it was never ingested).
@@ -264,7 +539,32 @@ def materialized_to_batch(
     return deliveries, retractions, quarantined
 
 
+def _image_policy(space, settings: dict) -> Tuple[bool, str]:
+    """``(deliver image files?, the skip reason when not)``. Image files
+    become items only when they can get a vector: ``include_images`` is on
+    AND the frozen space has an image lane (joint, native or caption —
+    ``shared.ingest.media.space_capabilities``). Otherwise every image
+    would be an item with no point on the map, and the dataset's item
+    count would not match what the map draws; they are skipped with the
+    reason instead, and a full re-read (/reprocess) picks them up once a
+    lane exists. Seam: tests monkeypatch."""
+    from shared.ingest.media import resolve_include_images, space_capabilities
+
+    if not resolve_include_images(settings):
+        return False, SKIP_IMAGE
+    try:
+        lane = (space_capabilities(space, settings) or {}).get("images")
+    except Exception as exc:  # noqa: BLE001 — settings lookups; never fail a sync
+        logger.warning(f"v2 sync: image lane lookup failed ({exc}); images skipped")
+        lane = "none"
+    if lane in (None, "none"):
+        return False, SKIP_IMAGE_NO_LANE
+    return True, SKIP_IMAGE
+
+
 def _ensure_v2_source(session, dataset) -> V2Source:
+    from shared.live_sources import v2_source_config
+
     source = (
         session.query(V2Source)
         .filter(V2Source.dataset_id == dataset.id)
@@ -275,22 +575,32 @@ def _ensure_v2_source(session, dataset) -> V2Source:
         source = V2Source(
             dataset_id=dataset.id,
             adapter_type=dataset.source_type or "folder",
-            # field_map.group: live-source items carry their grouping key in
-            # metadata["group"] (push streams set subreddit/source there);
-            # the serving layer's group column resolves through this map.
-            config={
-                "source_type": dataset.source_type,
-                "field_map": {"group": "group"},
-            },
+            config=v2_source_config(dataset.source_type),
         )
         session.add(source)
+        session.commit()
+    elif "field_map" not in (source.config or {}):
+        # Sources created by the live-URL door before it shared
+        # ``v2_source_config`` carry no field map, so the serving layer had
+        # no group column to read. Heal in place (a new dict: JSONB columns
+        # do not track in-place mutation).
+        source.config = {
+            **(source.config or {}),
+            "field_map": v2_source_config(dataset.source_type)["field_map"],
+        }
         session.commit()
     return source
 
 
-def sync_dataset_to_v2(session, dataset, adapter=None) -> dict:
+def sync_dataset_to_v2(session, dataset, adapter=None, full_state: bool = False) -> dict:
     """Core sync: fetch → translate → upsert → projection →
     finalize-if-initial → persist token LAST.
+
+    ``full_state`` asks the adapter for its entire current tree (the sync
+    token is withheld): what ``/reprocess`` sends, so files an earlier
+    version of this lane skipped (PDFs, Office documents) and metadata it
+    never recorded reach an existing dataset. Content hashes keep the
+    unchanged files a no-op.
 
     ``adapter`` is injectable (tests construct a real GitSourceAdapter
     directly against a local repo); production resolves it through the
@@ -302,7 +612,7 @@ def sync_dataset_to_v2(session, dataset, adapter=None) -> dict:
 
         adapter = build_adapter(dataset)
 
-    last_token = dataset.last_synced_sha
+    last_token = None if full_state else dataset.last_synced_sha
     # Adapters may expose a v2-specific fetch (``fetch_changes_v2``) with
     # at-least-once semantics — e.g. push adapters re-enumerating batches
     # newer than the token, and manifest adapters emitting a full-state
@@ -359,6 +669,7 @@ def sync_dataset_to_v2(session, dataset, adapter=None) -> dict:
 
     chunk_params = None
     quarantined = 0
+    skipped: dict = {}
     if getattr(adapter, "accepts_push", lambda: False)():
         # Push adapters have no filesystem: content resolves through
         # materialize_items, vectors ride the deliveries (whole-chunk lane).
@@ -367,9 +678,22 @@ def sync_dataset_to_v2(session, dataset, adapter=None) -> dict:
         )
         chunk_params = {"strategy": "whole"}
     else:
+        date_keys = date_keys_for(dataset.settings)
+        # Reading a large tree (document text extraction included) can take
+        # minutes; end the open transaction first so the connection is not
+        # left idle-in-transaction for Postgres to close under us.
+        session.commit()
+        include_images, image_skip_reason = _image_policy(space, dataset.settings or {})
         deliveries, retractions = changes_to_batch(
-            adapter, change_set, date_keys_for(dataset.settings)
+            adapter, change_set, date_keys, skipped,
+            include_images=include_images, image_skip_reason=image_skip_reason,
         )
+        if skipped:
+            logger.info(
+                f"v2 sync[{dataset.id}]: {sum(skipped.values())} changed file(s) "
+                "produced no item — "
+                + ", ".join(f"{n} {reason}" for reason, n in sorted(skipped.items()))
+            )
 
     # A full-state change set (initial sync / unknown base SHA) enumerates
     # the source's entire current tree — reconcile as a snapshot so items
@@ -386,6 +710,16 @@ def sync_dataset_to_v2(session, dataset, adapter=None) -> dict:
         retractions=retractions,
         chunk_params=chunk_params,
     )
+
+    if full_state and chunk_params is None:
+        # An explicit full re-read (/reprocess) also retries the items that
+        # ended without a vector — a scan parsed while the parser service
+        # was down, an embed that failed: their content keys read "done",
+        # so only a forced re-enqueue recomputes. (File sources only: a
+        # push source's items carry their own vectors and chunk strategy.)
+        from shared.ingest.engine import heal_missing_embeddings
+
+        heal_missing_embeddings(session, dataset.id, space.id, deliveries, result)
 
     # Scheduling state is RECONCILED, not derived from this run's diff
     # alone: a retried sync re-delivers content that hashes unchanged
@@ -425,7 +759,9 @@ def sync_dataset_to_v2(session, dataset, adapter=None) -> dict:
         "renamed": len(result.renamed),
         "retracted": len(result.retracted),
         "unchanged": len(result.unchanged),
+        "refreshed": len(result.refreshed),
         "quarantined": quarantined,
+        "skipped_files": skipped,
         "token": new_token,
     }
 
@@ -483,4 +819,6 @@ def source_sync(session, payload: dict) -> dict:
         # ADR-059: pause stops AUTOMATIC syncs only. /reprocess enqueues
         # with manual=True — the documented owner override.
         return {"skipped": "sync paused"}
-    return sync_dataset_to_v2(session, dataset)
+    return sync_dataset_to_v2(
+        session, dataset, full_state=bool(payload.get("full_state"))
+    )

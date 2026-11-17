@@ -241,3 +241,113 @@ def test_a_text_only_dataset_still_skips_quietly(run, caplog):
         out = run(toolkit, [], unmapped_column=None)
     assert out == {"skipped": "no image chunks", "thumbnails": 0}
     assert [r.levelno for r in caplog.records if "skipped" in r.getMessage()] == [logging.INFO]
+
+
+# ── local files of file sources (ADR-081 phase 3) ────────────────────
+
+class _LocalToolkit(_Toolkit):
+    """Also renders local files, and accepts any file type on upload."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.rendered = []
+        self.uploaded_types = {}
+
+    def generate_individual_thumbnail_in_memory(self, file_path, object_id, slug, file_type):
+        with self._lock:
+            self.rendered.append((file_path, object_id, file_type))
+        return _Img(file_path)
+
+    def upload_thumbnail_to_storage(self, img, object_id, slug, file_type):
+        key = f"thumbnails/{slug}/{object_id}.png"
+        with self._lock:
+            self.stored[key] = img
+            self.uploaded_types[object_id] = file_type
+        return key
+
+
+@pytest.fixture
+def local_files(tmp_path, monkeypatch):
+    root = tmp_path / "watched"
+    root.mkdir()
+    (root / "photo.png").write_bytes(b"png")
+    (root / "paper.pdf").write_bytes(b"%PDF")
+    outside = tmp_path / "secret.png"
+    outside.write_bytes(b"png")
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(root))
+    monkeypatch.setenv("GIT_REPOS_PATH", str(tmp_path / "repos"))
+    return root, outside
+
+
+def _run_local(monkeypatch, toolkit, local_items, http_items=(), payload=None):
+    monkeypatch.setattr(thumbs, "append_event", lambda *a, **k: None)
+    monkeypatch.setattr(thumbs, "_backend", lambda: toolkit)
+    monkeypatch.setattr(thumbs, "_image_items", lambda session, dataset_id: list(http_items))
+    monkeypatch.setattr(thumbs, "_local_tile_items", lambda session, dataset_id: list(local_items))
+    monkeypatch.setattr(thumbs, "_unmapped_image_column", lambda session, dataset_id: None)
+    return thumbs.thumbnails_v2(_Session(), {"dataset_id": 7, "dataset_slug": "demo", **(payload or {})})
+
+
+def test_local_images_and_pdfs_are_rendered_from_the_file(monkeypatch, local_files):
+    import os
+
+    root, _ = local_files
+    toolkit = _LocalToolkit()
+    out = _run_local(
+        monkeypatch, toolkit,
+        [(20, f"file://{root / 'photo.png'}", "image/png"),
+         (21, f"file://{root / 'paper.pdf'}", "application/pdf")],
+        http_items=[(1, "https://img.example/1.png")],
+    )
+    assert out["thumbnails"] == 3 and out["downloaded"] == 3 and out["failed"] == 0
+    real = os.path.realpath(root)
+    assert sorted(toolkit.rendered) == [
+        (f"file://{real}/paper.pdf", WIRE + 21, "application/pdf"),
+        (f"file://{real}/photo.png", WIRE + 20, "image/png"),
+    ]
+    assert toolkit.downloads == ["https://img.example/1.png"]  # http still downloads
+    assert toolkit.uploaded_types == {
+        WIRE + 1: "image/url", WIRE + 20: "image/png", WIRE + 21: "application/pdf",
+    }
+    assert sorted(toolkit.atlas_calls[0]) == [f"{WIRE + i}.png" for i in (1, 20, 21)]
+
+
+def test_a_local_ref_outside_the_source_roots_is_never_opened(monkeypatch, local_files):
+    root, outside = local_files
+    toolkit = _LocalToolkit()
+    out = _run_local(
+        monkeypatch, toolkit,
+        [(20, f"file://{root / 'photo.png'}", "image/png"),
+         (30, f"file://{outside}", "image/png"),
+         (31, f"file://{root}/../secret.png", "image/png")],
+    )
+    assert out["thumbnails"] == 1 and out["failed"] == 2
+    assert [object_id for _, object_id, _ in toolkit.rendered] == [WIRE + 20]
+
+
+def test_a_stored_local_tile_is_redrawn_only_for_items_the_batch_touched(monkeypatch, local_files):
+    root, _ = local_files
+    stored = [f"thumbnails/demo/{WIRE + i}.png" for i in (1, 20, 21)]
+    local = [(20, f"file://{root / 'photo.png'}", "image/png"),
+             (21, f"file://{root / 'paper.pdf'}", "application/pdf")]
+    http = [(1, "https://img.example/1.png")]
+
+    # Nothing touched: every stored tile is kept.
+    toolkit = _LocalToolkit(stored=stored)
+    out = _run_local(monkeypatch, toolkit, local, http)
+    assert out["downloaded"] == 0 and toolkit.rendered == [] and toolkit.downloads == []
+
+    # Item 20 was edited in place (same path, new bytes): only its tile is
+    # redrawn. A touched http item keeps its tile, as before.
+    toolkit = _LocalToolkit(stored=stored)
+    out = _run_local(monkeypatch, toolkit, local, http, payload={"refresh_items": [1, 20]})
+    assert out["downloaded"] == 1 and out["thumbnails"] == 3
+    assert [object_id for _, object_id, _ in toolkit.rendered] == [WIRE + 20]
+    assert toolkit.downloads == []
+
+
+def test_a_toolkit_that_cannot_render_local_files_fails_softly(monkeypatch, local_files):
+    root, _ = local_files
+    toolkit = _Toolkit()  # no generate_individual_thumbnail_in_memory
+    out = _run_local(monkeypatch, toolkit, [(20, f"file://{root / 'photo.png'}", "image/png")])
+    assert out["thumbnails"] == 0 and out["failed"] == 1

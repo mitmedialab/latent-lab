@@ -139,8 +139,13 @@ behavior:
   byte, and existing datasets keep the engine stored on their row) —
   gated by the per-door parity table `DOOR_V2_SUPPORT`: the
   default moves `sheet` (CSV / Google Sheets / SDK), `tenant-push` and
-  `generate`; `live-url` is explicit-only (the v2 sync is UTF-8-text-only
-  and has no author lane); `folder`, `live-folder` and `mirror` have no v2
+  `generate`; `live-folder` (`/create-live-dataset`), and the `folder` source type of
+  the live-URL door (`LIVE_SOURCE_V2_SUPPORT`) — both create the same v2
+  folder source since ADR-081 phase 4, see the file lane below;
+  `live-url` (git, gdrive) is explicit-only (the v2 sync needs an image
+  lane on the space for image files and the parser service for scans and
+  legacy Office files, and has no author lane); `folder` (the multipart
+  upload) and `mirror` have no v2
   lane, stay on legacy with the reason logged, and answer an explicit `v2`
   with a 422 (a user-tier pin is normalised to `legacy` on the row — it used
   to strand a legacy row stamped v2). `upload_sheet` keys the Mirror door on
@@ -220,7 +225,9 @@ behavior:
   `fetch_media(ref)` (http(s) with `IMAGE_FETCH_TIMEOUT` 30 s /
   `IMAGE_FETCH_MAX_BYTES` 20 MB, `data:` URLs, `storage://<key>`; local
   paths only with `allow_local`; never raises) and
-  `space_capabilities(space, settings)` → lane `joint` (registry entry
+  `space_capabilities(space, settings)` → lane `paired` (a Nomic text
+  space marked for the parser's Nomic vision embedder — ADR-081, see the
+  file lane below) | `joint` (registry entry
   with a `vision_provider`: CLIP / SigLIP2 — BOTH text and images go
   through `shared/vision_client`, `steps._embed_texts` included, with the
   Nomic prefix) | `native` (Cohere / Gemini
@@ -249,6 +256,98 @@ behavior:
   `tests/test_media_lane.py`, the media block of
   `tests/test_redesign_p2_ingest.py`,
   `tests/test_v2_viewer_parity.py::test_text_query_ranks_an_image_item_in_v2_search`.
+- **File lane (ADR-081, phase 1)**: the filescape desktop app creates
+  every landscape through `POST /create-live-url-dataset` with
+  `source_type="folder"` and an explicit `settings.engine="v2"`, so it runs
+  on v2 (the legacy `/upload/folder` and `/create-live-dataset` doors are
+  open in its gating but unused by its UI). `ingest_v2._materialize_delivery`
+  — shared by the `folder`, `git` and `gdrive` syncs — reads text files as
+  before and PDF / DOCX / PPTX / XLSX through
+  `processing_server/utils/document_text.py` (pypdfium2 text layer; stdlib
+  ZIP + XML for Office; in-process, never the parser service; never
+  raises, a miss carries a reason). Every file delivery carries
+  `file_metadata`: `group` = MIME type (legacy parity; mapped by
+  `shared.live_sources.v2_source_config`, which the door and
+  `_ensure_v2_source` share, the latter healing a source row without a
+  field map), `folder`, `top_folder`, `extension`, `size_bytes`, `parser`,
+  `pages`. Metadata is NOT in the content hash; instead `upsert_batch`'s
+  unchanged leg refreshes metadata / title / link when the delivery's
+  differ (`BatchResult.refreshed`; no version bump, no jobs — on every
+  door). `/reprocess` on a v2 live dataset sends `full_state: true` in the
+  `source_sync` payload (the sync token is withheld, the whole source is
+  re-read, hashes keep it a no-op) — how a dataset from an older release
+  gains its PDFs and metadata. **Parser lane (phase 2)**: with
+  `OCR_PARSING=true`, scanned PDFs (`ExtractedDocument.needs_parser`) and
+  `.doc` / `.ppt` / `.xls` are delivered as `raw_ref=file://…` items with
+  no parts and the file's SHA-256 as content hash (`_raw_delivery`); the
+  per-item `parse` job reads them through the parser service
+  (`steps._parse_raw` seam → `utils/document_parse.parse_raw_file`, which
+  checks the path against the folder allowlist and `GIT_REPOS_PATH` and
+  never raises), committing before the call; the text travels to `chunk`
+  in the parse job's `result` (`parse_job_id` in the chunk payload — no
+  storage prefix), `item_version.parser_id` records provenance. A parser
+  miss is a per-item soft failure (`parse_failed`; `chunk` / `embed` skip;
+  the item stays active, vector-less, never a failed job) and the full
+  re-read retries it via `heal_missing_embeddings` (file sources only).
+  Never call the parser from `source_sync`. **Images and tiles (phase
+  3)**: an image file is an image item (`_image_delivery`) whose media
+  part carries `ContentPart.content_hash` = the file's SHA-256 (the chunk's
+  content hash — an image edited in place is a new version, its old vector
+  never reused); `steps._fetch_item_media` opens a `file://` ref ONLY for
+  items of a file source (`shared.live_sources.FILE_SOURCE_TYPES`) whose
+  path passes `local_source_file` (folder allowlist / `GIT_REPOS_PATH`) —
+  any other source's `file://` ref stays refused, and the parse step's raw
+  read has the same guard. `_image_policy` delivers image files only when
+  `include_images` is on AND the frozen space has an image lane, else they
+  are skipped with `SKIP_IMAGE_NO_LANE` (Reprocess once a lane exists).
+  **The paired lane** is that lane on the desktop defaults: a Nomic text
+  space declared where the parser's Nomic vision embedder runs
+  (`media.paired_vision_backend`: `OCR_PARSING` and `PARSER_VISION_EMBEDS`
+  both true) is stamped `embedding_space.task_type="search_query"` by
+  `ensure_primary_space` (re-stamped on `heal_unfrozen` while `dims == 0`
+  — the door may lack the parser env, the worker has it; never once
+  vectors exist). `steps._embed_texts` prefixes EVERY text of such a
+  space with `search_query: ` (queries, captions, axes included — the two
+  encoders share a space only then), `space_capabilities` answers
+  `images="paired"`, and `media.embed_images_paired` posts images to the
+  parser's `/embed-image-batch` (seam `_post_parser_vision_batch`); a
+  failure there is a per-image soft miss in `_embed_image_chunks`, never a
+  failed job. A Nomic space WITHOUT the marker (every one frozen before
+  this lane) holds unprefixed vectors and never gets the lane.
+  `serving_v2.overlay_rows` refuses a v2 overlay whose text task differs
+  from the base's. `thumbnails_v2`
+  adds `_local_tile_items` (file sources only: image chunks with a
+  `file://` ref, PDFs whose `link` is `file://` — i.e. the `folder`
+  source) rendered by the toolkit's
+  `generate_individual_thumbnail_in_memory`; a stored local tile is
+  redrawn only for the batch's `refresh_items`. Still skipped, counted by
+  reason in the sync result's `skipped_files` and one INFO line: images
+  without a lane, the parser-only formats while `OCR_PARSING` is off,
+  files over
+  `LATENTLAB_V2_MAX_TEXT_BYTES` / `LATENTLAB_V2_MAX_DOCUMENT_BYTES`; extracted text is clipped at
+  `LATENTLAB_V2_MAX_DOCUMENT_CHARS`. The sync commits before reading the
+  tree so no transaction idles through a long extraction. Routing: the
+  `folder` source has its own row, `engine_routing.LIVE_SOURCE_V2_SUPPORT`
+  (`decide_engine(..., source_type=)`). **Phase 4 — the default**: that
+  row and the `live-folder` door are `V2_DEFAULT`. `POST
+  /create-live-dataset` decides the engine and, on v2, calls
+  `create_live_url_dataset` as a plain function with
+  `source_type="folder"` (the dataset then has `source_type="folder"`,
+  `source_url` = the folder, a `source_sync` every 60 s instead of the
+  watchdog watcher); a folder the allowlist refuses
+  (`resolve_local_folder`: `LATENTLAB_LOCAL_FOLDER_ROOTS`, falling back to
+  `DATASETS_PATH` — a Docker mount path the allowlist does not name, a
+  free-navigation pick elsewhere) stays on the legacy watcher with one
+  INFO line, never a 403. `LATENTLAB_DEFAULT_ENGINE=legacy` (or a user
+  pin) keeps both on legacy. `_start_v2_live_source` is the one v2
+  start-up (space, source row, first sync) for both doors. The multipart
+  `/upload/folder` door stays legacy (`V2_NONE`): its files are in object
+  storage and the file lane reads a server-local tree. `.rtf` is converted
+  with striprtf (`_rtf_to_text`), as on legacy. Tests: `tests/test_v2_file_lane.py`, the folder cases in
+  `tests/test_redesign_p2_doors.py`, the paired-lane cases in
+  `tests/test_media_lane.py`, the local-file cases in
+  `tests/test_thumbnails_v2_job.py`, `tests/test_default_engine.py`,
+  `tests/test_default_engine_doors.py`.
 - **Live bridge + serving (ADR-070)**: v2 live git datasets sync via
   `source_sync` jobs (`processing_server/ingest_v2.py`) — all four change
   legs consumed incl. modified; sync token persists AFTER the batch commits

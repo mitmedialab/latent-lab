@@ -52,7 +52,22 @@ DEFAULT_IMAGE_FETCH_MAX_BYTES = 20 * 1024 * 1024
 # lane's future currency): ``storage://<key>``.
 STORAGE_SCHEME = "storage://"
 
-IMAGE_LANES = ("native", "joint", "caption", "none")
+IMAGE_LANES = ("native", "joint", "paired", "caption", "none")
+
+# ── The paired lane (ADR-081 §joint lane) ────────────────────────────
+# nomic-embed-vision-v1.5 is trained against nomic-embed-text-v1.5 outputs
+# computed on "search_query: "-prefixed inputs, so the two encoders share
+# one 768-dim space ONLY when every text of the space carries that prefix.
+# A space declared that way records it in ``EmbeddingSpace.task_type``;
+# its texts are prefixed by ``steps._embed_texts`` (queries included) and
+# its images are embedded by the paired vision backend. A space without
+# the marker — every Nomic space frozen before this lane — stays text-only:
+# its vectors were computed without the prefix and must never be mixed
+# with image vectors.
+PAIRED_TEXT_TASK = "search_query"
+PAIRED_VISION_BATCH = 8
+PAIRED_VISION_TIMEOUT_ENV = "PAIRED_VISION_TIMEOUT"
+DEFAULT_PAIRED_VISION_TIMEOUT = 300.0
 IMAGE_ITEM_POLICIES = ("blend", "image_only")
 DEFAULT_IMAGE_ITEM_POLICY = "blend"
 DEFAULT_IMAGE_METHOD = "caption"
@@ -288,6 +303,46 @@ def modality_coverage_for(space, dataset_settings: Optional[dict] = None) -> Lis
     return ["text", "image"] if caps["images"] != "none" else ["text"]
 
 
+def paired_vision_backend() -> Optional[str]:
+    """Which backend embeds images for the paired lane in THIS deployment:
+    ``"parser"`` when the parser service runs with its Nomic vision
+    embedder (``OCR_PARSING=true`` and ``PARSER_VISION_EMBEDS=true`` — the
+    desktop app's default, and what the legacy engine uses), else None."""
+    def _flag(name: str) -> bool:
+        return os.getenv(name, "false").strip().lower() == "true"
+
+    if _flag("OCR_PARSING") and _flag("PARSER_VISION_EMBEDS"):
+        return "parser"
+    return None
+
+
+def paired_text_task_for(model: Optional[str]) -> Optional[str]:
+    """The ``task_type`` a NEW space of ``model`` is declared with: the
+    paired marker when the model is a Nomic text model and this deployment
+    has the paired vision backend, else None. Pure given the environment."""
+    from shared.ai_client.embedding_registry import get_text_alignment_prefix
+
+    if get_text_alignment_prefix(model) and paired_vision_backend():
+        return PAIRED_TEXT_TASK
+    return None
+
+
+def is_paired_space(space) -> bool:
+    """True when the space was declared for the paired lane (its texts are
+    embedded with the alignment prefix)."""
+    return (getattr(space, "task_type", None) or "") == PAIRED_TEXT_TASK
+
+
+def paired_text_prefix(space) -> str:
+    """The prefix every text of a paired space is embedded with ("" for
+    any other space)."""
+    if not is_paired_space(space):
+        return ""
+    from shared.ai_client.embedding_registry import get_text_alignment_prefix
+
+    return get_text_alignment_prefix(getattr(space, "model", None)) or ""
+
+
 def joint_space_spec(space):
     """The registry joint-space entry a space's (provider, model) names,
     when that entry has a vision provider to route through; else None."""
@@ -343,6 +398,22 @@ def space_capabilities(space, dataset_settings: Optional[dict] = None) -> Dict[s
             reason=f"{space.provider}/{space.model} is a joint text+image space ({spec.vision_provider})",
         )
         return caps
+
+    if is_paired_space(space):
+        backend = paired_vision_backend()
+        if backend:
+            caps.update(
+                images="paired",
+                vision_backend=backend,
+                reason=(
+                    f"{space.provider}/{space.model} is paired with the Nomic vision "
+                    f"encoder ({backend}); texts carry the alignment prefix"
+                ),
+            )
+            return caps
+        # Declared paired, but the vision backend is not running here: fall
+        # through to the caption lane (captions are prefixed text, so they
+        # stay in the same space) or to none.
 
     native = provider_embeds_images(space.provider)
     try:
@@ -452,6 +523,50 @@ def embed_images_joint(space, caps: Dict[str, Any], images: Sequence[Image]) -> 
     return [list(map(float, v)) for v in vectors]
 
 
+def _post_parser_vision_batch(images: Sequence[Image]) -> List[Optional[List[float]]]:
+    """Seam: one ``/embed-image-batch`` call to the parser service — a
+    vector (or None) per image, in order. Raises on a transport or service
+    error. Tests monkeypatch."""
+    import requests
+
+    url = os.getenv("OCR_PARSER_URL", "http://ocr-parser:8085").rstrip("/") + "/embed-image-batch"
+    try:
+        timeout = float(os.getenv(PAIRED_VISION_TIMEOUT_ENV, "") or DEFAULT_PAIRED_VISION_TIMEOUT)
+    except ValueError:
+        timeout = DEFAULT_PAIRED_VISION_TIMEOUT
+    files = [
+        ("files", (f"image-{i}", data, "application/octet-stream"))
+        for i, (data, _mime) in enumerate(images)
+    ]
+    response = requests.post(url, files=files, timeout=timeout)
+    response.raise_for_status()
+    body = response.json()
+    if not body.get("success"):
+        raise RuntimeError(f"parser vision embedder: {body.get('error') or 'unknown error'}")
+    return list(body.get("embeddings") or [])
+
+
+def embed_images_paired(space, caps: Dict[str, Any], images: Sequence[Image]) -> List[List[float]]:
+    """Nomic vision vectors for a paired space, from the parser service's
+    embedder, ``PAIRED_VISION_BATCH`` images per request. Raises when the
+    service fails or leaves an image without a vector (the job retries,
+    like a failed text batch)."""
+    backend = caps.get("vision_backend")
+    if backend != "parser":
+        raise RuntimeError(f"no paired vision backend ({backend!r}) for space {getattr(space, 'id', '?')}")
+    out: List[List[float]] = []
+    for start in range(0, len(images), PAIRED_VISION_BATCH):
+        batch = list(images[start:start + PAIRED_VISION_BATCH])
+        vectors = _post_parser_vision_batch(batch)
+        if len(vectors) != len(batch) or any(v is None for v in vectors):
+            raise RuntimeError(
+                f"parser vision embedder returned {sum(v is not None for v in vectors)} "
+                f"vector(s) for {len(batch)} image(s)"
+            )
+        out.extend(list(map(float, v)) for v in vectors)
+    return out
+
+
 def embed_images(space, caps: Dict[str, Any], images: Sequence[Image]) -> List[List[float]]:
     """One vector per image, by the space's lane. Raises on a provider
     error (the job retries like a failed text batch); the caption lane is
@@ -463,6 +578,8 @@ def embed_images(space, caps: Dict[str, Any], images: Sequence[Image]) -> List[L
         return embed_images_native(space, images)
     if lane == "joint":
         return embed_images_joint(space, caps, images)
+    if lane == "paired":
+        return embed_images_paired(space, caps, images)
     raise RuntimeError(f"space {space.id} has no direct image lane (capability {lane!r})")
 
 

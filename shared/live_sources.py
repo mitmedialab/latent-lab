@@ -394,6 +394,50 @@ def allowed_folder_roots() -> list:
     return roots
 
 
+def v2_source_config(source_type: Optional[str]) -> dict:
+    """The v2 ``source.config`` of a live-source dataset — ONE definition
+    for the door that creates the row (app server) and the sync that may
+    have to (processing server).
+
+    ``field_map.group``: live-source items carry their grouping key in
+    ``metadata["group"]`` (a file's MIME type, a push stream's subreddit /
+    source); the serving layer's group column resolves through this map.
+    Without it the map has nothing to colour by under "Group"."""
+    return {"source_type": source_type, "field_map": {"group": "group"}}
+
+
+#: Source adapters whose items are files on this server's disk (a watched
+#: folder, a git / Drive working tree). Only THEIR items may carry
+#: ``file://`` refs the workers open — a ref that arrived in a CSV cell or
+#: a push payload must never read the worker's filesystem.
+FILE_SOURCE_TYPES = ("folder", "git", "gdrive")
+
+
+def local_source_file(ref: Optional[str]) -> tuple:
+    """``(path, None)`` for a ``file://`` ref that resolves to an existing
+    file inside a root a live source may occupy (the folder allowlist, the
+    git / Drive working trees), else ``(None, reason)``. Defence in depth
+    behind ``FILE_SOURCE_TYPES``: the sync writes these refs from
+    adapter-walked paths, never from request bodies."""
+    if not ref or not str(ref).startswith("file://"):
+        return None, "not a local file reference"
+    path = os.path.realpath(str(ref)[len("file://"):])
+    for root in list(allowed_folder_roots()) + [repos_root()]:
+        if not root:
+            continue
+        root = os.path.realpath(root)
+        try:
+            if os.path.commonpath([root, path]) == root:
+                break
+        except ValueError:
+            continue
+    else:
+        return None, "the file is outside every allowed source root"
+    if not os.path.isfile(path):
+        return None, "no such file"
+    return path, None
+
+
 def resolve_local_folder(source_url: str) -> str:
     """Normalize a folder source_url (plain path or file:// URL) to a real
     path and enforce the deployment allowlist. Raises ValueError when

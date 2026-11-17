@@ -545,19 +545,92 @@ def test_folder_user_tier_pin_is_normalised_to_legacy_on_the_row(world):
 # POST /create-live-dataset (local live folder)
 # ===========================================================================
 
-def test_live_folder_stays_legacy_under_a_v2_default(world, monkeypatch):
-    monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "v2")
-    r = world["client"].post(
-        "/create-live-dataset",
-        json={"name": "lf", "description": "", "public": False, "folder_name": "corpus"},
+@pytest.fixture()
+def v2_live(world, monkeypatch):
+    """The v2 start-up of a live source needs pgvector Postgres; here only
+    WHICH engine the row is created on matters, so record the call."""
+    started = []
+    monkeypatch.setattr(
+        world["main"], "_start_v2_live_source",
+        lambda session, ds: started.append((ds.id, ds.source_type, ds.source_url)),
     )
+    return started
+
+
+def _live_folder(world, name, **extra):
+    body = {"name": name, "description": "", "public": False, "folder_name": "corpus"}
+    body.update(extra)
+    return world["client"].post("/create-live-dataset", json=body)
+
+
+def test_live_folder_follows_the_default_as_a_v2_folder_source(world, v2_live):
+    """ADR-081 phase 4: with the knob unset the local live-folder door
+    creates the same dataset the live-URL door creates for
+    source_type='folder' — on the v2 engine."""
+    import os
+
+    r = _live_folder(world, "lf-v2")
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "success" and r.json()["slug"]
+    from shared.database import Dataset
+
+    corpus = os.path.realpath(os.path.join(world["datasets_root"], "corpus"))
+    with world["S"]() as s:
+        ds = s.get(Dataset, r.json()["dataset_id"])
+    assert ds.data_type == "live_folder" and ds.source_type == "folder"
+    assert ds.source_url == corpus and ds.folder_path == corpus
+    assert ds.settings.get("engine") == "v2"
+    assert ds.settings.get("embedding_model") == "text-embedding-3-small"
+    assert v2_live == [(ds.id, "folder", corpus)]
+
+
+def test_live_folder_legacy_knob_keeps_the_legacy_watcher_and_the_row_unchanged(
+    world, monkeypatch, v2_live
+):
+    monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "legacy")
+    r = _live_folder(world, "lf-legacy")
     assert r.status_code == 200, r.text
     from shared.database import Dataset
 
     with world["S"]() as s:
-        ds = s.query(Dataset).filter(Dataset.name == "lf").first()
+        ds = s.query(Dataset).filter(Dataset.name == "lf-legacy").first()
     assert ds is not None and ds.data_type == "live_folder" and ds.source_type is None
     assert not (ds.settings or {}).get("engine")
+    assert v2_live == []
+
+
+def test_live_folder_user_pin_legacy_beats_a_v2_default(world, v2_live):
+    _user(world, settings={"engine": "legacy"})
+    r = _live_folder(world, "lf-pin")
+    assert r.status_code == 200, r.text
+    from shared.database import Dataset
+
+    with world["S"]() as s:
+        ds = s.query(Dataset).filter(Dataset.name == "lf-pin").first()
+    assert ds.source_type is None and v2_live == []
+
+
+def test_live_folder_outside_the_folder_allowlist_stays_on_the_legacy_watcher(
+    world, monkeypatch, tmp_path, v2_live, caplog
+):
+    """The picker's root and the v2 folder-source allowlist are separate
+    deployment decisions (a Docker mount path the allowlist does not name,
+    for one). A folder the allowlist refuses is still watched — by the
+    legacy engine, with the reason logged; never a 403 on this door."""
+    import logging
+
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path / "elsewhere"))
+    with caplog.at_level(logging.INFO):
+        r = _live_folder(world, "lf-outside")
+    assert r.status_code == 200, r.text
+    from shared.database import Dataset
+
+    with world["S"]() as s:
+        ds = s.query(Dataset).filter(Dataset.name == "lf-outside").first()
+    assert ds is not None and ds.source_type is None
+    assert not (ds.settings or {}).get("engine")
+    assert v2_live == []
+    assert "not a permitted v2 folder source" in caplog.text
 
 
 # ===========================================================================
@@ -586,6 +659,54 @@ def test_live_url_stays_legacy_under_a_v2_default(world, monkeypatch):
     assert not (ds.settings or {}).get("engine")
     # Legacy live datasets are born pending for the legacy poller.
     assert ds.status != "processing"
+
+
+def _folder_source_body(name, path):
+    body = _live_url_body(name)
+    body.update(source_type="folder", source_url=str(path))
+    return body
+
+
+def test_live_url_folder_source_follows_the_default(world, monkeypatch, tmp_path, v2_live):
+    """The local ``folder`` source (the door filescape's New Landscape
+    sheet posts to) has its own parity row, at the default since ADR-081
+    phase 4: no engine in the request still creates a v2 dataset, while a
+    git source on the same endpoint stays legacy."""
+    watched = tmp_path / "watched"
+    watched.mkdir()
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+    r = world["client"].post("/create-live-url-dataset", json=_folder_source_body("lu-folder", watched))
+    assert r.status_code == 200, r.text
+    from shared.database import Dataset
+
+    with world["S"]() as s:
+        ds = s.get(Dataset, r.json()["dataset_id"])
+    assert ds.source_type == "folder" and ds.folder_path == str(watched.resolve())
+    assert ds.settings.get("engine") == "v2"
+    assert v2_live == [(ds.id, "folder", str(watched.resolve()))]
+
+    r = world["client"].post("/create-live-url-dataset", json=_live_url_body("lu-git-still-legacy"))
+    assert r.status_code == 200, r.text
+    with world["S"]() as s:
+        git = s.get(Dataset, r.json()["dataset_id"])
+    assert not (git.settings or {}).get("engine") and len(v2_live) == 1
+
+
+def test_live_url_folder_source_stays_legacy_under_the_legacy_knob(
+    world, monkeypatch, tmp_path, v2_live
+):
+    watched = tmp_path / "watched"
+    watched.mkdir()
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+    monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "legacy")
+    r = world["client"].post("/create-live-url-dataset", json=_folder_source_body("lu-folder-legacy", watched))
+    assert r.status_code == 200, r.text
+    from shared.database import Dataset
+
+    with world["S"]() as s:
+        ds = s.get(Dataset, r.json()["dataset_id"])
+    assert ds.source_type == "folder" and not (ds.settings or {}).get("engine")
+    assert ds.status != "processing" and v2_live == []
 
 
 def test_live_url_explicit_v2_plus_author_chunking_is_422_with_no_row(world):

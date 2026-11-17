@@ -431,8 +431,44 @@ tests in `tests/test_v2_viewer_parity.py`:
   stamped. `tests/test_media_lane.py`, the media-lane block of
   `tests/test_redesign_p2_ingest.py`,
   `tests/test_v2_viewer_parity.py::test_text_query_ranks_an_image_item_in_v2_search`.
-- **Still legacy-only** — the live URL binary / parser lane and the
-  author lane; the Mirror enrichment stages as v2 job kinds; the folder
-  and local live-folder doors; the Nomic text + Nomic vision pair as a
-  joint lane. `DOOR_V2_SUPPORT` is unchanged by phases A–Q.
+- **Phase R — the v2 file lane, phase 1 (done; ADR-081).** The live sync
+  reads PDF (text layer, pypdfium2) and DOCX / PPTX / XLSX (stdlib)
+  in-process, every file delivery carries metadata (`group` = MIME type as
+  on legacy, plus `folder`, `top_folder`, `extension`, `size_bytes`,
+  `parser`, `pages`), the diff engine refreshes metadata / title / link on
+  unchanged content, `/reprocess` on a v2 live dataset re-reads the whole
+  source, and skipped files are counted by reason. The `folder` source —
+  the door the filescape desktop app creates every landscape through, with
+  an explicit `engine: v2` — has its own parity row
+  (`LIVE_SOURCE_V2_SUPPORT`, still `V2_EXPLICIT`). `tests/test_v2_file_lane.py`,
+  `tests/test_redesign_p2_doors.py`.
+- **Phase S — the v2 file lane, phase 2 (done; ADR-081).** With
+  `OCR_PARSING=true`, scanned PDFs and `.doc` / `.ppt` / `.xls` files are
+  delivered as `raw_ref` items and read by the parser service in the
+  per-item `parse` job (`processing_server/utils/document_parse.py`); the
+  text reaches `chunk` through the parse job's result; a parser miss is a
+  per-item soft failure that Reprocess retries.
+- **Phase T — the v2 file lane, phase 3 (done; ADR-081).** Image files
+  of file sources are image items (identity = the file's bytes) embedded
+  by the ADR-080 lanes from the local file, delivered only when the frozen
+  space has an image lane; `thumbnails_v2` renders tiles from local images
+  and from PDFs whose link is the local file. `file://` refs are opened
+  only for file-source items, under an allowed source root.
+- **Phase U — the paired Nomic text + vision lane (done; ADR-081).** A
+  Nomic text space declared where the parser's Nomic vision embedder runs
+  is marked `task_type="search_query"`: its texts carry the alignment
+  prefix (`steps._embed_texts`) and its images are embedded by the
+  parser's `/embed-image-batch` (lane `paired`), a soft per-image miss
+  when the parser is down. Unmarked Nomic spaces are untouched.
+- **Phase V — the folder doors follow the default (done; ADR-081 phase
+  4).** `DOOR_V2_SUPPORT["live-folder"]` and
+  `LIVE_SOURCE_V2_SUPPORT["folder"]` are `V2_DEFAULT`: `POST
+  /create-live-dataset` and the live-URL door's `folder` source create the
+  same v2 folder source; a folder outside the folder-source allowlist
+  stays on the legacy watcher. This is the first change to a door level
+  since phase P. The multipart `/upload/folder` door stays `V2_NONE`.
+- **Still legacy-only** — the author lane; text-preview tiles; the Mirror enrichment stages as v2 job
+  kinds; the multipart folder door; the Ollama-served
+  Nomic vision model as a paired backend. `DOOR_V2_SUPPORT` levels were
+  unchanged by phases A–U.
 

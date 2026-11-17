@@ -1298,6 +1298,14 @@ def overlay_rows(session: Session, base_dataset, addl_dataset) -> list:
                 f"{space.provider}/{space.model} ({space.dims}d); the base uses "
                 f"{base_space.provider}/{base_space.model} ({base_space.dims}d)"
             )
+        if (space.task_type or None) != (base_space.task_type or None):
+            # Same model, different text task (one of them embeds its texts
+            # with the paired-lane alignment prefix): not the same space.
+            raise OverlaySkipped(
+                f"overlay dataset {addl_dataset.id} embeds text as "
+                f"{space.task_type or 'plain'}; the base as "
+                f"{base_space.task_type or 'plain'}"
+            )
         group_col = _group_column(session, addl_dataset.id)
         items, vectors = [], []
         for item, vector in _iter_item_vectors(session, addl_dataset.id, space.id):

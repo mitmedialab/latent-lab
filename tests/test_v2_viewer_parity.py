@@ -1717,3 +1717,58 @@ def test_concept_projection_slider_on_v2(world, ds, mp, monkeypatch):
         promoted = s.query(Projection).filter(Projection.dataset_id == ds["id"], Projection.state == "promoted").one()
         assert s.query(ProjectionPoint).filter(ProjectionPoint.projection_id == promoted.id).count() == len(base)
     assert c.get(f"/dataset/{ds['id']}/concepts", headers=h).json() == []
+
+
+# ── ADR-081 phase 4: the local live-folder door on the v2 engine ─────
+
+def test_live_folder_door_creates_a_v2_folder_source_and_enqueues_its_sync(world, monkeypatch, tmp_path):
+    """``POST /create-live-dataset`` follows the deployment default: the
+    folder becomes a v2 ``folder`` live source — frozen space, a source row
+    with the group field map, one queued ``source_sync`` — exactly what
+    ``POST /create-live-url-dataset`` creates for ``source_type='folder'``.
+    The legacy knob keeps the legacy watcher."""
+    from shared.database.database import Dataset
+    from shared.database.v2.models import EmbeddingSpace, Job, Source
+
+    watched = tmp_path / "datasets" / "notes"
+    watched.mkdir(parents=True)
+    (watched / "a.md").write_text("hello")
+    monkeypatch.setenv("DATASETS_PATH", str(tmp_path / "datasets"))
+    monkeypatch.delenv("LATENTLAB_LOCAL_FOLDER_ROOTS", raising=False)
+    monkeypatch.delenv("LATENTLAB_DEFAULT_ENGINE", raising=False)
+
+    r = world["client"].post(
+        "/create-live-dataset",
+        json={"name": "v2 live folder", "description": "", "public": False, "folder_path": str(watched)},
+        headers=_h(world, "u1"),
+    )
+    assert r.status_code == 200, r.text
+    dataset_id = r.json()["dataset_id"]
+    real = str(watched.resolve())
+    with world["S"]() as s:
+        ds = s.get(Dataset, dataset_id)
+        assert ds.data_type == "live_folder" and ds.source_type == "folder"
+        assert ds.source_url == real and ds.folder_path == real
+        assert ds.settings["engine"] == "v2" and ds.status == "processing"
+        [source] = s.query(Source).filter(Source.dataset_id == dataset_id).all()
+        assert source.adapter_type == "folder"
+        assert source.config == {"source_type": "folder", "field_map": {"group": "group"}}
+        assert s.query(EmbeddingSpace).filter(EmbeddingSpace.dataset_id == dataset_id).count() == 1
+        jobs = s.query(Job).filter(Job.dataset_id == dataset_id).all()
+        assert [(j.kind, j.state) for j in jobs] == [("source_sync", "queued")]
+        # Leave nothing queued for the suites that drain the shared queue.
+        for j in jobs:
+            s.delete(j)
+        s.commit()
+
+    monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "legacy")
+    r = world["client"].post(
+        "/create-live-dataset",
+        json={"name": "legacy live folder", "description": "", "public": False, "folder_path": str(watched)},
+        headers=_h(world, "u1"),
+    )
+    assert r.status_code == 200, r.text
+    with world["S"]() as s:
+        ds = s.query(Dataset).filter(Dataset.name == "legacy live folder").one()
+        assert ds.source_type is None and not (ds.settings or {}).get("engine")
+        assert s.query(Source).filter(Source.dataset_id == ds.id).count() == 0

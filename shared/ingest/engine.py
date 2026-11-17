@@ -56,8 +56,15 @@ class ContentPart:
     text: Optional[str] = None
     media_ref: Optional[str] = None
     modality: str = "text"
+    # Content identity of a media part when the deliverer knows it (a local
+    # file's bytes): the ref alone cannot tell an edited image at the same
+    # path from the old one. Becomes the chunk's content hash, so vector
+    # reuse follows the bytes.
+    content_hash: Optional[str] = None
 
     def part_hash(self) -> str:
+        if self.content_hash:
+            return self.content_hash
         if self.text is not None:
             return content_hash_text(self.text)
         if self.media_ref is not None:
@@ -67,12 +74,15 @@ class ContentPart:
         return content_hash_text("")
 
     def to_payload(self) -> dict:
-        return {
+        payload = {
             "field": self.field,
             "text": self.text,
             "media_ref": self.media_ref,
             "modality": self.modality,
         }
+        if self.content_hash:
+            payload["content_hash"] = self.content_hash
+        return payload
 
 
 @dataclasses.dataclass
@@ -131,6 +141,9 @@ class BatchResult:
     renamed: List[int] = dataclasses.field(default_factory=list)
     retracted: List[int] = dataclasses.field(default_factory=list)
     unchanged: List[int] = dataclasses.field(default_factory=list)
+    # Unchanged CONTENT whose descriptive fields (metadata, title, link)
+    # were brought up to date — a subset of ``unchanged``; no jobs.
+    refreshed: List[int] = dataclasses.field(default_factory=list)
     jobs: List[int] = dataclasses.field(default_factory=list)       # enqueued job ids
 
     def touched(self) -> List[int]:
@@ -154,6 +167,38 @@ def _supersede_derived_rows(session: Session, item_id: int) -> None:
         {"status": "superseded"}
     )
     session.query(ItemEmbedding).filter(ItemEmbedding.item_id == item_id).delete()
+
+
+def _same_json(a, b) -> bool:
+    """Equality the way JSONB stores it (key order and NaN-insensitive)."""
+    import json
+
+    try:
+        return json.dumps(a, sort_keys=True, default=str) == json.dumps(
+            b, sort_keys=True, default=str
+        )
+    except (TypeError, ValueError):
+        return a == b
+
+
+def _refresh_descriptive_fields(item: Item, d: "ItemDelivery") -> bool:
+    """Bring an UNCHANGED item's metadata / title / link up to date with its
+    delivery. Content identity covers the embedded text only, so a
+    metadata-only edit (a CSV row's category, a file lane that starts
+    recording per-file metadata) used to be dropped as "unchanged" and
+    never reach the map. Nothing derived depends on these fields, so no
+    version bump and no jobs. A field the delivery leaves None is kept."""
+    changed = False
+    if d.metadata is not None and not _same_json(item.item_metadata, d.metadata):
+        item.item_metadata = d.metadata
+        changed = True
+    if d.title is not None and item.title != d.title:
+        item.title = d.title
+        changed = True
+    if d.link is not None and item.link != d.link:
+        item.link = d.link
+        changed = True
+    return changed
 
 
 def _enqueue_item_dag(
@@ -200,6 +245,10 @@ def _enqueue_item_dag(
     }
     if parts_payload is not None:
         chunk_payload["parts"] = parts_payload
+    else:
+        # A raw_ref item: the chunk step reads its text from this parse
+        # job's result (a deduped parse resolves to the finished row).
+        chunk_payload["parse_job_id"] = parse.id
     chunk = enqueue(
         session,
         "chunk",
@@ -375,6 +424,8 @@ def upsert_batch(
         if item is not None and item.lifecycle == "active":
             if item.content_hash == new_hash:
                 result.unchanged.append(item.id)
+                if _refresh_descriptive_fields(item, d):
+                    result.refreshed.append(item.id)
                 continue
             # MODIFIED — the leg the legacy system computed and never consumed.
             item.content_hash = new_hash
@@ -480,22 +531,25 @@ def upsert_batch(
 
     session.commit()
 
-    if result.created or result.modified or result.renamed or result.retracted:
-        append_event(
-            session,
-            dataset_id,
-            "items_changed",
-            {
-                "created": len(result.created),
-                "modified": len(result.modified),
-                "renamed": len(result.renamed),
-                "retracted": len(result.retracted),
-            },
-        )
+    if (
+        result.created or result.modified or result.renamed
+        or result.retracted or result.refreshed
+    ):
+        payload = {
+            "created": len(result.created),
+            "modified": len(result.modified),
+            "renamed": len(result.renamed),
+            "retracted": len(result.retracted),
+        }
+        if result.refreshed:
+            payload["refreshed"] = len(result.refreshed)
+        append_event(session, dataset_id, "items_changed", payload)
     return result
 
 
 TOPIC_MODES = ("bottom_up", "top_down")
+# Most item ids a thumbnails_v2 payload names for a tile redraw.
+THUMBNAIL_REFRESH_CAP = 20000
 
 
 def resolve_topic_modes(dataset_settings: Optional[dict]) -> tuple:
@@ -846,7 +900,14 @@ def schedule_batch_followups(
                 session,
                 "thumbnails_v2",
                 dataset_id=dataset_id,
-                payload={"dataset_id": dataset_id, "dataset_slug": slug},
+                # refresh_items: the items this batch created or modified. A
+                # stored tile is normally kept, but a LOCAL file edited in
+                # place (same item, new bytes) needs its tile redrawn.
+                payload={
+                    "dataset_id": dataset_id,
+                    "dataset_slug": slug,
+                    "refresh_items": sorted(touched)[:THUMBNAIL_REFRESH_CAP],
+                },
                 key_inputs={"dataset_id": dataset_id, "kind": "thumbnails_v2", "changes": digest},
                 depends_on=deps,
                 weight_class="io",
