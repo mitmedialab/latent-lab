@@ -588,6 +588,37 @@ def test_live_url_stays_legacy_under_a_v2_default(world, monkeypatch):
     assert ds.status != "processing"
 
 
+def test_live_url_folder_source_stays_legacy_by_default_with_its_own_reason(
+    world, monkeypatch, tmp_path, caplog
+):
+    """The local ``folder`` source (the door filescape's New Landscape sheet
+    posts to, with an explicit ``engine: v2``) has its own parity row: the
+    deployment default leaves it on legacy and the log line says what the v2
+    folder sync still skips, not the git lane's reason."""
+    import logging
+
+    from shared import engine_routing as er
+
+    watched = tmp_path / "watched"
+    watched.mkdir()
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+    monkeypatch.setenv("LATENTLAB_DEFAULT_ENGINE", "v2")
+    body = _live_url_body("lu-folder-default")
+    body.update(source_type="folder", source_url=str(watched))
+    with caplog.at_level(logging.INFO):
+        r = world["client"].post("/create-live-url-dataset", json=body)
+    assert r.status_code == 200, r.text
+    from shared.database import Dataset
+
+    with world["S"]() as s:
+        ds = s.get(Dataset, r.json()["dataset_id"])
+    assert ds.source_type == "folder" and ds.folder_path == str(watched.resolve())
+    assert not (ds.settings or {}).get("engine")
+    assert ds.status != "processing"
+    assert er.LIVE_SOURCE_V2_SUPPORT["folder"][1] in caplog.text
+    assert er.DOOR_V2_SUPPORT["live-url"][1] not in caplog.text
+
+
 def test_live_url_explicit_v2_plus_author_chunking_is_422_with_no_row(world):
     r = world["client"].post(
         "/create-live-url-dataset",

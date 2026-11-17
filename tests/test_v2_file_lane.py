@@ -1,0 +1,329 @@
+"""The v2 file lane (ADR-081): documents and per-file metadata.
+
+Pure tests — no database. They pin
+
+- ``utils/document_text.py``: the in-process text extractors for PDF (the
+  text layer, via pypdfium2), DOCX, PPTX and XLSX (stdlib), and that a file
+  they cannot read comes back with a reason instead of raising;
+- ``ingest_v2._materialize_delivery`` / ``changes_to_batch``: a document
+  becomes a delivery of its text, every delivery carries the file's
+  metadata (``group`` = MIME type, as the legacy folder ingest records it),
+  and what the lane cannot read yet is counted by reason, never silent.
+
+The Postgres-backed end of the same lane (items, served group / metadata,
+refresh of unchanged items, the full re-read) is in
+``tests/test_redesign_p2_doors.py``.
+"""
+
+import os
+import sys
+import zipfile
+
+import pytest
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, ROOT)
+PS_DIR = os.path.join(ROOT, "processing_server")
+if PS_DIR not in sys.path:
+    sys.path.insert(0, PS_DIR)
+
+
+# ── fixtures: real files, built by hand ──────────────────────────────
+
+W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+A = "http://schemas.openxmlformats.org/drawingml/2006/main"
+P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+X = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+
+
+def write_docx(path, paragraphs):
+    body = "".join(
+        f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>" for text in paragraphs
+    )
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr(
+            "word/document.xml",
+            f'<?xml version="1.0"?><w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>',
+        )
+    return path
+
+
+def write_pptx(path, slides):
+    with zipfile.ZipFile(path, "w") as z:
+        # Written out of order on purpose: slide10 must not sort before slide2.
+        for number in sorted(slides, reverse=True):
+            runs = "".join(
+                f"<a:p><a:r><a:t>{line}</a:t></a:r></a:p>" for line in slides[number]
+            )
+            z.writestr(
+                f"ppt/slides/slide{number}.xml",
+                f'<?xml version="1.0"?><p:sld xmlns:p="{P}" xmlns:a="{A}">{runs}</p:sld>',
+            )
+    return path
+
+
+def write_xlsx(path):
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr(
+            "xl/sharedStrings.xml",
+            f'<?xml version="1.0"?><sst xmlns="{X}"><si><t>Region</t></si>'
+            f"<si><t>Revenue</t></si><si><r><t>North</t></r><r><t> America</t></r></si></sst>",
+        )
+        z.writestr(
+            "xl/worksheets/sheet1.xml",
+            f'<?xml version="1.0"?><worksheet xmlns="{X}"><sheetData>'
+            '<row><c t="s"><v>0</v></c><c t="s"><v>1</v></c></row>'
+            '<row><c t="s"><v>2</v></c><c><v>1250</v></c></row>'
+            '<row><c t="inlineStr"><is><t>inline note</t></is></c></row>'
+            "</sheetData></worksheet>",
+        )
+    return path
+
+
+def write_pdf(path, lines):
+    """A minimal one-page PDF with a real text layer (Helvetica)."""
+    text_ops = "BT /F1 12 Tf 72 720 Td " + " ".join(
+        f"({line}) Tj 0 -16 Td" for line in lines
+    ) + " ET"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (len(text_ops), text_ops.encode()),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    for off in offsets:
+        out += b"%010d 00000 n \n" % off
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1, xref,
+    )
+    with open(path, "wb") as fh:
+        fh.write(bytes(out))
+    return path
+
+
+# ── utils/document_text.py ───────────────────────────────────────────
+
+def test_docx_text_is_its_paragraphs(tmp_path):
+    from utils.document_text import extract_document_text
+
+    doc = extract_document_text(
+        str(write_docx(tmp_path / "notes.docx", ["Quarterly plan", "Ship the folder lane"]))
+    )
+    assert doc.text == "Quarterly plan\n\nShip the folder lane"
+    assert doc.parser == "docx" and doc.reason is None
+
+
+def test_pptx_slides_come_out_in_numeric_order(tmp_path):
+    from utils.document_text import extract_document_text
+
+    slides = {1: ["Title slide"], 2: ["Second"], 10: ["Tenth and last"]}
+    doc = extract_document_text(str(write_pptx(tmp_path / "deck.pptx", slides)))
+    assert doc.text == "Title slide\n\nSecond\n\nTenth and last"
+    assert doc.parser == "pptx" and doc.units == 3
+
+
+def test_xlsx_rows_resolve_shared_inline_and_numeric_cells(tmp_path):
+    from utils.document_text import extract_document_text
+
+    doc = extract_document_text(str(write_xlsx(tmp_path / "book.xlsx")))
+    assert doc.text == "Region | Revenue\nNorth America | 1250\ninline note"
+    assert doc.parser == "xlsx" and doc.units == 1
+
+
+def test_pdf_text_layer_is_read_with_pdfium(tmp_path):
+    pytest.importorskip("pypdfium2")
+    from utils.document_text import extract_document_text
+
+    doc = extract_document_text(
+        str(write_pdf(tmp_path / "paper.pdf", ["Latent landscapes", "of a folder"]))
+    )
+    assert doc.parser == "pdfium" and doc.units == 1
+    assert "Latent landscapes" in doc.text and "of a folder" in doc.text
+
+
+def test_pdf_without_a_text_layer_says_it_needs_ocr(tmp_path):
+    pytest.importorskip("pypdfium2")
+    from utils.document_text import extract_document_text
+
+    doc = extract_document_text(str(write_pdf(tmp_path / "scan.pdf", [])))
+    assert doc.text is None
+    assert "no text layer" in doc.reason
+
+
+@pytest.mark.parametrize(
+    "name, payload, expect",
+    [
+        ("broken.docx", b"this is not a zip archive", "bad archive"),
+        ("old.doc", b"\xd0\xcf\x11\xe0", "parser service"),
+        ("notes.txt", b"plain", "not a document format"),
+    ],
+)
+def test_unreadable_files_return_a_reason_and_never_raise(tmp_path, name, payload, expect):
+    from utils.document_text import extract_document_text
+
+    path = tmp_path / name
+    path.write_bytes(payload)
+    doc = extract_document_text(str(path))
+    assert doc.text is None and expect in doc.reason
+
+
+def test_a_docx_without_a_body_part_is_refused_with_a_reason(tmp_path):
+    from utils.document_text import extract_document_text
+
+    path = tmp_path / "empty.docx"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+    doc = extract_document_text(str(path))
+    assert doc.text is None and "word/document.xml" in doc.reason
+
+
+def test_long_documents_are_clipped_on_a_word_boundary(tmp_path):
+    from utils.document_text import extract_document_text
+
+    words = " ".join(f"word{i}" for i in range(2000))
+    doc = extract_document_text(str(write_docx(tmp_path / "long.docx", [words])), max_chars=1000)
+    assert len(doc.text) <= 1000
+    assert doc.text.split()[-1].startswith("word") and words.startswith(doc.text)
+    assert doc.parser == "docx"
+
+
+# ── ingest_v2: deliveries, metadata, skips ───────────────────────────
+
+class _Adapter:
+    """The slice of a filesystem LiveSourceAdapter the translation reads."""
+
+    def __init__(self, root):
+        self.work_tree = str(root)
+
+    def link_for(self, identifier):
+        return f"file://{identifier}"
+
+
+class _Changes:
+    def __init__(self, new=(), modified=(), deleted=()):
+        self.new_files = list(new)
+        self.modified_files = list(modified)
+        self.deleted_files = list(deleted)
+        self.renamed_files = []
+
+
+@pytest.fixture()
+def ingest_v2():
+    pytest.importorskip("sqlalchemy")
+    pytest.importorskip("pgvector")
+    import ingest_v2 as module
+
+    return module
+
+
+def test_file_metadata_carries_the_legacy_group_and_the_new_fields(ingest_v2):
+    meta = ingest_v2.file_metadata(
+        "reports/2024/q3.pdf", "application/pdf", 20480, parser="pdfium", units=12
+    )
+    assert meta == {
+        "group": "application/pdf",          # what the legacy lane colours by
+        "folder": "reports/2024",
+        "top_folder": "reports",
+        "extension": ".pdf",
+        "size_bytes": 20480,
+        "parser": "pdfium",
+        "pages": 12,
+    }
+    # A file at the top of the source, without an extension or a page count:
+    top = ingest_v2.file_metadata("README", "application/octet-stream", 5, parser="text")
+    assert top == {
+        "group": "application/octet-stream", "folder": "/", "top_folder": "/",
+        "size_bytes": 5, "parser": "text",
+    }
+
+
+def test_a_document_is_delivered_as_its_text_with_metadata(ingest_v2, tmp_path):
+    (tmp_path / "work").mkdir()
+    path = write_docx(tmp_path / "work" / "plan.docx", ["Roadmap", "Folder lane first"])
+    d = ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path))
+    assert d.native_id == "work/plan.docx" and d.title == "plan.docx"
+    assert d.text == "Roadmap\n\nFolder lane first"
+    assert d.link == f"file://{path}"
+    assert d.mime.endswith("wordprocessingml.document")
+    assert d.metadata["group"] == d.mime
+    assert d.metadata["folder"] == "work" and d.metadata["top_folder"] == "work"
+    assert d.metadata["extension"] == ".docx" and d.metadata["parser"] == "docx"
+    assert d.metadata["size_bytes"] == os.path.getsize(path)
+    assert d.event_date is not None  # mtime, like the legacy folder ingest
+
+
+def test_a_text_file_keeps_its_content_and_gains_metadata(ingest_v2, tmp_path):
+    path = tmp_path / "notes.md"
+    path.write_text("# Notes\nplain markdown")
+    d = ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path))
+    assert d.text == "# Notes\nplain markdown"
+    assert d.metadata == {
+        "group": "text/markdown", "folder": "/", "top_folder": "/",
+        "extension": ".md", "size_bytes": path.stat().st_size, "parser": "text",
+    }
+
+
+def test_metadata_never_changes_the_content_identity(ingest_v2, tmp_path):
+    """The diff engine compares content hashes; metadata must not be part of
+    them, or recording a new field would re-embed every file."""
+    path = tmp_path / "a.txt"
+    path.write_text("same words")
+    d = ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path))
+    from shared.ingest import ItemDelivery
+
+    assert d.resolved_hash() == ItemDelivery(native_id="a.txt", text="same words").resolved_hash()
+
+
+def test_what_the_lane_cannot_read_is_counted_by_reason_and_retracted(ingest_v2, tmp_path, monkeypatch):
+    monkeypatch.setattr(ingest_v2, "MAX_TEXT_BYTES", 64)
+    write_docx(tmp_path / "ok.docx", ["kept"])
+    (tmp_path / "photo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    (tmp_path / "old.doc").write_bytes(b"\xd0\xcf\x11\xe0")
+    (tmp_path / "broken.docx").write_bytes(b"not a zip")
+    (tmp_path / "blank.txt").write_text("   \n")
+    (tmp_path / "big.txt").write_text("x" * 200)
+    (tmp_path / "latin.txt").write_bytes(b"caf\xe9 au lait")
+    names = ["ok.docx", "photo.png", "old.doc", "broken.docx", "blank.txt", "big.txt", "latin.txt"]
+
+    skipped = {}
+    deliveries, retractions = ingest_v2.changes_to_batch(
+        _Adapter(tmp_path), _Changes(new=[str(tmp_path / n) for n in names]), skipped=skipped
+    )
+    assert [d.native_id for d in deliveries] == ["ok.docx"]
+    # A changed file that yields no item is retracted (a no-op when it was
+    # never ingested), so a file that lost its text never serves stale content.
+    assert sorted(retractions) == sorted(n for n in names if n != "ok.docx")
+    assert skipped == {
+        ingest_v2.SKIP_IMAGE: 1,
+        ingest_v2.SKIP_PARSER_ONLY: 1,
+        ingest_v2.SKIP_NO_TEXT: 1,
+        ingest_v2.SKIP_EMPTY: 1,
+        ingest_v2.SKIP_TOO_LARGE: 1,
+        ingest_v2.SKIP_UNREADABLE: 1,
+    }
+
+
+def test_an_oversized_document_is_skipped_before_it_is_opened(ingest_v2, tmp_path, monkeypatch):
+    path = write_docx(tmp_path / "huge.docx", ["content"])
+    monkeypatch.setattr(ingest_v2, "MAX_DOCUMENT_BYTES", 8)
+    skipped = {}
+    assert ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path), skipped=skipped) is None
+    assert skipped == {ingest_v2.SKIP_TOO_LARGE: 1}
+
+
+def test_v2_source_config_maps_the_group_column():
+    from shared.live_sources import v2_source_config
+
+    assert v2_source_config("folder") == {
+        "source_type": "folder", "field_map": {"group": "group"},
+    }

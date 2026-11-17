@@ -131,6 +131,9 @@ class BatchResult:
     renamed: List[int] = dataclasses.field(default_factory=list)
     retracted: List[int] = dataclasses.field(default_factory=list)
     unchanged: List[int] = dataclasses.field(default_factory=list)
+    # Unchanged CONTENT whose descriptive fields (metadata, title, link)
+    # were brought up to date — a subset of ``unchanged``; no jobs.
+    refreshed: List[int] = dataclasses.field(default_factory=list)
     jobs: List[int] = dataclasses.field(default_factory=list)       # enqueued job ids
 
     def touched(self) -> List[int]:
@@ -154,6 +157,38 @@ def _supersede_derived_rows(session: Session, item_id: int) -> None:
         {"status": "superseded"}
     )
     session.query(ItemEmbedding).filter(ItemEmbedding.item_id == item_id).delete()
+
+
+def _same_json(a, b) -> bool:
+    """Equality the way JSONB stores it (key order and NaN-insensitive)."""
+    import json
+
+    try:
+        return json.dumps(a, sort_keys=True, default=str) == json.dumps(
+            b, sort_keys=True, default=str
+        )
+    except (TypeError, ValueError):
+        return a == b
+
+
+def _refresh_descriptive_fields(item: Item, d: "ItemDelivery") -> bool:
+    """Bring an UNCHANGED item's metadata / title / link up to date with its
+    delivery. Content identity covers the embedded text only, so a
+    metadata-only edit (a CSV row's category, a file lane that starts
+    recording per-file metadata) used to be dropped as "unchanged" and
+    never reach the map. Nothing derived depends on these fields, so no
+    version bump and no jobs. A field the delivery leaves None is kept."""
+    changed = False
+    if d.metadata is not None and not _same_json(item.item_metadata, d.metadata):
+        item.item_metadata = d.metadata
+        changed = True
+    if d.title is not None and item.title != d.title:
+        item.title = d.title
+        changed = True
+    if d.link is not None and item.link != d.link:
+        item.link = d.link
+        changed = True
+    return changed
 
 
 def _enqueue_item_dag(
@@ -375,6 +410,8 @@ def upsert_batch(
         if item is not None and item.lifecycle == "active":
             if item.content_hash == new_hash:
                 result.unchanged.append(item.id)
+                if _refresh_descriptive_fields(item, d):
+                    result.refreshed.append(item.id)
                 continue
             # MODIFIED — the leg the legacy system computed and never consumed.
             item.content_hash = new_hash
@@ -480,18 +517,19 @@ def upsert_batch(
 
     session.commit()
 
-    if result.created or result.modified or result.renamed or result.retracted:
-        append_event(
-            session,
-            dataset_id,
-            "items_changed",
-            {
-                "created": len(result.created),
-                "modified": len(result.modified),
-                "renamed": len(result.renamed),
-                "retracted": len(result.retracted),
-            },
-        )
+    if (
+        result.created or result.modified or result.renamed
+        or result.retracted or result.refreshed
+    ):
+        payload = {
+            "created": len(result.created),
+            "modified": len(result.modified),
+            "renamed": len(result.renamed),
+            "retracted": len(result.retracted),
+        }
+        if result.refreshed:
+            payload["refreshed"] = len(result.refreshed)
+        append_event(session, dataset_id, "items_changed", payload)
     return result
 
 

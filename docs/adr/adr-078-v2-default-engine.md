@@ -431,8 +431,21 @@ tests in `tests/test_v2_viewer_parity.py`:
   stamped. `tests/test_media_lane.py`, the media-lane block of
   `tests/test_redesign_p2_ingest.py`,
   `tests/test_v2_viewer_parity.py::test_text_query_ranks_an_image_item_in_v2_search`.
-- **Still legacy-only** — the live URL binary / parser lane and the
-  author lane; the Mirror enrichment stages as v2 job kinds; the folder
-  and local live-folder doors; the Nomic text + Nomic vision pair as a
-  joint lane. `DOOR_V2_SUPPORT` is unchanged by phases A–Q.
+- **Phase R — the v2 file lane, phase 1 (done; ADR-081).** The live sync
+  reads PDF (text layer, pypdfium2) and DOCX / PPTX / XLSX (stdlib)
+  in-process, every file delivery carries metadata (`group` = MIME type as
+  on legacy, plus `folder`, `top_folder`, `extension`, `size_bytes`,
+  `parser`, `pages`), the diff engine refreshes metadata / title / link on
+  unchanged content, `/reprocess` on a v2 live dataset re-reads the whole
+  source, and skipped files are counted by reason. The `folder` source —
+  the door the filescape desktop app creates every landscape through, with
+  an explicit `engine: v2` — has its own parity row
+  (`LIVE_SOURCE_V2_SUPPORT`, still `V2_EXPLICIT`). `tests/test_v2_file_lane.py`,
+  `tests/test_redesign_p2_doors.py`.
+- **Still legacy-only** — the parser lane (scanned PDFs, legacy Office
+  formats), image files and local-file tiles on the live sync (ADR-081
+  phases 2–3) and the author lane; the Mirror enrichment stages as v2 job
+  kinds; the multipart folder and local live-folder doors; the Nomic text
+  + Nomic vision pair as a joint lane. `DOOR_V2_SUPPORT` levels are
+  unchanged by phases A–R.
 

@@ -2306,15 +2306,22 @@ def reprocess_dataset(
                 # manual=True: reprocess is the documented pause override
                 # (ADR-059) — the sync step honors it even when
                 # sync_paused is set.
-                payload={"dataset_id": dataset.id, "manual": True},
+                # full_state=True: reprocess re-reads the WHOLE source, not
+                # the delta since the last sync token — content hashes keep
+                # unchanged files a no-op, while files an earlier release
+                # of the file lane skipped (PDFs, Office documents) and
+                # per-file metadata it never recorded reach the dataset.
+                payload={"dataset_id": dataset.id, "manual": True, "full_state": True},
                 key_inputs={"dataset_id": dataset.id, "kind": "source_sync"},
                 force=True,
             )
             if not getattr(job, "_newly_enqueued", False) and job.state == "queued":
                 # Collapsed into a pending auto-sync: carry the manual
-                # override onto it so a paused dataset still syncs.
-                if not (job.payload or {}).get("manual"):
-                    job.payload = {**(job.payload or {}), "manual": True}
+                # override (and the full re-read) onto it so a paused
+                # dataset still syncs.
+                current = job.payload or {}
+                if not (current.get("manual") and current.get("full_state")):
+                    job.payload = {**current, "manual": True, "full_state": True}
                     session.commit()
             return {
                 "status": "ok",
@@ -4268,6 +4275,7 @@ def _decide_engine_or_422(
     settings_seed: Optional[dict],
     *,
     label: str,
+    source_type: Optional[str] = None,
 ) -> EngineDecision:
     """Decide which engine this door creates its dataset on (ADR-078):
     request ``settings.engine`` > user / tenant AI Settings pin >
@@ -4278,7 +4286,10 @@ def _decide_engine_or_422(
     no engine will advance. One log line per decision."""
     try:
         decision = decide_engine(
-            door, request_overrides=request_overrides, settings_seed=settings_seed
+            door,
+            request_overrides=request_overrides,
+            settings_seed=settings_seed,
+            source_type=source_type,
         )
     except EngineUnavailable as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -5835,6 +5846,7 @@ async def create_live_url_dataset(
             request_overrides,
             settings_seed,
             label=f"create_live_url_dataset[{body.source_type}]",
+            source_type=body.source_type,
         )
         settings_seed = apply_engine_decision(settings_seed, decision)
         # Decide the embedding pair before the row exists (stamped into a
@@ -5884,11 +5896,13 @@ async def create_live_url_dataset(
             session.commit()
             try:
                 ensure_primary_space(session, ds.id, ds.settings or {})
+                from shared.live_sources import v2_source_config
+
                 session.add(
                     V2Source(
                         dataset_id=ds.id,
                         adapter_type=ds.source_type,
-                        config={"source_type": ds.source_type},
+                        config=v2_source_config(ds.source_type),
                     )
                 )
                 session.commit()

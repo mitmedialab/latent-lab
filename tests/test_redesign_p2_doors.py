@@ -11,7 +11,8 @@ code paths.
 
 Pinned here:
 - folder: allowlist enforcement, initial full-state sync, add/modify/
-  delete deltas, token-mismatch recovery,
+  delete deltas, token-mismatch recovery; documents as items, per-file
+  metadata, the full re-read refreshing unchanged items (ADR-081),
 - push: provided-vector lane (provider NEVER called), whole-chunk sets,
   deletion → retraction, dims-mismatch quarantine, at-least-once across a
   crashed (unacknowledged) drain,
@@ -231,6 +232,131 @@ def test_folder_door_full_lifecycle(engine, S, tmp_path, monkeypatch, fake_embed
     result = _sync(S, world, _folder_adapter(world, root))
     assert result["created"] == 0 and result["retracted"] == 0
     assert result["unchanged"] == 2  # a.md + c.md
+
+
+@needs_pg
+def test_folder_door_documents_metadata_and_full_reread(
+    engine, S, tmp_path, monkeypatch, fake_embedder
+):
+    """The file lane (ADR-081): an Office document becomes an item, every
+    item carries the file's metadata (``group`` = MIME type, mapped by the
+    source's field map), what the lane cannot read is reported, and a full
+    re-read (what /reprocess sends) brings a dataset ingested by an older
+    release up to date without re-embedding anything."""
+    from shared.database.v2.models import Item, Job, Source
+
+    from tests.test_v2_file_lane import write_docx
+
+    root = tmp_path / "landscape"
+    (root / "work").mkdir(parents=True)
+    (root / "a.md").write_text("notes about maps and spaces")
+    write_docx(root / "work" / "plan.docx", ["Quarterly plan", "ship the folder lane"])
+    (root / "photo.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16)
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+    monkeypatch.setenv("LIVE_SOURCES_PATH", str(tmp_path / "state3"))
+
+    world = _mk_world(engine, S, "folder", root, monkeypatch)
+    world["dataset"].status = "processing"
+
+    def _adapter():
+        from live_sources.folder_adapter import FolderSourceAdapter
+
+        return FolderSourceAdapter(
+            dataset_id=world["dataset_id"],
+            source_url=str(root),
+            is_processable=lambda p: p.endswith((".md", ".docx", ".png")),
+        )
+
+    import ingest_v2
+
+    result = _sync(S, world, _adapter())
+    assert result["created"] == 2
+    assert result["skipped_files"] == {ingest_v2.SKIP_IMAGE: 1}
+
+    def _items():
+        with S() as s:
+            return {
+                i.native_id: i
+                for i in s.query(Item).filter(
+                    Item.dataset_id == world["dataset_id"], Item.lifecycle == "active"
+                )
+            }
+
+    items = _items()
+    assert set(items) == {"a.md", "work/plan.docx"}
+    doc = items["work/plan.docx"]
+    assert doc.title == "plan.docx" and doc.link.startswith("file://")
+    assert doc.mime.endswith("wordprocessingml.document")
+    assert doc.item_metadata["group"] == doc.mime
+    assert doc.item_metadata["folder"] == "work"
+    assert doc.item_metadata["parser"] == "docx"
+    assert items["a.md"].item_metadata["group"] == "text/markdown"
+    assert items["a.md"].event_date is not None
+    # The document's text is what was embedded (the fake embedder saw it).
+    assert any("Quarterly plan" in t for call in fake_embedder for t in call)
+
+    # ── a dataset ingested by an older release: no metadata on its items,
+    # no field map on its source row ─────────────────────────────────────
+    with S() as s:
+        for item in s.query(Item).filter(Item.dataset_id == world["dataset_id"]):
+            item.item_metadata = None
+        src = s.get(Source, world["source_id"])
+        src.config = {"source_type": "folder"}
+        s.commit()
+        jobs_before = s.query(Job).filter(Job.dataset_id == world["dataset_id"]).count()
+    embed_calls = len(fake_embedder)
+
+    # A delta sync sees no change (the manifest is current): nothing heals.
+    result = _sync(S, world, _adapter())
+    assert result.get("changes") == 0
+    assert _items()["a.md"].item_metadata is None
+
+    # The full re-read delivers every file again: content hashes say
+    # "unchanged", the metadata is refreshed, the source's field map healed.
+    with S() as s:
+        result = ingest_v2.sync_dataset_to_v2(
+            s, world["dataset"], adapter=_adapter(), full_state=True
+        )
+    from shared.ingest import drain_queue_sync
+
+    drain_queue_sync(S)
+    assert result["created"] == 0 and result["modified"] == 0
+    assert result["unchanged"] == 2 and result["refreshed"] == 2
+    items = _items()
+    assert items["work/plan.docx"].item_metadata["group"].endswith("wordprocessingml.document")
+    assert items["a.md"].item_metadata["top_folder"] == "/"
+    assert all(i.version == 1 for i in items.values())  # no new versions
+    assert len(fake_embedder) == embed_calls            # nothing re-embedded
+    with S() as s:
+        assert s.get(Source, world["source_id"]).config["field_map"] == {"group": "group"}
+        item_jobs = (
+            s.query(Job)
+            .filter(
+                Job.dataset_id == world["dataset_id"],
+                Job.kind.in_(("parse", "chunk", "embed", "item_embed")),
+            )
+            .count()
+        )
+    assert item_jobs == 8  # the first sync's two item DAGs, nothing since
+    assert jobs_before >= item_jobs
+
+    # A second full re-read is a fixpoint: nothing left to refresh.
+    with S() as s:
+        result = ingest_v2.sync_dataset_to_v2(
+            s, world["dataset"], adapter=_adapter(), full_state=True
+        )
+    assert result["refreshed"] == 0 and result["unchanged"] == 2
+
+    # The document losing its text (replaced by an unreadable file) retracts
+    # the item instead of serving the old content.
+    import time as _time
+
+    _time.sleep(0.01)
+    (root / "work" / "plan.docx").write_bytes(b"no longer an archive")
+    result = _sync(S, world, _adapter())
+    assert result["retracted"] == 1
+    assert result["skipped_files"] == {ingest_v2.SKIP_NO_TEXT: 1}
+    assert set(_items()) == {"a.md"}
 
 
 @needs_pg

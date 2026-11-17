@@ -138,6 +138,45 @@ def test_parity_levels_match_the_audit(er):
     assert level["mirror"] == er.V2_NONE
 
 
+# ── the folder source: filescape's door (ADR-081) ────────────────────
+
+
+def test_folder_source_has_its_own_row_on_the_live_url_door(er):
+    """``POST /create-live-url-dataset`` serves several adapters; the local
+    ``folder`` source — the one the filescape desktop app creates every
+    landscape through — answers with its own parity row."""
+    level, reason = er.door_v2_support("live-url", "folder")
+    assert (level, reason) == er.LIVE_SOURCE_V2_SUPPORT["folder"]
+    assert level == er.V2_EXPLICIT and "images" in reason
+    # Other adapters, and other doors, are untouched by the source type.
+    assert er.door_v2_support("live-url", "git") == er.DOOR_V2_SUPPORT["live-url"]
+    assert er.door_v2_support("live-url") == er.DOOR_V2_SUPPORT["live-url"]
+    assert er.door_v2_support("sheet", "folder") == er.DOOR_V2_SUPPORT["sheet"]
+    for level, reason in er.LIVE_SOURCE_V2_SUPPORT.values():
+        assert level in (er.V2_DEFAULT, er.V2_EXPLICIT, er.V2_NONE)
+        assert (reason is None) == (level == er.V2_DEFAULT)
+
+
+def test_folder_source_is_v2_when_asked_and_legacy_by_default(er):
+    asked = er.decide_engine(
+        "live-url", request_overrides={"engine": "v2"}, settings_seed={"engine": "v2"},
+        system={}, source_type="folder",
+    )
+    assert asked.is_v2 and asked.source == "request"  # what filescape sends
+
+    default = er.decide_engine("live-url", system={"default_engine": "v2"}, source_type="folder")
+    assert default.engine == "legacy" and default.source == "door"
+    assert default.note == er.LIVE_SOURCE_V2_SUPPORT["folder"][1]
+
+
+def test_flipping_the_folder_source_row_moves_only_that_source(er, monkeypatch):
+    """The row is the one switch for a later phase: at V2_DEFAULT the
+    deployment default routes folder sources to v2 and leaves git alone."""
+    monkeypatch.setitem(er.LIVE_SOURCE_V2_SUPPORT, "folder", (er.V2_DEFAULT, None))
+    assert er.decide_engine("live-url", system={}, source_type="folder").is_v2
+    assert not er.decide_engine("live-url", system={}, source_type="git").is_v2
+
+
 def test_unregistered_door_fails_closed(er):
     level, reason = er.door_v2_support("no-such-door")
     assert level == er.V2_NONE and reason

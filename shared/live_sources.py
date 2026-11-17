@@ -394,6 +394,18 @@ def allowed_folder_roots() -> list:
     return roots
 
 
+def v2_source_config(source_type: Optional[str]) -> dict:
+    """The v2 ``source.config`` of a live-source dataset — ONE definition
+    for the door that creates the row (app server) and the sync that may
+    have to (processing server).
+
+    ``field_map.group``: live-source items carry their grouping key in
+    ``metadata["group"]`` (a file's MIME type, a push stream's subreddit /
+    source); the serving layer's group column resolves through this map.
+    Without it the map has nothing to colour by under "Group"."""
+    return {"source_type": source_type, "field_map": {"group": "group"}}
+
+
 def resolve_local_folder(source_url: str) -> str:
     """Normalize a folder source_url (plain path or file:// URL) to a real
     path and enforce the deployment allowlist. Raises ValueError when

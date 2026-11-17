@@ -84,8 +84,9 @@ DOOR_V2_SUPPORT: dict = {
     UPLOAD_GENERATE: (V2_DEFAULT, None),
     UPLOAD_LIVE_URL: (
         V2_EXPLICIT,
-        "the v2 live sync ingests UTF-8 text files only (binary, PDF and "
-        "oversized files are skipped) and has no author-level chunking lane",
+        "the v2 live sync reads text, PDF, DOCX, PPTX and XLSX files but "
+        "skips images, scanned PDFs and legacy Office files, and has no "
+        "author-level chunking lane",
     ),
     UPLOAD_FOLDER: (
         V2_NONE,
@@ -101,6 +102,22 @@ DOOR_V2_SUPPORT: dict = {
         V2_NONE,
         "the Algorithmic Mirror enrichment and harmonisation stages run "
         "only inside the legacy processing server",
+    ),
+}
+
+
+#: Live source types whose v2 lane differs from the live-URL door's row
+#: above: source_type → (level, reason). ``POST /create-live-url-dataset``
+#: serves several adapters, and the local ``folder`` source is the one the
+#: filescape desktop app creates every landscape through (it asks for v2
+#: explicitly). Its row is the place to flip when the remaining gaps — the
+#: image lane, local-file tiles, the parser at the parse step — close.
+LIVE_SOURCE_V2_SUPPORT: dict = {
+    "folder": (
+        V2_EXPLICIT,
+        "the v2 folder sync reads text, PDF, DOCX, PPTX and XLSX files but "
+        "skips images, scanned PDFs and legacy Office files, and draws no "
+        "tiles for local files yet",
     ),
 }
 
@@ -192,9 +209,14 @@ def get_default_engine(system: Optional[Mapping] = None) -> str:
     return _default_engine_with_source(system)[0]
 
 
-def door_v2_support(door: str) -> tuple:
+def door_v2_support(door: str, source_type: Optional[str] = None) -> tuple:
     """``(level, reason)`` for a door; an unregistered door counts as
-    having no v2 lane (fail closed)."""
+    having no v2 lane (fail closed). On the live-URL door a ``source_type``
+    with its own row in ``LIVE_SOURCE_V2_SUPPORT`` answers with that row."""
+    if door == UPLOAD_LIVE_URL and source_type:
+        row = LIVE_SOURCE_V2_SUPPORT.get(str(source_type).strip().lower())
+        if row is not None:
+            return row
     return DOOR_V2_SUPPORT.get(door, (V2_NONE, "no v2 lane is registered for this upload method"))
 
 
@@ -204,8 +226,12 @@ def decide_engine(
     request_overrides: Optional[Mapping] = None,
     settings_seed: Optional[Mapping] = None,
     system: Optional[Mapping] = None,
+    source_type: Optional[str] = None,
 ) -> EngineDecision:
     """Decide the engine for a dataset about to be created through ``door``.
+
+    ``source_type`` (live-URL door only) selects that adapter's own parity
+    row when it has one (``LIVE_SOURCE_V2_SUPPORT``).
 
     ``request_overrides`` is the per-call ``settings`` body (None when the
     request carried none); ``settings_seed`` is the merged seed
@@ -221,7 +247,7 @@ def decide_engine(
     dataset goes to legacy, so a stale AI Settings value can never
     produce a row that nothing advances.
     """
-    level, reason = door_v2_support(door)
+    level, reason = door_v2_support(door, source_type)
     request_overrides = request_overrides or {}
     settings_seed = settings_seed or {}
 

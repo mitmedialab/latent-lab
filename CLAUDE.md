@@ -139,8 +139,10 @@ behavior:
   byte, and existing datasets keep the engine stored on their row) —
   gated by the per-door parity table `DOOR_V2_SUPPORT`: the
   default moves `sheet` (CSV / Google Sheets / SDK), `tenant-push` and
-  `generate`; `live-url` is explicit-only (the v2 sync is UTF-8-text-only
-  and has no author lane); `folder`, `live-folder` and `mirror` have no v2
+  `generate`; `live-url` is explicit-only (the v2 sync reads text and
+  PDF / DOCX / PPTX / XLSX but skips images, scans and legacy Office files,
+  and has no author lane; its `folder` source type has its own row, see
+  the file lane below); `folder`, `live-folder` and `mirror` have no v2
   lane, stay on legacy with the reason logged, and answer an explicit `v2`
   with a 422 (a user-tier pin is normalised to `legacy` on the row — it used
   to strand a legacy row stamped v2). `upload_sheet` keys the Mirror door on
@@ -249,6 +251,38 @@ behavior:
   `tests/test_media_lane.py`, the media block of
   `tests/test_redesign_p2_ingest.py`,
   `tests/test_v2_viewer_parity.py::test_text_query_ranks_an_image_item_in_v2_search`.
+- **File lane (ADR-081, phase 1)**: the filescape desktop app creates
+  every landscape through `POST /create-live-url-dataset` with
+  `source_type="folder"` and an explicit `settings.engine="v2"`, so it runs
+  on v2 (the legacy `/upload/folder` and `/create-live-dataset` doors are
+  open in its gating but unused by its UI). `ingest_v2._materialize_delivery`
+  — shared by the `folder`, `git` and `gdrive` syncs — reads text files as
+  before and PDF / DOCX / PPTX / XLSX through
+  `processing_server/utils/document_text.py` (pypdfium2 text layer; stdlib
+  ZIP + XML for Office; in-process, never the parser service; never
+  raises, a miss carries a reason). Every file delivery carries
+  `file_metadata`: `group` = MIME type (legacy parity; mapped by
+  `shared.live_sources.v2_source_config`, which the door and
+  `_ensure_v2_source` share, the latter healing a source row without a
+  field map), `folder`, `top_folder`, `extension`, `size_bytes`, `parser`,
+  `pages`. Metadata is NOT in the content hash; instead `upsert_batch`'s
+  unchanged leg refreshes metadata / title / link when the delivery's
+  differ (`BatchResult.refreshed`; no version bump, no jobs — on every
+  door). `/reprocess` on a v2 live dataset sends `full_state: true` in the
+  `source_sync` payload (the sync token is withheld, the whole source is
+  re-read, hashes keep it a no-op) — how a dataset from an older release
+  gains its PDFs and metadata. Still skipped, counted by reason in the
+  sync result's `skipped_files` and one INFO line: images, scanned PDFs,
+  `.doc` / `.ppt` / `.xls`, files over `LATENTLAB_V2_MAX_TEXT_BYTES` /
+  `LATENTLAB_V2_MAX_DOCUMENT_BYTES`; extracted text is clipped at
+  `LATENTLAB_V2_MAX_DOCUMENT_CHARS`. The sync commits before reading the
+  tree so no transaction idles through a long extraction. Routing: the
+  `folder` source has its own row, `engine_routing.LIVE_SOURCE_V2_SUPPORT`
+  (`V2_EXPLICIT`; `decide_engine(..., source_type=)`), the switch for the
+  later phases (parser at the `parse` step, images + local tiles, then the
+  default). Tests: `tests/test_v2_file_lane.py`, the folder cases in
+  `tests/test_redesign_p2_doors.py`, `tests/test_default_engine.py`,
+  `tests/test_default_engine_doors.py`.
 - **Live bridge + serving (ADR-070)**: v2 live git datasets sync via
   `source_sync` jobs (`processing_server/ingest_v2.py`) — all four change
   legs consumed incl. modified; sync token persists AFTER the batch commits
