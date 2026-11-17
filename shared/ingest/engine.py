@@ -56,8 +56,15 @@ class ContentPart:
     text: Optional[str] = None
     media_ref: Optional[str] = None
     modality: str = "text"
+    # Content identity of a media part when the deliverer knows it (a local
+    # file's bytes): the ref alone cannot tell an edited image at the same
+    # path from the old one. Becomes the chunk's content hash, so vector
+    # reuse follows the bytes.
+    content_hash: Optional[str] = None
 
     def part_hash(self) -> str:
+        if self.content_hash:
+            return self.content_hash
         if self.text is not None:
             return content_hash_text(self.text)
         if self.media_ref is not None:
@@ -67,12 +74,15 @@ class ContentPart:
         return content_hash_text("")
 
     def to_payload(self) -> dict:
-        return {
+        payload = {
             "field": self.field,
             "text": self.text,
             "media_ref": self.media_ref,
             "modality": self.modality,
         }
+        if self.content_hash:
+            payload["content_hash"] = self.content_hash
+        return payload
 
 
 @dataclasses.dataclass
@@ -538,6 +548,8 @@ def upsert_batch(
 
 
 TOPIC_MODES = ("bottom_up", "top_down")
+# Most item ids a thumbnails_v2 payload names for a tile redraw.
+THUMBNAIL_REFRESH_CAP = 20000
 
 
 def resolve_topic_modes(dataset_settings: Optional[dict]) -> tuple:
@@ -888,7 +900,14 @@ def schedule_batch_followups(
                 session,
                 "thumbnails_v2",
                 dataset_id=dataset_id,
-                payload={"dataset_id": dataset_id, "dataset_slug": slug},
+                # refresh_items: the items this batch created or modified. A
+                # stored tile is normally kept, but a LOCAL file edited in
+                # place (same item, new bytes) needs its tile redrawn.
+                payload={
+                    "dataset_id": dataset_id,
+                    "dataset_slug": slug,
+                    "refresh_items": sorted(touched)[:THUMBNAIL_REFRESH_CAP],
+                },
                 key_inputs={"dataset_id": dataset_id, "kind": "thumbnails_v2", "changes": digest},
                 depends_on=deps,
                 weight_class="io",

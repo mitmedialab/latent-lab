@@ -448,9 +448,14 @@ tests in `tests/test_v2_viewer_parity.py`:
   per-item `parse` job (`processing_server/utils/document_parse.py`); the
   text reaches `chunk` through the parse job's result; a parser miss is a
   per-item soft failure that Reprocess retries.
-- **Still legacy-only** — image files and local-file tiles on the live
-  sync (ADR-081 phase 3) and the author lane; the Mirror enrichment stages as v2 job
+- **Phase T — the v2 file lane, phase 3 (done; ADR-081).** Image files
+  of file sources are image items (identity = the file's bytes) embedded
+  by the ADR-080 lanes from the local file, delivered only when the frozen
+  space has an image lane; `thumbnails_v2` renders tiles from local images
+  and from PDFs whose link is the local file. `file://` refs are opened
+  only for file-source items, under an allowed source root.
+- **Still legacy-only** — the author lane; text-preview tiles; the Mirror enrichment stages as v2 job
   kinds; the multipart folder and local live-folder doors; the Nomic text
   + Nomic vision pair as a joint lane. `DOOR_V2_SUPPORT` levels are
-  unchanged by phases A–S.
+  unchanged by phases A–T.
 

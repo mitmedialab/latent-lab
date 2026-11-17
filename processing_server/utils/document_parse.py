@@ -28,27 +28,11 @@ def parser_enabled() -> bool:
 
 
 def local_path_for(raw_ref: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
-    """``(path, None)`` for a ``file://`` ref that resolves inside a root a
-    live source may occupy (the folder allowlist, the git / Drive working
-    trees), else ``(None, reason)``. Defence in depth: refs are written by
-    the sync from adapter-walked paths, never from request bodies."""
-    if not raw_ref or not str(raw_ref).startswith("file://"):
-        return None, "not a local file reference"
-    path = os.path.realpath(str(raw_ref)[len("file://"):])
-    from shared.live_sources import allowed_folder_roots, repos_root
+    """``(path, None)`` or ``(None, reason)`` — see
+    ``shared.live_sources.local_source_file``."""
+    from shared.live_sources import local_source_file
 
-    roots = [os.path.realpath(r) for r in list(allowed_folder_roots()) + [repos_root()] if r]
-    for root in roots:
-        try:
-            if os.path.commonpath([root, path]) == root:
-                break
-        except ValueError:
-            continue
-    else:
-        return None, "the file is outside every allowed source root"
-    if not os.path.isfile(path):
-        return None, "no such file"
-    return path, None
+    return local_source_file(raw_ref)
 
 
 def _parse_with_service(path: str, mime: Optional[str], name: str) -> dict:

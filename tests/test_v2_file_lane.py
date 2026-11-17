@@ -10,6 +10,8 @@ Pure tests — no database. They pin
   metadata (``group`` = MIME type, as the legacy folder ingest records it),
   and what the lane cannot read yet is counted by reason, never silent.
 
+- the image lane (phase 3): an image file is an image item whose identity
+  is the file's bytes, unless the dataset's ``include_images`` is off;
 - the parser lane (phase 2): scanned PDFs and legacy Office files travel
   as a ``raw_ref`` when the parser service is on, and
   ``utils/document_parse.py`` reads one for the ``parse`` step without
@@ -302,7 +304,8 @@ def test_what_the_lane_cannot_read_is_counted_by_reason_and_retracted(ingest_v2,
 
     skipped = {}
     deliveries, retractions = ingest_v2.changes_to_batch(
-        _Adapter(tmp_path), _Changes(new=[str(tmp_path / n) for n in names]), skipped=skipped
+        _Adapter(tmp_path), _Changes(new=[str(tmp_path / n) for n in names]),
+        skipped=skipped, include_images=False,
     )
     assert [d.native_id for d in deliveries] == ["ok.docx"]
     # A changed file that yields no item is retracted (a no-op when it was
@@ -479,3 +482,72 @@ def test_parse_raw_file_never_raises_and_always_says_why(document_parse, tmp_pat
 
     monkeypatch.setenv("OCR_PARSING", "false")
     assert "disabled" in reason_for(f"file://{inside}")
+
+
+# ── phase 3: image files ─────────────────────────────────────────────
+
+def test_an_image_file_is_an_image_item_identified_by_its_bytes(ingest_v2, tmp_path):
+    import hashlib
+
+    (tmp_path / "trips").mkdir()
+    path = tmp_path / "trips" / "harbour.png"
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x01" * 40)
+    skipped = {}
+    d = ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path), skipped=skipped)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert skipped == {}
+    assert d.native_id == "trips/harbour.png" and d.modality == "image"
+    assert d.text is None and d.raw_ref is None
+    [part] = d.parts
+    assert (part.field, part.modality) == ("image", "image")
+    assert part.media_ref == f"file://{path}"
+    # The ref is the same after an in-place edit; the bytes are not.
+    assert part.content_hash == digest and part.part_hash() == digest
+    assert part.to_payload()["content_hash"] == digest
+    assert d.resolved_hash() == digest
+    assert d.mime == "image/png" and d.link == f"file://{path}"
+    assert d.metadata == {
+        "group": "image/png", "folder": "trips", "top_folder": "trips",
+        "extension": ".png", "size_bytes": path.stat().st_size, "parser": "image",
+    }
+
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x02" * 40)
+    edited = ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path))
+    assert edited.parts[0].media_ref == part.media_ref
+    assert edited.resolved_hash() != digest
+
+
+def test_include_images_off_skips_image_files_with_a_reason(ingest_v2, tmp_path):
+    path = tmp_path / "photo.jpg"
+    path.write_bytes(b"\xff\xd8\xff" + b"\x00" * 20)
+    skipped = {}
+    d = ingest_v2._materialize_delivery(
+        _Adapter(tmp_path), str(path), skipped=skipped, include_images=False
+    )
+    assert d is None and skipped == {ingest_v2.SKIP_IMAGE: 1}
+
+
+def test_a_text_part_payload_is_unchanged_by_the_media_identity_field():
+    from shared.ingest import ContentPart
+
+    assert ContentPart(field="text", text="hello").to_payload() == {
+        "field": "text", "text": "hello", "media_ref": None, "modality": "text",
+    }
+
+
+def test_local_source_file_accepts_only_files_under_a_source_root(tmp_path, monkeypatch):
+    from shared.live_sources import FILE_SOURCE_TYPES, local_source_file
+
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path / "allowed"))
+    monkeypatch.setenv("GIT_REPOS_PATH", str(tmp_path / "repos"))
+    (tmp_path / "allowed").mkdir()
+    inside = tmp_path / "allowed" / "a.png"
+    inside.write_bytes(b"x")
+    outside = tmp_path / "b.png"
+    outside.write_bytes(b"x")
+    assert local_source_file(f"file://{inside}") == (os.path.realpath(inside), None)
+    assert local_source_file(f"file://{outside}")[0] is None
+    assert local_source_file(f"file://{tmp_path}/allowed/../b.png")[0] is None
+    assert local_source_file("https://example.com/a.png")[0] is None
+    assert local_source_file(f"file://{tmp_path}/allowed/missing.png") == (None, "no such file")
+    assert set(FILE_SOURCE_TYPES) == {"folder", "git", "gdrive"}

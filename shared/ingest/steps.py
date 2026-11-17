@@ -89,6 +89,10 @@ def _parse_raw_item(session: Session, item: Item, version: int) -> dict:
     raw_ref = (row.raw_ref if row is not None else None) or item.raw_ref
     item_id, mime = item.id, item.mime
     name = os.path.basename(item.native_id or "") or f"item-{item_id}"
+    if not _is_file_source_item(session, item):
+        session.commit()
+        logger.warning(f"parse: item {item_id} ({name}) carries a raw_ref but is not a file-source item")
+        return {"parse_failed": "raw files are read for file sources only", "chars": 0}
     # A parse can take minutes: end the transaction first so the connection
     # is not left idle-in-transaction for Postgres to close under us.
     session.commit()
@@ -278,7 +282,7 @@ def chunk_item(session: Session, payload: dict) -> dict:
                     modality=part.get("modality") or "image",
                     media_ref=part["media_ref"],
                     span={"field": field} if strategy == "fields" else None,
-                    content_hash=content_hash_text(
+                    content_hash=part.get("content_hash") or content_hash_text(
                         f"{part.get('modality') or 'image'}:{part['media_ref']}"
                     ),
                 )
@@ -375,6 +379,36 @@ def _fetch_media(ref: str) -> Tuple[Optional[bytes], str]:
     from shared.ingest.media import fetch_media
 
     return fetch_media(ref)
+
+
+def _is_file_source_item(session: Session, item: Item) -> bool:
+    """True when the item came from a source whose items are files on this
+    server's disk (``FILE_SOURCE_TYPES``) — the only items whose
+    ``file://`` refs a worker may open."""
+    from shared.database.v2.models import Source
+    from shared.live_sources import FILE_SOURCE_TYPES
+
+    source = session.get(Source, item.source_id) if item.source_id else None
+    return source is not None and (source.adapter_type or "") in FILE_SOURCE_TYPES
+
+
+def _fetch_item_media(session: Session, item: Item, ref: str) -> Tuple[Optional[bytes], str]:
+    """``_fetch_media`` for an item's image chunk, plus the one case it
+    refuses: a ``file://`` ref on a file-source item (a watched folder's
+    image, ADR-081 phase 3), read after the path is checked against the
+    allowed source roots. Any other item's ``file://`` ref stays refused."""
+    if not str(ref or "").startswith("file://"):
+        return _fetch_media(ref)
+    if not _is_file_source_item(session, item):
+        return None, "local paths are not fetched for this source"
+    from shared.live_sources import local_source_file
+
+    path, reason = local_source_file(ref)
+    if path is None:
+        return None, reason
+    from shared.ingest.media import fetch_media
+
+    return fetch_media(f"file://{path}", allow_local=True)
 
 
 def _space_capabilities(space: EmbeddingSpace, dataset_settings: Optional[dict]) -> dict:
@@ -652,7 +686,7 @@ def _embed_image_chunks(
 
     fetched: List[Tuple[Chunk, Tuple[bytes, str]]] = []
     for chunk in pending:
-        data, mime_or_reason = _fetch_media(chunk.media_ref)
+        data, mime_or_reason = _fetch_item_media(session, item, chunk.media_ref)
         if data is None:
             _miss(chunk, mime_or_reason)
         else:

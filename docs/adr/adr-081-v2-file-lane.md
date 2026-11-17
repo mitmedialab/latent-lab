@@ -1,6 +1,6 @@
 # ADR-081: The v2 file lane (documents and per-file metadata for folder sources)
 
-**Status:** Accepted (phases 1 and 2 landed; phases 3–4 planned)
+**Status:** Accepted (phases 1–3 landed; phase 4 planned)
 **Date:** 2026-11-17
 **Builds on:** ADR-069 (the v2 ingest DAG), ADR-070 (the live bridge),
 ADR-071 (the v2 `folder` source), ADR-074 (branded deployments: filescape),
@@ -17,18 +17,18 @@ no filescape screen calls them.
 
 What it got from v2 was much less than the legacy folder lanes give:
 
-| Capability | Legacy folder lanes | v2 folder source before this ADR | After phases 1–2 |
+| Capability | Legacy folder lanes | v2 folder source before this ADR | After phases 1–3 |
 |---|---|---|---|
 | Plain text / code | read directly | read (≤ 2 MiB, UTF-8) | unchanged |
 | PDF | parser service, or pypdfium2 text | **skipped** (not UTF-8) | text layer via pypdfium2 |
 | DOCX / PPTX / XLSX | parser service | **skipped** | text via the standard library |
 | Scanned PDF, `.doc` / `.ppt` / `.xls` | parser service (OCR / docling) | skipped | parser service, one `parse` job per file, when `OCR_PARSING` is on (phase 2); otherwise skipped, counted by reason |
-| Images | vision embed or parser caption | skipped | skipped, counted by reason (phase 3) |
+| Images | vision embed or parser caption | skipped | image items through the ADR-080 lanes when the space has one (phase 3); otherwise skipped, counted by reason |
 | `group` (colour by file type) | MIME type | **none**: no metadata, and the door's `source` row had no field map | MIME type |
 | Other metadata | none | none | `folder`, `top_folder`, `extension`, `size_bytes`, `parser`, `pages` |
 | Date | mtime / frontmatter | mtime / frontmatter (ADR-078 phase F) | unchanged |
 | Link to the file | `file://` + download endpoint | `file://` + download endpoint | unchanged |
-| Tiles (PDF page, image) | step 9 | none (`thumbnails_v2` fetches http(s) only) | none (phase 3) |
+| Tiles (PDF page, image) | step 9 | none (`thumbnails_v2` fetches http(s) only) | local images and PDF first pages (phase 3; PDFs on the `folder` source) |
 | Change detection | watchdog events | manifest diff every 60 s (`source_sync`) | unchanged |
 | An existing dataset picking up new capability | n/a | `/reprocess` synced only the delta since the last token | `/reprocess` re-reads the whole source |
 
@@ -111,17 +111,49 @@ the existing `LATENTLAB_V2_MAX_TEXT_BYTES`.
 Not in phase 2: layout-aware parsing of PDFs that already have a text
 layer (they keep the fast lane), and parser-extracted images.
 
+### Phase 3 (landed): image files and tiles for local files
+
+1. **An image file is an image item** (`ingest_v2._image_delivery`): one
+   media part whose ref is the local file. Its identity is the SHA-256 of
+   the file's bytes (`ContentPart.content_hash`, which becomes the chunk's
+   content hash), because the ref of an image edited in place does not
+   change: the edit is a new version and the old vector is never reused.
+2. **The ADR-080 lanes embed it.** The embed step reads the local file
+   through `steps._fetch_item_media`, which opens a `file://` ref only
+   when the item's source is a file source (`FILE_SOURCE_TYPES`: folder,
+   git, gdrive) AND the path resolves under an allowed source root
+   (`shared.live_sources.local_source_file`). A `file://` ref on any other
+   source — a CSV cell, a push payload — stays refused, as before. The
+   `parse` step's raw-file read gained the same source check.
+3. **Image files are delivered only when they can get a vector**
+   (`ingest_v2._image_policy`): `include_images` on and an image lane on
+   the frozen space (joint, native or caption). Without a lane every image
+   would be an item with no point on the map; they are skipped and counted
+   with the reason instead, and Reprocess delivers them once a lane
+   exists. **With the desktop app's default models (a text-only local
+   embedding model and a chat model that cannot see images) there is no
+   lane, so image files stay skipped** until the user configures a
+   provider that embeds images or a vision-capable chat model — or until
+   the local text + vision pair becomes a joint lane (ADR-078 "Still
+   legacy-only").
+4. **Tiles.** `thumbnails_v2` renders a tile from the local file for a
+   file source's image items and for PDFs whose link is the local file
+   (first page, `render_pdf_page`) — the `folder` source; a git / Drive
+   PDF links to its remote page and gets no tile yet. The same path check
+   applies. A stored tile is kept, except a local file's when its item was
+   created or modified by the batch (`refresh_items` in the job payload):
+   same path, new bytes.
+
+Not in phase 3: text-preview tiles (the legacy step 9 draws them), tiles
+for Office documents, and local images in the top-down labeller's samples.
+
 ### Later phases
 
-- **Phase 3 — images and tiles.** Image files as media parts with a local
-  ref (`fetch_media(allow_local=True)`, allowed only for refs under the
-  dataset's own source root), embedded by the ADR-080 lanes;
-  `thumbnails_v2` renders tiles for local images and PDF first pages
-  (`render_pdf_page`).
 - **Phase 4 — the default.** Flip the `folder` row to `V2_DEFAULT`, route
   `POST /create-live-dataset` through the v2 folder source, and decide the
   multipart `/upload/folder` door (object-storage refs through the same
-  lane).
+  lane). Before the flip: the local text + vision joint lane, so the
+  desktop defaults place images.
 
 ## Consequences
 
@@ -143,6 +175,8 @@ layer (they keep the fast lane), and parser-extracted images.
 `tests/test_v2_file_lane.py` (pure: extractors, deliveries, metadata, skip
 reasons, raw deliveries, the parser backend), `tests/test_redesign_p2_doors.py::
 test_folder_door_documents_metadata_and_full_reread` and
-`::test_folder_door_parser_lane_soft_failure_and_recovery` (pgvector Postgres),
+`::test_folder_door_parser_lane_soft_failure_and_recovery` and
+`::test_folder_door_image_files_embed_and_get_tile_sources` (pgvector
+Postgres), the local-file cases in `tests/test_thumbnails_v2_job.py`,
 the folder-source cases in `tests/test_default_engine.py` and
 `tests/test_default_engine_doors.py`.

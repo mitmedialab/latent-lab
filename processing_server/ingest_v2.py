@@ -43,7 +43,11 @@ MAX_DOCUMENT_BYTES = int(
 MAX_DOCUMENT_CHARS = int(os.getenv("LATENTLAB_V2_MAX_DOCUMENT_CHARS", "1000000"))
 
 # Why a changed file produced no delivery (keys of the per-sync summary).
-SKIP_IMAGE = "image (not embedded by the file lane yet)"
+SKIP_IMAGE = "image (include_images is off for this dataset)"
+SKIP_IMAGE_NO_LANE = (
+    "image (this embedding space cannot embed images and no vision-capable "
+    "chat model is configured to caption them)"
+)
 SKIP_PARSER_ONLY = "legacy Office format (needs the parser service; OCR_PARSING is off)"
 SKIP_NO_TEXT = "document without extractable text"
 SKIP_TOO_LARGE = "too large"
@@ -259,11 +263,53 @@ def _raw_delivery(
     )
 
 
+def _image_delivery(
+    adapter, identifier: str, native_id: str, mime: str, size: int,
+    skipped: Optional[dict],
+) -> Optional[ItemDelivery]:
+    """An image file as an image-modality item: one media part whose ref is
+    the local file and whose identity is the file's bytes (an image edited
+    in place is a modified item; its old vector is not reused). The embed
+    step's media lane (ADR-080) embeds or captions it by what the frozen
+    space can do, and ``thumbnails_v2`` draws its tile either way."""
+    try:
+        content_hash = _file_sha256(identifier)
+    except OSError as e:
+        logger.warning(f"v2 sync: cannot read {native_id}: {e}")
+        _note_skip(skipped, SKIP_UNREADABLE)
+        return None
+    link = None
+    try:
+        link = adapter.link_for(identifier)
+    except Exception:
+        pass
+    return ItemDelivery(
+        native_id=native_id,
+        parts=[
+            ContentPart(
+                field="image",
+                media_ref=f"file://{identifier}",
+                modality="image",
+                content_hash=content_hash,
+            )
+        ],
+        content_hash=content_hash,
+        title=os.path.basename(native_id),
+        link=link,
+        event_date=_event_date_for(identifier, native_id, "", []),
+        metadata=file_metadata(native_id, mime, size, parser="image"),
+        mime=mime,
+        modality="image",
+    )
+
+
 def _materialize_delivery(
     adapter,
     identifier: str,
     date_keys: Optional[list] = None,
     skipped: Optional[dict] = None,
+    include_images: bool = True,
+    image_skip_reason: str = SKIP_IMAGE,
 ) -> Optional[ItemDelivery]:
     """Read one changed file into a delivery.
 
@@ -272,10 +318,11 @@ def _materialize_delivery(
     in-process, no parser round trip). Scanned PDFs and legacy Office
     files are delivered as a ``raw_ref`` for the per-item ``parse`` job when
     the parser service is on (``_raw_delivery``). Every delivery carries
-    the file's metadata (``file_metadata``). Returns None for what this
-    lane cannot read — images, oversized or undecodable files, and the
-    parser-only formats while ``OCR_PARSING`` is off — with the reason
-    counted in ``skipped`` (never silent)."""
+    the file's metadata (``file_metadata``). Image files are image items
+    (``_image_delivery``) unless the dataset's ``include_images`` is off.
+    Returns None for what this lane cannot read — oversized or undecodable
+    files, and the parser-only formats while ``OCR_PARSING`` is off — with
+    the reason counted in ``skipped`` (never silent)."""
     from utils.document_text import document_mime, needs_parser_service
 
     native_id = _relative_native_id(adapter, identifier)
@@ -307,9 +354,11 @@ def _materialize_delivery(
         _note_skip(skipped, SKIP_PARSER_ONLY)
         return None
     elif mime.startswith("image/"):
-        logger.debug(f"v2 sync: {native_id} skipped: {SKIP_IMAGE}")
-        _note_skip(skipped, SKIP_IMAGE)
-        return None
+        if not include_images:
+            logger.debug(f"v2 sync: {native_id} skipped: {image_skip_reason}")
+            _note_skip(skipped, image_skip_reason)
+            return None
+        return _image_delivery(adapter, identifier, native_id, mime, size, skipped)
     else:
         text = _read_text_file(identifier, native_id, size, skipped)
         if text is None:
@@ -345,6 +394,8 @@ def changes_to_batch(
     change_set,
     date_keys: Optional[list] = None,
     skipped: Optional[dict] = None,
+    include_images: bool = True,
+    image_skip_reason: str = SKIP_IMAGE,
 ) -> Tuple[List[ItemDelivery], List[str]]:
     """Translate a LiveSourceChangeSet into (deliveries, retractions).
 
@@ -379,7 +430,10 @@ def changes_to_batch(
         retractions.append(_relative_native_id(adapter, identifier))
 
     for identifier in changed:
-        d = _materialize_delivery(adapter, identifier, date_keys, skipped)
+        d = _materialize_delivery(
+            adapter, identifier, date_keys, skipped,
+            include_images=include_images, image_skip_reason=image_skip_reason,
+        )
         if d is None:
             # Unmaterializable change → retract so we never serve the old
             # content as if current (no-op if it was never ingested).
@@ -461,6 +515,29 @@ def materialized_to_batch(
             )
         )
     return deliveries, retractions, quarantined
+
+
+def _image_policy(space, settings: dict) -> Tuple[bool, str]:
+    """``(deliver image files?, the skip reason when not)``. Image files
+    become items only when they can get a vector: ``include_images`` is on
+    AND the frozen space has an image lane (joint, native or caption —
+    ``shared.ingest.media.space_capabilities``). Otherwise every image
+    would be an item with no point on the map, and the dataset's item
+    count would not match what the map draws; they are skipped with the
+    reason instead, and a full re-read (/reprocess) picks them up once a
+    lane exists. Seam: tests monkeypatch."""
+    from shared.ingest.media import resolve_include_images, space_capabilities
+
+    if not resolve_include_images(settings):
+        return False, SKIP_IMAGE
+    try:
+        lane = (space_capabilities(space, settings) or {}).get("images")
+    except Exception as exc:  # noqa: BLE001 — settings lookups; never fail a sync
+        logger.warning(f"v2 sync: image lane lookup failed ({exc}); images skipped")
+        lane = "none"
+    if lane in (None, "none"):
+        return False, SKIP_IMAGE_NO_LANE
+    return True, SKIP_IMAGE
 
 
 def _ensure_v2_source(session, dataset) -> V2Source:
@@ -584,8 +661,10 @@ def sync_dataset_to_v2(session, dataset, adapter=None, full_state: bool = False)
         # minutes; end the open transaction first so the connection is not
         # left idle-in-transaction for Postgres to close under us.
         session.commit()
+        include_images, image_skip_reason = _image_policy(space, dataset.settings or {})
         deliveries, retractions = changes_to_batch(
-            adapter, change_set, date_keys, skipped
+            adapter, change_set, date_keys, skipped,
+            include_images=include_images, image_skip_reason=image_skip_reason,
         )
         if skipped:
             logger.info(

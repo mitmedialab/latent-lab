@@ -135,6 +135,86 @@ def _image_items(session: Session, dataset_id: int) -> List[tuple]:
     return list(seen.items())
 
 
+PDF_MIME = "application/pdf"
+
+
+def _local_tile_items(session: Session, dataset_id: int) -> List[tuple]:
+    """``[(item_id, file:// ref, file type)]`` for the active items of
+    FILE sources (a watched folder, a git / Drive working tree — ADR-081
+    phase 3) that a tile can be rendered for from the local file: an image
+    item (its image chunk's ref) and a PDF whose link is the local file
+    (first page). Other sources never yield a local ref here, whatever
+    their rows say. A probe: a database error reads as "none"."""
+    from shared.database.v2.models import Source
+    from shared.live_sources import FILE_SOURCE_TYPES
+
+    try:
+        source_ids = [
+            sid
+            for (sid,) in session.query(Source.id)
+            .filter(Source.dataset_id == dataset_id, Source.adapter_type.in_(FILE_SOURCE_TYPES))
+            .all()
+        ]
+        if not source_ids:
+            return []
+        found: Dict[int, tuple] = {}
+        image_rows = (
+            session.query(Item.id, Item.mime, Chunk.media_ref)
+            .join(ChunkSet, and_(ChunkSet.item_id == Item.id, ChunkSet.item_version == Item.version))
+            .join(Chunk, Chunk.chunk_set_id == ChunkSet.id)
+            .filter(
+                Item.dataset_id == dataset_id,
+                Item.source_id.in_(source_ids),
+                Item.lifecycle == "active",
+                Chunk.modality == "image",
+                Chunk.media_ref.like("file://%"),
+            )
+            .order_by(Item.id, Chunk.ordinal)
+            .all()
+        )
+        for item_id, mime, ref in image_rows:
+            if item_id not in found:
+                file_type = mime if (mime or "").startswith("image/") else "image/png"
+                found[item_id] = (item_id, ref, file_type)
+        pdf_rows = (
+            session.query(Item.id, Item.link)
+            .filter(
+                Item.dataset_id == dataset_id,
+                Item.source_id.in_(source_ids),
+                Item.lifecycle == "active",
+                Item.mime == PDF_MIME,
+                Item.link.like("file://%"),
+            )
+            .order_by(Item.id)
+            .all()
+        )
+        for item_id, link in pdf_rows:
+            found.setdefault(item_id, (item_id, link, PDF_MIME))
+        return [found[k] for k in sorted(found)]
+    except Exception as exc:  # noqa: BLE001 — tiles are never a failure
+        logger.debug(f"thumbnails_v2[{dataset_id}]: local tile probe failed: {exc}")
+        try:
+            session.rollback()
+        except Exception:
+            pass
+        return []
+
+
+def _render_local_tile(toolkit: Any, ref: str, wire_id: int, slug: str, file_type: str):
+    """A PIL image for a local file (an image, or a PDF's first page), or
+    raises with the reason. The path is checked against the allowed source
+    roots before anything is opened."""
+    from shared.live_sources import local_source_file
+
+    path, reason = local_source_file(ref)
+    if path is None:
+        raise RuntimeError(reason)
+    render = getattr(toolkit, "generate_individual_thumbnail_in_memory", None)
+    if render is None:
+        raise RuntimeError("the thumbnail toolkit cannot render local files")
+    return render(f"file://{path}", wire_id, slug, file_type)
+
+
 # Metadata column names that usually carry an image URL, checked when a
 # dataset has no image chunk at all (lower-cased, exact).
 IMAGE_COLUMN_NAMES = ("image", "image_url", "imageurl", "img", "thumbnail", "thumbnail_url", "photo", "picture")
@@ -192,17 +272,22 @@ def thumbnails_v2(session: Session, payload: dict) -> dict:
 
 
 def _fetch_tile(
-    toolkit: Any, slug: str, item_id: int, wire_id: int, url: str
+    toolkit: Any, slug: str, item_id: int, wire_id: int, url: str,
+    file_type: str = "image/url",
 ) -> Tuple[int, Optional[str], Optional[str]]:
-    """Download, shrink and store one tile. ``(wire_id, storage key or None,
-    error text or None)`` — runs on a pool thread, so it touches the toolkit
-    only (never the session)."""
+    """Download (or, for a file source's local file, render), shrink and
+    store one tile. ``(wire_id, storage key or None, error text or None)``
+    — runs on a pool thread, so it touches the toolkit only (never the
+    session)."""
     try:
-        img = toolkit.download_and_validate_image(url)
+        if str(url).startswith("file://"):
+            img = _render_local_tile(toolkit, url, wire_id, slug, file_type)
+        else:
+            img = toolkit.download_and_validate_image(url)
         if img is None:
             return wire_id, None, None
         img.thumbnail((THUMBNAIL_PX, THUMBNAIL_PX))
-        key = toolkit.upload_thumbnail_to_storage(img, wire_id, slug, "image/url")
+        key = toolkit.upload_thumbnail_to_storage(img, wire_id, slug, file_type)
         return wire_id, (key or None), None
     except Exception as exc:  # one bad image never fails the dataset
         return wire_id, None, f"item {item_id} ({url}): {exc}"
@@ -219,7 +304,11 @@ def _thumbnails_v2(session: Session, payload: dict) -> dict:
         _warn_no_backend_once(dataset_id)
         return {"skipped": "thumbnail toolkit unavailable in this process"}
 
-    wanted = _image_items(session, dataset_id)
+    # (item id, ref, file type): http(s) image chunks, then the local files
+    # of file sources (images, PDF first pages).
+    wanted = [(item_id, url, "image/url") for item_id, url in _image_items(session, dataset_id)]
+    seen_items = {item_id for item_id, _, _ in wanted}
+    wanted += [row for row in _local_tile_items(session, dataset_id) if row[0] not in seen_items]
     if not wanted:
         hint = _unmapped_image_column(session, dataset_id)
         if hint:
@@ -243,10 +332,14 @@ def _thumbnails_v2(session: Session, payload: dict) -> dict:
     def _key(wire_id: int) -> str:
         return f"{prefix}{wire_id}.png"
 
+    # A stored tile is kept — except a local file's when its item was just
+    # created or modified (``refresh_items``): the same path, new bytes.
+    refresh = {int(i) for i in (payload.get("refresh_items") or [])}
     todo = [
-        (item_id, WIRE_ID_OFFSET + item_id, url)
-        for item_id, url in wanted
+        (item_id, WIRE_ID_OFFSET + item_id, url, file_type)
+        for item_id, url, file_type in wanted
         if _key(WIRE_ID_OFFSET + item_id) not in existing_keys
+        or (item_id in refresh and str(url).startswith("file://"))
     ]
 
     downloaded = 0
@@ -271,7 +364,7 @@ def _thumbnails_v2(session: Session, payload: dict) -> dict:
 
     # Rebuild the atlases from every stored thumbnail of this dataset's
     # active items (retracted items' tiles are left out of the pack).
-    active_wire = {WIRE_ID_OFFSET + item_id for item_id, _ in wanted}
+    active_wire = {WIRE_ID_OFFSET + item_id for item_id, _, _ in wanted}
     tiles = []
     for key in sorted(existing_keys):
         name = key.rsplit("/", 1)[-1]

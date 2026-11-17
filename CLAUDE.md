@@ -140,8 +140,9 @@ behavior:
   gated by the per-door parity table `DOOR_V2_SUPPORT`: the
   default moves `sheet` (CSV / Google Sheets / SDK), `tenant-push` and
   `generate`; `live-url` is explicit-only (the v2 sync reads text and
-  documents but skips images, needs the parser service for scans and
-  legacy Office files, and has no author lane; its `folder` source type has its own row, see
+  documents, needs an image lane on the space for image files and the
+  parser service for scans and legacy Office files, and has no author
+  lane; its `folder` source type has its own row, see
   the file lane below); `folder`, `live-folder` and `mirror` have no v2
   lane, stay on legacy with the reason logged, and answer an explicit `v2`
   with a 422 (a user-tier pin is normalised to `legacy` on the row — it used
@@ -284,16 +285,35 @@ behavior:
   miss is a per-item soft failure (`parse_failed`; `chunk` / `embed` skip;
   the item stays active, vector-less, never a failed job) and the full
   re-read retries it via `heal_missing_embeddings` (file sources only).
-  Never call the parser from `source_sync`. Still skipped, counted by
-  reason in the sync result's `skipped_files` and one INFO line: images,
-  the parser-only formats while `OCR_PARSING` is off, files over
+  Never call the parser from `source_sync`. **Images and tiles (phase
+  3)**: an image file is an image item (`_image_delivery`) whose media
+  part carries `ContentPart.content_hash` = the file's SHA-256 (the chunk's
+  content hash — an image edited in place is a new version, its old vector
+  never reused); `steps._fetch_item_media` opens a `file://` ref ONLY for
+  items of a file source (`shared.live_sources.FILE_SOURCE_TYPES`) whose
+  path passes `local_source_file` (folder allowlist / `GIT_REPOS_PATH`) —
+  any other source's `file://` ref stays refused, and the parse step's raw
+  read has the same guard. `_image_policy` delivers image files only when
+  `include_images` is on AND the frozen space has an image lane; with the
+  desktop defaults (text-only local embedding model, non-vision chat
+  model) there is none, so images are skipped with
+  `SKIP_IMAGE_NO_LANE` until a lane exists (then Reprocess). `thumbnails_v2`
+  adds `_local_tile_items` (file sources only: image chunks with a
+  `file://` ref, PDFs whose `link` is `file://` — i.e. the `folder`
+  source) rendered by the toolkit's
+  `generate_individual_thumbnail_in_memory`; a stored local tile is
+  redrawn only for the batch's `refresh_items`. Still skipped, counted by
+  reason in the sync result's `skipped_files` and one INFO line: images
+  without a lane, the parser-only formats while `OCR_PARSING` is off,
+  files over
   `LATENTLAB_V2_MAX_TEXT_BYTES` / `LATENTLAB_V2_MAX_DOCUMENT_BYTES`; extracted text is clipped at
   `LATENTLAB_V2_MAX_DOCUMENT_CHARS`. The sync commits before reading the
   tree so no transaction idles through a long extraction. Routing: the
   `folder` source has its own row, `engine_routing.LIVE_SOURCE_V2_SUPPORT`
-  (`V2_EXPLICIT`; `decide_engine(..., source_type=)`), the switch for the
-  later phases (images + local tiles, then the default). Tests: `tests/test_v2_file_lane.py`, the folder cases in
-  `tests/test_redesign_p2_doors.py`, `tests/test_default_engine.py`,
+  (`V2_EXPLICIT`; `decide_engine(..., source_type=)`), the switch for
+  phase 4 (the default). Tests: `tests/test_v2_file_lane.py`, the folder cases in
+  `tests/test_redesign_p2_doors.py`, the local-file cases in
+  `tests/test_thumbnails_v2_job.py`, `tests/test_default_engine.py`,
   `tests/test_default_engine_doors.py`.
 - **Live bridge + serving (ADR-070)**: v2 live git datasets sync via
   `source_sync` jobs (`processing_server/ingest_v2.py`) — all four change

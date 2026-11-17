@@ -257,6 +257,9 @@ def test_folder_door_documents_metadata_and_full_reread(
 
     world = _mk_world(engine, S, "folder", root, monkeypatch)
     world["dataset"].status = "processing"
+    # Images are their own lane (the test below); here they are switched
+    # off, which is also how a skip is reported.
+    world["dataset"].settings = {"include_images": False}
 
     def _adapter():
         from live_sources.folder_adapter import FolderSourceAdapter
@@ -502,6 +505,168 @@ def test_folder_door_parser_lane_soft_failure_and_recovery(
             )
         ]
         assert texts == ["Second edition of the memo"]
+
+
+@needs_pg
+def test_folder_door_image_files_embed_and_get_tile_sources(
+    engine, S, tmp_path, monkeypatch, fake_embedder
+):
+    """ADR-081 phase 3: an image file in a watched folder is an image item.
+    The embed step reads the LOCAL file (allowed only because the item's
+    source is a file source and the path is under an allowed root) and
+    embeds it through the media lane (caption lane stubbed); an in-place
+    edit is a new version that is captioned again, never served the old
+    vector; the tile job sees the image and the PDF as local sources."""
+    import hashlib
+
+    from shared.analysis import thumbnails as thumbs
+    from shared.database.v2.models import Chunk, ChunkSet, Item, ItemEmbedding, Source
+    from shared.ingest import steps
+
+    root = tmp_path / "pictures"
+    root.mkdir()
+    (root / "a.md").write_text("notes about a harbour town")
+    png_one = b"\x89PNG\r\n\x1a\n" + b"\x01" * 64
+    (root / "harbour.png").write_bytes(png_one)
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+    monkeypatch.setenv("LIVE_SOURCES_PATH", str(tmp_path / "state5"))
+
+    world = _mk_world(engine, S, "folder", root, monkeypatch)
+    world["dataset"].status = "processing"
+    world["dataset"].settings = {"include_images": True}
+
+    monkeypatch.setattr(
+        steps, "_space_capabilities",
+        lambda space, settings: {
+            "images": "caption", "vision_provider": None, "chat_provider": "stub",
+            "chat_model": "vision", "method": "caption", "reason": "stub",
+        },
+    )
+    seen_images = []
+
+    def _caption(caps, images):
+        seen_images.extend(images)
+        return [f"a photo of boats ({len(data)} bytes)" for data, _ in images]
+
+    monkeypatch.setattr(steps, "_caption_images", _caption)
+
+    import ingest_v2
+
+    # No image lane (this harness's space: a text-only provider, no vision
+    # chat model): image files are skipped with the reason, not turned into
+    # items without a point.
+    assert ingest_v2._image_policy(None, {"include_images": False}) == (False, ingest_v2.SKIP_IMAGE)
+    monkeypatch.setattr(
+        "shared.ingest.media.space_capabilities", lambda space, settings: {"images": "none"}
+    )
+    assert ingest_v2._image_policy(None, {"include_images": True}) == (
+        False, ingest_v2.SKIP_IMAGE_NO_LANE,
+    )
+    monkeypatch.setattr(
+        "shared.ingest.media.space_capabilities", lambda space, settings: {"images": "caption"}
+    )
+    assert ingest_v2._image_policy(None, {"include_images": True})[0] is True
+
+    def _adapter():
+        from live_sources.folder_adapter import FolderSourceAdapter
+
+        return FolderSourceAdapter(
+            dataset_id=world["dataset_id"],
+            source_url=str(root),
+            is_processable=lambda p: p.endswith((".md", ".png")),
+        )
+
+    result = _sync(S, world, _adapter())
+    assert result["created"] == 2 and result["skipped_files"] == {}
+
+    def _photo():
+        with S() as s:
+            item = (
+                s.query(Item)
+                .filter(Item.dataset_id == world["dataset_id"], Item.native_id == "harbour.png")
+                .one()
+            )
+            chunks = (
+                s.query(Chunk)
+                .join(ChunkSet, Chunk.chunk_set_id == ChunkSet.id)
+                .filter(ChunkSet.item_id == item.id, ChunkSet.item_version == item.version)
+                .all()
+            )
+            vectors = s.query(ItemEmbedding).filter(ItemEmbedding.item_id == item.id).count()
+            s.expunge_all()
+            return item, chunks, vectors
+
+    item, chunks, vectors = _photo()
+    assert item.modality == "image" and item.mime == "image/png"
+    assert item.item_metadata["group"] == "image/png"
+    [chunk] = chunks
+    assert chunk.modality == "image"
+    assert chunk.media_ref == f"file://{root / 'harbour.png'}"
+    assert chunk.content_hash == hashlib.sha256(png_one).hexdigest()
+    assert chunk.chunk_metadata["caption"].startswith("a photo of boats")
+    assert vectors == 1                                   # the image is on the map
+    assert seen_images == [(png_one, "image/png")]        # the real local read
+
+    # The tile job's local sources: the image (and a PDF whose link is the
+    # local file) — for file sources only.
+    with S() as s:
+        pdf = Item(
+            dataset_id=world["dataset_id"], source_id=world["source_id"],
+            native_id="paper.pdf", content_hash="0" * 64, mime="application/pdf",
+            link=f"file://{root / 'paper.pdf'}",
+        )
+        s.add(pdf)
+        s.commit()
+        pdf_id = pdf.id
+        assert thumbs._local_tile_items(s, world["dataset_id"]) == [
+            (item.id, f"file://{root / 'harbour.png'}", "image/png"),
+            (pdf_id, f"file://{root / 'paper.pdf'}", "application/pdf"),
+        ]
+        # The same rows under a non-file source yield nothing, and the embed
+        # step refuses their file:// refs.
+        src = s.get(Source, world["source_id"])
+        src.adapter_type = "csv"
+        s.commit()
+        assert thumbs._local_tile_items(s, world["dataset_id"]) == []
+        data, reason = steps._fetch_item_media(
+            s, s.get(Item, item.id), f"file://{root / 'harbour.png'}"
+        )
+        assert data is None and "not fetched for this source" in reason
+        src.adapter_type = "folder"
+        s.delete(s.get(Item, pdf_id))
+        s.commit()
+        # A file source's ref outside the allowed roots is refused too.
+        monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path / "elsewhere"))
+        data, reason = steps._fetch_item_media(
+            s, s.get(Item, item.id), f"file://{root / 'harbour.png'}"
+        )
+        assert data is None and "outside every allowed source root" in reason
+        monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+
+    # An unchanged image is not captioned again on a full re-read.
+    from shared.ingest import drain_queue_sync
+
+    with S() as s:
+        result = ingest_v2.sync_dataset_to_v2(
+            s, world["dataset"], adapter=_adapter(), full_state=True
+        )
+    drain_queue_sync(S)
+    assert result["unchanged"] == 2 and len(seen_images) == 1
+
+    # Edited in place: same path, new bytes → a new version, captioned
+    # again (the old vector is not reused), and its tile is named for a
+    # redraw.
+    import time as _time
+
+    _time.sleep(0.01)
+    png_two = b"\x89PNG\r\n\x1a\n" + b"\x02" * 80
+    (root / "harbour.png").write_bytes(png_two)
+    result = _sync(S, world, _adapter())
+    assert result["modified"] == 1
+    edited, chunks, vectors = _photo()
+    assert edited.version == 2 and vectors == 1
+    assert chunks[0].content_hash == hashlib.sha256(png_two).hexdigest()
+    assert seen_images[-1] == (png_two, "image/png") and len(seen_images) == 2
 
 
 @needs_pg
