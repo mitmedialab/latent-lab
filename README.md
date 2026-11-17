@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://latentlab.media.mit.edu"><img src="docs/img/brand/latent-lab.png" alt="Latent Lab" width="128" height="128"></a>
+  <a href="https://latentlab.media.mit.edu"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/brand/latent-lab-dark.png"><img src="docs/img/brand/latent-lab-light.png" alt="Latent Lab" width="128" height="128"></picture></a>
 </p>
 
 <h1 align="center">Latent Lab</h1>
@@ -11,9 +11,9 @@
 <p align="center"><sub>Also built on Latent Lab and shipped from this repository:</sub></p>
 
 <p align="center">
-  <a href="https://filescape.media.mit.edu"><img src="docs/img/brand/filescape.svg" alt="filescape" width="72" height="72"></a>
+  <a href="https://filescape.media.mit.edu"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/brand/filescape-dark.svg"><img src="docs/img/brand/filescape-light.svg" alt="filescape" width="72" height="72"></picture></a>
   &nbsp;&nbsp;&nbsp;
-  <a href="https://mirror.media.mit.edu"><img src="docs/img/brand/mirror.svg" alt="Algorithmic Mirror" width="72" height="72"></a>
+  <a href="https://mirror.media.mit.edu"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/brand/mirror-dark.svg"><img src="docs/img/brand/mirror-light.svg" alt="Algorithmic Mirror" width="72" height="72"></picture></a>
 </p>
 
 <p align="center">
