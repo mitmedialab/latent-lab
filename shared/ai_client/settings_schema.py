@@ -212,6 +212,14 @@ class PipelineSettings(BaseModel):
     # empties dropped, deduplicated, sorted.
     exclude_extensions: Optional[List[str]] = None
 
+    # ---- Apple Mail source (ADR-082) ------------------------------
+    # How many messages an Apple Mail dataset keeps: the N most recently
+    # changed in the store. None = the adapter default (25,000); 0 = all.
+    mail_max_messages: Optional[int] = Field(default=None, ge=0, le=2_000_000)
+    # Drop the earlier messages a reply quotes below itself ("On … wrote:"
+    # and ">" lines) before embedding. None = True.
+    mail_strip_quoted: Optional[bool] = None
+
     # When True, Google-Drive-sourced datasets export native Google
     # Docs/Sheets/Slides (which have no downloadable bytes) to
     # text/csv and ingest them. When False/None those native files are

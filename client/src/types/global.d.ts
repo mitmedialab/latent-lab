@@ -7,5 +7,13 @@ interface Window {
         chooseFolder?: () => Promise<string | null>;
         /** Absolute path of a dropped File (webUtils.getPathForFile), or null. */
         pathForFile?: (file: File) => string | null;
+        /** Whether macOS lets the app read ~/Library/Mail (ADR-082). */
+        mailAccess?: () => Promise<{
+            status: 'granted' | 'denied' | 'missing' | 'unsupported';
+            path: string;
+            store?: string;
+        }>;
+        /** Opens System Settings → Privacy & Security → Full Disk Access. */
+        openFullDiskAccessSettings?: () => Promise<{ success: boolean; error?: string }>;
     };
 }

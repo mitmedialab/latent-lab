@@ -5896,7 +5896,7 @@ async def create_live_url_dataset(
             detail=f"Unknown source_type: {body.source_type!r}",
         )
 
-    src = (body.source_url or "").strip()
+    src = (body.source_url or "").strip() or str(spec.extra.get("default_source_url") or "")
     if spec.extra.get("local_path_source"):
         # The "url" is a server-local path. Which paths may be watched is
         # a deployment decision — validate against the allowlist NOW so a
@@ -5907,7 +5907,26 @@ async def create_live_url_dataset(
             src = resolve_local_folder(src)
         except ValueError as e:
             raise HTTPException(status_code=403, detail=str(e))
-        if not os.path.isdir(src):
+        if spec.extra.get("apple_mail"):
+            # ADR-082: the Mac user's own Mail store. Say what is wrong NOW
+            # (not on a Mac, Mail never set up, or — the usual one — macOS
+            # has not been told this app may read it) rather than create a
+            # dataset whose first sync fails.
+            from shared.live_sources import APPLE_MAIL_ACCESS_HELP, apple_mail_store
+
+            import sys as _sys
+
+            if _sys.platform != "darwin":
+                raise HTTPException(
+                    status_code=400, detail="Apple Mail datasets are available on macOS only."
+                )
+            try:
+                apple_mail_store(src)
+            except PermissionError:
+                raise HTTPException(status_code=403, detail=APPLE_MAIL_ACCESS_HELP)
+            except (FileNotFoundError, NotADirectoryError) as e:
+                raise HTTPException(status_code=400, detail=str(e))
+        elif not os.path.isdir(src):
             raise HTTPException(
                 status_code=400, detail=f"Not a directory: {src}"
             )
@@ -5922,6 +5941,16 @@ async def create_live_url_dataset(
 
     try:
         request_overrides = body.settings.model_dump(exclude_none=True) if body.settings else None
+        if spec.extra.get("v2_only"):
+            # A source with no legacy lane (Apple Mail): the dataset is a
+            # v2 dataset whatever the deployment default or a user pin
+            # says; an explicit `legacy` cannot be honoured.
+            if (request_overrides or {}).get("engine") == "legacy":
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{spec.label} datasets run on the v2 engine only; omit settings.engine.",
+                )
+            request_overrides = {**(request_overrides or {}), "engine": "v2"}
         settings_seed = build_dataset_settings_seed(current_user, request_overrides)
         # Which engine (ADR-078): live URL sources reach v2 only on an
         # explicit ask (request or AI Settings pin) — the deployment default

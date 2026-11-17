@@ -832,6 +832,115 @@ def test_folder_door_paired_lane_places_images_and_survives_a_parser_outage(
 
 
 @needs_pg
+def test_apple_mail_door_maps_messages_and_follows_refiling(
+    engine, S, tmp_path, monkeypatch, fake_embedder
+):
+    """ADR-082: an Apple Mail store as a live source. Each message is an
+    item tagged with its mailbox; a message MOVED to another mailbox keeps
+    its item and vector and takes the new tag; a flag change refreshes the
+    metadata without re-embedding; a deleted message is retracted; a store
+    that becomes unreadable fails the sync instead of emptying the map."""
+    import shutil
+
+    from shared.database.v2.models import Item, ItemEmbedding
+    from tests.test_apple_mail import ACCOUNT, STORE_ID, emlx_bytes, message, put
+
+    root = tmp_path / "Mail"
+    root.mkdir()
+    one = put(root, ["INBOX"], "1.emlx", emlx_bytes(message(subject="Budget", body="numbers for the year")))
+    put(root, ["Archive", "projects"], "2.emlx", emlx_bytes(message(subject="Project paper", body="a draft of the paper")))
+    put(root, ["Junk"], "3.emlx", emlx_bytes(message(subject="Win a prize", body="spam")))
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+    monkeypatch.setenv("LIVE_SOURCES_PATH", str(tmp_path / "state7"))
+
+    world = _mk_world(engine, S, "apple_mail", root, monkeypatch)
+    world["dataset"].status = "processing"
+
+    def _adapter():
+        from live_sources.apple_mail_adapter import AppleMailSourceAdapter
+
+        return AppleMailSourceAdapter(dataset_id=world["dataset_id"], source_url=str(root))
+
+    def _items():
+        with S() as s:
+            rows = (
+                s.query(Item)
+                .filter(Item.dataset_id == world["dataset_id"], Item.lifecycle == "active")
+                .all()
+            )
+            vectors = {
+                i.id: s.query(ItemEmbedding).filter(ItemEmbedding.item_id == i.id).count()
+                for i in rows
+            }
+            s.expunge_all()
+            return {i.title: i for i in rows}, vectors
+
+    result = _sync(S, world, _adapter())
+    assert result["created"] == 2
+    items, vectors = _items()
+    assert set(items) == {"Budget", "Project paper"}          # Junk is not filed mail
+    budget = items["Budget"]
+    assert budget.item_metadata["group"] == "INBOX"
+    assert items["Project paper"].item_metadata["mailbox"] == "Archive/projects"
+    assert budget.item_metadata["sender_email"] == "ada@example.org"
+    assert budget.mime == "message/rfc822" and budget.link == f"file://{one}"
+    assert budget.event_date is not None and budget.event_date.year == 2026
+    assert all(v == 1 for v in vectors.values())
+    embed_calls = len(fake_embedder)
+
+    # ── refiled: INBOX → Archive/projects (Mail renumbers the file) ────────
+    import time as _time
+
+    _time.sleep(0.01)
+    data = open(one, "rb").read()
+    os.remove(one)
+    moved = put(root, ["Archive", "projects"], "9.emlx", data)
+    result = _sync(S, world, _adapter())
+    assert result["renamed"] == 1 and result["created"] == 0 and result["retracted"] == 0
+    items, vectors = _items()
+    same = items["Budget"]
+    assert same.id == budget.id and same.version == 1       # the same item
+    assert same.item_metadata["group"] == "projects"            # …with the new tag
+    assert same.item_metadata["mailbox"] == "Archive/projects"
+    assert same.link == f"file://{moved}"
+    assert vectors[same.id] == 1 and len(fake_embedder) == embed_calls   # not re-embedded
+
+    # ── read → flagged: Mail rewrites the file's plist, the text is the same
+    _time.sleep(0.01)
+    from utils import emlx as emlx_mod
+
+    with open(moved, "wb") as fh:
+        fh.write(emlx_bytes(
+            message(subject="Budget", body="numbers for the year"),
+            flags=emlx_mod.FLAG_READ | emlx_mod.FLAG_FLAGGED,
+        ))
+    result = _sync(S, world, _adapter())
+    assert result["modified"] == 0 and result["refreshed"] == 1
+    items, _ = _items()
+    assert items["Budget"].item_metadata["flagged"] == "yes"
+    assert len(fake_embedder) == embed_calls
+
+    # ── the store becomes unreadable: the sync fails, the map is intact ─
+    from live_sources import apple_mail_adapter as mod
+
+    def _denied(path):
+        raise PermissionError(1, "Operation not permitted", path)
+
+    with monkeypatch.context() as m:
+        m.setattr(mod, "apple_mail_store", _denied)
+        with pytest.raises(RuntimeError, match="Full Disk Access"):
+            _sync(S, world, _adapter())
+    assert set(_items()[0]) == {"Budget", "Project paper"}
+
+    # ── a mailbox deleted in Mail: its messages leave the map ───────────
+    shutil.rmtree(os.path.join(str(root), "V10", ACCOUNT, "Archive.mbox", "projects.mbox", STORE_ID))
+    put(root, ["INBOX"], "10.emlx", emlx_bytes(message(subject="New arrival", body="fresh mail")))
+    result = _sync(S, world, _adapter())
+    assert result["retracted"] == 2 and result["created"] == 1
+    assert set(_items()[0]) == {"New arrival"}
+
+
+@needs_pg
 def test_folder_cleanup_never_touches_the_watched_tree(
     engine, S, tmp_path, monkeypatch
 ):

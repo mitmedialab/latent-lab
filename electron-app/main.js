@@ -432,6 +432,27 @@ ipcMain.handle('choose-folder', async () => {
   return result.filePaths[0];
 });
 
+// Apple Mail door (ADR-082). macOS lets an app list ~/Library/Mail only
+// with Full Disk Access; the renderer asks before it offers to map mail,
+// and can send the user to the right Settings pane.
+ipcMain.handle('mail-access', async () => {
+  const { checkMailAccess } = require('./native/mail-access');
+  const result = checkMailAccess({ fs: require('fs'), home: require('os').homedir() });
+  log(`[MAIL] access check: ${result.status}`);
+  return result;
+});
+
+ipcMain.handle('open-full-disk-access-settings', async () => {
+  const { FULL_DISK_ACCESS_URL } = require('./native/mail-access');
+  try {
+    await shell.openExternal(FULL_DISK_ACCESS_URL);
+    return { success: true };
+  } catch (error) {
+    logError('[MAIL] could not open Privacy settings', error);
+    return { success: false, error: String(error && error.message ? error.message : error) };
+  }
+});
+
 ipcMain.handle('open-file', async (event, filePath) => {
   try {
     log(`[OPEN-FILE] Attempting to open: ${filePath}`);

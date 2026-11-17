@@ -489,6 +489,10 @@ def upsert_batch(
             renamed.native_id = d.native_id
             renamed.title = d.title if d.title is not None else renamed.title
             renamed.link = d.link if d.link is not None else renamed.link
+            # Where an item lives is often what its metadata says (a file's
+            # folder, a message's mailbox): a move must carry it along.
+            if d.metadata is not None:
+                renamed.item_metadata = d.metadata
             result.renamed.append(renamed.id)
             continue
 

@@ -80,9 +80,13 @@ def test_unknown_surface_falls_back_to_web(monkeypatch):
 # --- per-(app, surface) allowlists --------------------------------------
 
 
-def test_platform_web_opens_every_door_but_the_social_media_one():
+def test_platform_web_opens_every_door_but_the_social_media_and_mail_ones():
+    """Mirror's door belongs to Mirror; the Apple Mail door (ADR-082) reads
+    the Mac user's own mail store and exists only in the filescape app."""
     methods = set(allowed_upload_methods(get_app("platform"), SURFACE_WEB))
-    assert methods == set(ALL_UPLOAD_METHODS) - {UPLOAD_MIRROR}
+    assert methods == set(ALL_UPLOAD_METHODS) - {UPLOAD_MIRROR, "mail"}
+    assert "mail" not in allowed_upload_methods(get_app("platform"), SURFACE_ELECTRON)
+    assert "mail" not in allowed_upload_methods(get_app("mirror"), SURFACE_WEB)
 
 
 def test_platform_electron_closes_generate_tenant_push_and_the_social_media_door():
@@ -110,10 +114,11 @@ def test_filescape_web_exposes_no_door_at_all():
     assert allowed_upload_methods(get_app("filescape"), SURFACE_WEB) == ()
 
 
-def test_filescape_electron_allows_local_folders_only():
+def test_filescape_electron_allows_local_folders_and_apple_mail_only():
     assert set(allowed_upload_methods(get_app("filescape"), SURFACE_ELECTRON)) == {
         UPLOAD_FOLDER,
         UPLOAD_LIVE_FOLDER,
+        "mail",
     }
 
 

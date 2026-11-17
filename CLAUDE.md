@@ -348,6 +348,44 @@ behavior:
   `tests/test_media_lane.py`, the local-file cases in
   `tests/test_thumbnails_v2_job.py`, `tests/test_default_engine.py`,
   `tests/test_default_engine_doors.py`.
+- **Apple Mail source (ADR-082)**: `source_type="apple_mail"` on
+  `POST /create-live-url-dataset` maps the Mac user's own Mail store
+  (`~/Library/Mail/V<n>/…/<Mailbox>.mbox/…/Data/…/Messages/<n>.emlx`) as a
+  live v2 dataset. **filescape desktop only**: its own upload method
+  `mail`, open for (filescape, electron) alone (`app_registry`,
+  `app_gating.live_source_upload_method`), macOS only, v2 only
+  (`spec.extra["v2_only"]` forces `engine=v2`; explicit `legacy` → 422).
+  `processing_server/live_sources/apple_mail_adapter.py` extends the
+  folder adapter (manifest diff, token, state dir outside the tree; never
+  writes under the store): it walks only `Messages/*.emlx`, skips Trash /
+  Junk / Drafts / Outbox mailboxes and `Attachments` / `MailData`, keeps
+  the `mail_max_messages` most recently changed messages (default 25,000;
+  0 = all), and builds each item itself through the
+  `materialize_delivery(identifier, native_id, note_skip)` hook that
+  `ingest_v2._materialize_delivery` now offers any adapter. One message =
+  subject + text (quoted originals dropped unless
+  `mail_strip_quoted=false`), dated by its `Date` header, linked to the
+  `.emlx` file (opens in Mail), with `group` = the mailbox's own name,
+  `mailbox` = the nested name, and sender / recipients / subject /
+  `thread` / attachments / read / flagged / replied / forwarded as
+  metadata. `processing_server/utils/emlx.py` reads the container
+  (length line, RFC 822 message, trailing plist) with the stdlib and never
+  raises. Content identity is the text, so a message moved to another
+  mailbox is a relink — and `upsert_batch`'s rename leg now takes the
+  delivery's metadata, so the tag follows the move. **Permission**: macOS
+  answers EPERM for `~/Library/Mail` without Full Disk Access, and
+  `os.walk` would turn that into an empty store (= retract everything), so
+  `apple_mail_store` lists explicitly and the adapter fails the sync with
+  `APPLE_MAIL_ACCESS_HELP`; the door answers 403 with the same text before
+  creating anything. Desktop side: `electron-app/native/mail-access.js`
+  (`mail-access` / `open-full-disk-access-settings` IPC,
+  `electronAPI.mailAccess`), and the **Map your Mail** card on
+  `brand/filescape/NewLandscape.tsx`, which states whether message text
+  stays on the Mac or goes to the configured embedding provider before the
+  user confirms. Tests: `tests/test_apple_mail.py`, the mail cases in
+  `tests/test_redesign_p2_doors.py` and `tests/test_default_engine_doors.py`,
+  `electron-app/test/mail-access.test.js`,
+  `brand/filescape/__tests__/NewLandscape.mail.test.tsx`.
 - **Live bridge + serving (ADR-070)**: v2 live git datasets sync via
   `source_sync` jobs (`processing_server/ingest_v2.py`) — all four change
   legs consumed incl. modified; sync token persists AFTER the batch commits
@@ -1560,9 +1598,10 @@ exposes:
 |-----------|----------------------------------------------------------------------|----------------------------------------------|
 | platform  | sheet, folder, live-url, live-folder, generate, tenant-push          | sheet, folder, live-url, live-folder         |
 | mirror    | mirror                                                               | mirror                                       |
-| filescape | *(none)*                                                             | folder, live-folder                          |
+| filescape | *(none)*                                                             | folder, live-folder, mail                    |
 
-The social-media door is the Mirror product's alone: Latent Lab never
+The `mail` door (Apple Mail on this Mac, ADR-082) is filescape's alone, and
+only in the desktop app. The social-media door is the Mirror product's alone: Latent Lab never
 shows the Algorithmic Mirror tab, on either surface.
 `app_server/app_gating.py` enforces that at the HTTP boundary as a
 **route dependency** on every ingest endpoint (never a body check: the

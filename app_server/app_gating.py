@@ -25,6 +25,7 @@ from fastapi import HTTPException, Request, status
 
 from shared.app_registry import (
     UPLOAD_LIVE_FOLDER,
+    UPLOAD_MAIL,
     UPLOAD_LIVE_URL,
     get_active_app,
     get_active_surface,
@@ -61,7 +62,12 @@ def live_source_upload_method(source_type: str) -> str:
     the local-folder door (``live-folder``) — the one filescape opens in
     Electron — while git, gdrive and friends are remote live URLs.
     """
-    return UPLOAD_LIVE_FOLDER if (source_type or "").strip().lower() == "folder" else UPLOAD_LIVE_URL
+    kind = (source_type or "").strip().lower()
+    if kind == "apple_mail":
+        # ADR-082: the Mac user's own mail store — its own door, open only
+        # in the filescape desktop app.
+        return UPLOAD_MAIL
+    return UPLOAD_LIVE_FOLDER if kind == "folder" else UPLOAD_LIVE_URL
 
 
 async def require_live_source_method(request: Request) -> None:

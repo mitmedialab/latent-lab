@@ -252,3 +252,87 @@
 .dotActive {
     background: var(--fs-accent);
 }
+
+/* ── Map your Mail (ADR-082) ───────────────────────────────────────── */
+.mail {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px 18px;
+    margin-top: 14px;
+    text-align: left;
+}
+
+.mailRow {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.mailText {
+    flex: 1;
+    min-width: 0;
+}
+
+.mailTitle {
+    font-weight: 600;
+    font-size: 14px;
+}
+
+.mailSub {
+    margin-top: 3px;
+    font-size: 12px;
+    line-height: 1.45;
+    opacity: 0.72;
+}
+
+.mailButton {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.mailNote {
+    font-size: 12px;
+    line-height: 1.5;
+    padding-top: 12px;
+    border-top: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.mailNote ol {
+    margin: 6px 0 8px 18px;
+    padding: 0;
+}
+
+.mailNote p {
+    margin: 0 0 8px;
+}
+
+.mailActions {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.mailLink {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+    opacity: 0.8;
+}
+
+.mailLink:hover {
+    background: none;
+    color: inherit;
+    opacity: 1;
+}
+
+@media (max-width: 520px) {
+    .mailRow {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}

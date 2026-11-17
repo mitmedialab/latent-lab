@@ -53,6 +53,7 @@ UPLOAD_LIVE_FOLDER = "live-folder"  # local-folder watching (DATASETS_PATH)
 UPLOAD_MIRROR = "mirror"            # social-media exports (YouTube/TikTok/Netflix)
 UPLOAD_GENERATE = "generate"        # ADR-073 agentic collection (hosted only)
 UPLOAD_TENANT_PUSH = "tenant-push"  # ADR-053 partner push
+UPLOAD_MAIL = "mail"                # ADR-082 Apple Mail on this Mac (filescape desktop only)
 
 ALL_UPLOAD_METHODS: Tuple[str, ...] = (
     UPLOAD_SHEET,
@@ -62,6 +63,7 @@ ALL_UPLOAD_METHODS: Tuple[str, ...] = (
     UPLOAD_MIRROR,
     UPLOAD_GENERATE,
     UPLOAD_TENANT_PUSH,
+    UPLOAD_MAIL,
 )
 
 
@@ -105,7 +107,11 @@ def _spec(
 # Latent Lab opens every other door and leaves that one to the Mirror
 # deployment (mirror.media.mit.edu), so its tab does not appear on the
 # platform's upload page.
-_PLATFORM_WEB = tuple(m for m in ALL_UPLOAD_METHODS if m != UPLOAD_MIRROR)
+# The Apple Mail door (ADR-082) reads the signed-in Mac user's own mail
+# store, so it exists only in the filescape desktop app.
+_PLATFORM_WEB = tuple(
+    m for m in ALL_UPLOAD_METHODS if m not in (UPLOAD_MIRROR, UPLOAD_MAIL)
+)
 # Electron is single-user and ships no generate-worker (ADR-073) and no
 # partner-push surface (ADR-053), so those two doors stay closed there too.
 _PLATFORM_ELECTRON = (
@@ -151,7 +157,7 @@ _APPS: Dict[str, AppSpec] = {
         # with a download button and exposes no ingest door at all.
         upload_methods={
             SURFACE_WEB: (),
-            SURFACE_ELECTRON: (UPLOAD_FOLDER, UPLOAD_LIVE_FOLDER),
+            SURFACE_ELECTRON: (UPLOAD_FOLDER, UPLOAD_LIVE_FOLDER, UPLOAD_MAIL),
         },
     ),
 }
