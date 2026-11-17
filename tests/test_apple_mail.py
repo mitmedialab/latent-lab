@@ -458,6 +458,10 @@ def test_the_apple_mail_source_is_registered_v2_only_and_routed_to_its_door():
     assert spec.extra["default_source_url"] == "~/Library/Mail"
     assert DOOR_V2_SUPPORT["mail"] == (V2_DEFAULT, None)
 
+
+
+def test_the_apple_mail_source_type_is_gated_on_the_mail_door():
+    pytest.importorskip("fastapi")  # app_gating is the app server's HTTP boundary
     sys.path.insert(0, os.path.join(ROOT, "app_server"))
     try:
         import app_gating

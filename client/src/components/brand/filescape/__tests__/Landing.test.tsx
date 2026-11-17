@@ -91,6 +91,7 @@ describe('filescape landing', () => {
             'On-device embeddings',
             'Contoured by density',
             'Watches your folders',
+            'Maps your Apple Mail',
         ].map((label) => screen.getByText(label));
         for (const chip of chips) {
             const marker = chip.querySelector('i');
@@ -125,5 +126,22 @@ describe('filescape landing', () => {
         expect(css).toMatch(
             /:global\(html\[data-brand='filescape'\]\)\s+nav\.nav\s*\{[^}]*position:\s*sticky;/
         );
+    });
+
+    it('promotes both sources: folders and Apple Mail (ADR-082)', () => {
+        const { container } = render(<FilescapeLanding downloadUrl={null} />);
+        const titles = Array.from(container.querySelectorAll('#sources h3')).map((h) => h.textContent);
+        expect(titles).toEqual(['Folders', 'Apple Mail']);
+        const mail = container.querySelectorAll('#sources h3')[1].parentElement;
+        // What it does, that it is read-only, and the one permission it needs.
+        expect(mail?.textContent).toMatch(/one point per message/);
+        expect(mail?.textContent).toMatch(/coloured by\s+the mailbox/);
+        expect(mail?.textContent).toMatch(/never\s+changes your mail/);
+        expect(mail?.textContent).toMatch(/Full\s+Disk Access/);
+        // The lede, the first step and the privacy note name mail too.
+        expect(container.querySelector('#overview p')?.textContent).toMatch(/Apple Mail/);
+        expect(container.querySelector('#how-it-works li p')?.textContent).toMatch(/Apple Mail/);
+        expect(container.querySelector('#privacy p')?.textContent).toMatch(/text of your messages/);
+        expect(screen.getByRole('link', { name: 'Sources' }).getAttribute('href')).toBe('#sources');
     });
 });
