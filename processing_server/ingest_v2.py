@@ -186,6 +186,19 @@ def _read_text_file(identifier: str, native_id: str, size: int, skipped: Optiona
         return None
 
 
+def _rtf_to_text(raw: str) -> Optional[str]:
+    """Plain text of an RTF document (striprtf, the legacy lane's
+    converter), or None when the converter is missing or the file is
+    malformed. Seam: tests may monkeypatch."""
+    try:
+        from striprtf.striprtf import rtf_to_text
+
+        return rtf_to_text(raw)
+    except Exception as exc:  # noqa: BLE001 — optional dependency / bad markup
+        logger.debug(f"v2 sync: RTF conversion failed: {exc}")
+        return None
+
+
 def _read_document(identifier: str, native_id: str, size: int, skipped: Optional[dict]):
     """``ExtractedDocument`` for a PDF / DOCX / PPTX / XLSX, or None (the
     reason logged and counted). A sound document that only the parser
@@ -363,6 +376,15 @@ def _materialize_delivery(
         text = _read_text_file(identifier, native_id, size, skipped)
         if text is None:
             return None
+        if mime == "application/rtf":
+            # RTF is text on disk but markup, not prose: embed what the
+            # legacy lane embeds (striprtf), not the control words.
+            text = _rtf_to_text(text)
+            if text is None:
+                logger.info(f"v2 sync: {native_id} skipped: RTF could not be converted")
+                _note_skip(skipped, SKIP_NO_TEXT)
+                return None
+            parser = "rtf"
     if not text.strip():
         # Empty/whitespace-only files (a repo's __init__.py, py.typed, …)
         # carry nothing to embed. Delivering them would create items whose

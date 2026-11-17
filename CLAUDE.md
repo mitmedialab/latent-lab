@@ -139,11 +139,13 @@ behavior:
   byte, and existing datasets keep the engine stored on their row) —
   gated by the per-door parity table `DOOR_V2_SUPPORT`: the
   default moves `sheet` (CSV / Google Sheets / SDK), `tenant-push` and
-  `generate`; `live-url` is explicit-only (the v2 sync reads text and
-  documents, needs an image lane on the space for image files and the
-  parser service for scans and legacy Office files, and has no author
-  lane; its `folder` source type has its own row, see
-  the file lane below); `folder`, `live-folder` and `mirror` have no v2
+  `generate`; `live-folder` (`/create-live-dataset`), and the `folder` source type of
+  the live-URL door (`LIVE_SOURCE_V2_SUPPORT`) — both create the same v2
+  folder source since ADR-081 phase 4, see the file lane below;
+  `live-url` (git, gdrive) is explicit-only (the v2 sync needs an image
+  lane on the space for image files and the parser service for scans and
+  legacy Office files, and has no author lane); `folder` (the multipart
+  upload) and `mirror` have no v2
   lane, stay on legacy with the reason logged, and answer an explicit `v2`
   with a 422 (a user-tier pin is normalised to `legacy` on the row — it used
   to strand a legacy row stamped v2). `upload_sheet` keys the Mirror door on
@@ -326,8 +328,22 @@ behavior:
   `LATENTLAB_V2_MAX_DOCUMENT_CHARS`. The sync commits before reading the
   tree so no transaction idles through a long extraction. Routing: the
   `folder` source has its own row, `engine_routing.LIVE_SOURCE_V2_SUPPORT`
-  (`V2_EXPLICIT`; `decide_engine(..., source_type=)`), the switch for
-  phase 4 (the default). Tests: `tests/test_v2_file_lane.py`, the folder cases in
+  (`decide_engine(..., source_type=)`). **Phase 4 — the default**: that
+  row and the `live-folder` door are `V2_DEFAULT`. `POST
+  /create-live-dataset` decides the engine and, on v2, calls
+  `create_live_url_dataset` as a plain function with
+  `source_type="folder"` (the dataset then has `source_type="folder"`,
+  `source_url` = the folder, a `source_sync` every 60 s instead of the
+  watchdog watcher); a folder the allowlist refuses
+  (`resolve_local_folder`: `LATENTLAB_LOCAL_FOLDER_ROOTS`, falling back to
+  `DATASETS_PATH` — a Docker mount path the allowlist does not name, a
+  free-navigation pick elsewhere) stays on the legacy watcher with one
+  INFO line, never a 403. `LATENTLAB_DEFAULT_ENGINE=legacy` (or a user
+  pin) keeps both on legacy. `_start_v2_live_source` is the one v2
+  start-up (space, source row, first sync) for both doors. The multipart
+  `/upload/folder` door stays legacy (`V2_NONE`): its files are in object
+  storage and the file lane reads a server-local tree. `.rtf` is converted
+  with striprtf (`_rtf_to_text`), as on legacy. Tests: `tests/test_v2_file_lane.py`, the folder cases in
   `tests/test_redesign_p2_doors.py`, the paired-lane cases in
   `tests/test_media_lane.py`, the local-file cases in
   `tests/test_thumbnails_v2_job.py`, `tests/test_default_engine.py`,

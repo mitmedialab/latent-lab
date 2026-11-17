@@ -5650,6 +5650,52 @@ async def update_live_folders_root(
     return {"root_path": new_root}
 
 
+def _start_v2_live_source(session: Session, ds) -> None:
+    """Put a freshly created v2 live dataset to work: freeze its embedding
+    space, create its v2 source row and enqueue the initial sync (a worker
+    clones / walks and ingests through the diff engine; finalize flips the
+    status to complete, after which the watcher ticks it). Shared by the
+    live-URL door and the local live-folder door (ADR-081 phase 4). On
+    failure the row is marked 'error' — never left as a ghost on
+    'processing' that no worker will advance — and the exception
+    propagates."""
+    from shared.database.v2.models import Source as V2Source
+    from shared.ingest import ensure_primary_space
+    from shared.jobs import enqueue as enqueue_job
+    from shared.live_sources import v2_source_config
+
+    ds.status = "processing"
+    session.commit()
+    try:
+        ensure_primary_space(session, ds.id, ds.settings or {})
+        session.add(
+            V2Source(
+                dataset_id=ds.id,
+                adapter_type=ds.source_type,
+                config=v2_source_config(ds.source_type),
+            )
+        )
+        session.commit()
+        enqueue_job(
+            session,
+            "source_sync",
+            dataset_id=ds.id,
+            payload={"dataset_id": ds.id},
+            key_inputs={"dataset_id": ds.id, "kind": "source_sync"},
+            force=True,
+        )
+    except Exception:
+        session.rollback()
+        try:
+            ds.status = "error"
+            session.commit()
+        except Exception:
+            logger.exception(
+                f"could not mark dataset {ds.id} as error after failed v2 setup"
+            )
+        raise
+
+
 class CreateLiveDatasetRequest(BaseModel):
     name: str
     slug: str = ""
@@ -5692,10 +5738,51 @@ async def create_live_dataset(
             detail=f"Folder not found: {folder_path}"
         )
 
-    # Legacy engine (no v2 lane for locally watched folders — ADR-078; the
-    # decision is logged), no settings seed: the deployment pair is the one
-    # this dataset will embed with — refuse now if it cannot embed at all.
-    _decide_engine_or_422(UPLOAD_LIVE_FOLDER, None, None, label="create_live_dataset")
+    # Which engine (ADR-081 phase 4): this door follows the deployment
+    # default. On v2 the folder becomes a `folder` live source — the same
+    # dataset the live-URL door creates for source_type="folder" (manifest
+    # sync, diff engine, documents, images, metadata). That needs the path
+    # on the folder-source allowlist (LATENTLAB_LOCAL_FOLDER_ROOTS, falling
+    # back to DATASETS_PATH); a folder outside it — a Docker mount path the
+    # allowlist does not name, a free-navigation pick elsewhere on the
+    # machine — stays on the legacy watcher, with the reason logged.
+    settings_seed = build_dataset_settings_seed(current_user, None)
+    decision = _decide_engine_or_422(
+        UPLOAD_LIVE_FOLDER, None, settings_seed, label="create_live_dataset"
+    )
+    if decision.is_v2:
+        from shared.live_sources import resolve_local_folder
+
+        try:
+            v2_path = resolve_local_folder(folder_path)
+        except ValueError as exc:
+            v2_path = None
+            logger.info(
+                f"create_live_dataset: engine=legacy for {folder_path!r} "
+                f"(not a permitted v2 folder source: {exc})"
+            )
+        if v2_path is not None:
+            created = await create_live_url_dataset(
+                CreateLiveUrlDatasetRequest(
+                    name=body.name,
+                    source_url=v2_path,
+                    source_type="folder",
+                    description=body.description,
+                    public=body.public,
+                    settings=PipelineSettings(engine="v2"),
+                ),
+                current_user,
+                session,
+            )
+            return {
+                "status": "success",
+                "message": "Live dataset created successfully",
+                "dataset_id": created.get("dataset_id"),
+                "slug": created.get("slug"),
+            }
+
+    # Legacy engine: the deployment pair is the one this dataset will embed
+    # with — refuse now if it cannot embed at all.
     _decide_embedding_pair_or_422(None, v2=False)
 
     try:
@@ -5888,45 +5975,7 @@ async def create_live_url_dataset(
         # ingests via the diff engine; finalize flips status to complete,
         # after which the watcher ticks it (each tick enqueues a sync job).
         if (ds.settings or {}).get("engine") == "v2":
-            from shared.database.v2.models import Source as V2Source
-            from shared.ingest import ensure_primary_space
-            from shared.jobs import enqueue as enqueue_job
-
-            ds.status = "processing"
-            session.commit()
-            try:
-                ensure_primary_space(session, ds.id, ds.settings or {})
-                from shared.live_sources import v2_source_config
-
-                session.add(
-                    V2Source(
-                        dataset_id=ds.id,
-                        adapter_type=ds.source_type,
-                        config=v2_source_config(ds.source_type),
-                    )
-                )
-                session.commit()
-                enqueue_job(
-                    session,
-                    "source_sync",
-                    dataset_id=ds.id,
-                    payload={"dataset_id": ds.id},
-                    key_inputs={"dataset_id": ds.id, "kind": "source_sync"},
-                    force=True,
-                )
-            except Exception:
-                # The dataset row is already committed — don't leave a ghost
-                # stuck on 'processing' that no worker will ever advance.
-                session.rollback()
-                try:
-                    ds.status = "error"
-                    session.commit()
-                except Exception:
-                    logger.exception(
-                        f"create_live_url_dataset: could not mark dataset "
-                        f"{ds.id} as error after failed v2 setup"
-                    )
-                raise
+            _start_v2_live_source(session, ds)
 
         response = {
             "status": "success",

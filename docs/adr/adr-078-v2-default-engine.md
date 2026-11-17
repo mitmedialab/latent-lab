@@ -460,8 +460,15 @@ tests in `tests/test_v2_viewer_parity.py`:
   prefix (`steps._embed_texts`) and its images are embedded by the
   parser's `/embed-image-batch` (lane `paired`), a soft per-image miss
   when the parser is down. Unmarked Nomic spaces are untouched.
+- **Phase V — the folder doors follow the default (done; ADR-081 phase
+  4).** `DOOR_V2_SUPPORT["live-folder"]` and
+  `LIVE_SOURCE_V2_SUPPORT["folder"]` are `V2_DEFAULT`: `POST
+  /create-live-dataset` and the live-URL door's `folder` source create the
+  same v2 folder source; a folder outside the folder-source allowlist
+  stays on the legacy watcher. This is the first change to a door level
+  since phase P. The multipart `/upload/folder` door stays `V2_NONE`.
 - **Still legacy-only** — the author lane; text-preview tiles; the Mirror enrichment stages as v2 job
-  kinds; the multipart folder and local live-folder doors; the Ollama-served
-  Nomic vision model as a paired backend. `DOOR_V2_SUPPORT` levels are
+  kinds; the multipart folder door; the Ollama-served
+  Nomic vision model as a paired backend. `DOOR_V2_SUPPORT` levels were
   unchanged by phases A–U.
 

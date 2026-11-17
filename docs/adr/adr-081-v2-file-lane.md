@@ -1,6 +1,6 @@
 # ADR-081: The v2 file lane (documents and per-file metadata for folder sources)
 
-**Status:** Accepted (phases 1–3 and the paired lane landed; phase 4 planned)
+**Status:** Accepted (phases 1–4 and the paired lane landed)
 **Date:** 2026-11-17
 **Builds on:** ADR-069 (the v2 ingest DAG), ADR-070 (the live bridge),
 ADR-071 (the v2 `folder` source), ADR-074 (branded deployments: filescape),
@@ -182,14 +182,40 @@ carries prefixed vectors but no marker, so its v2 queries are embedded
 without the prefix — that predates this change and is not fixed here. The
 Ollama-served vision model is not a paired backend yet (only the parser).
 
-### Later phases
+### Phase 4 (landed): the default
 
-### Later phases
+1. **The `folder` source follows the deployment default**
+   (`LIVE_SOURCE_V2_SUPPORT["folder"] = V2_DEFAULT`): `POST
+   /create-live-url-dataset` with `source_type="folder"` creates a v2
+   dataset without an explicit `settings.engine`. git and gdrive sources
+   stay explicit-only (no author lane).
+2. **`POST /create-live-dataset` follows it too**
+   (`DOOR_V2_SUPPORT["live-folder"] = V2_DEFAULT`). On v2 the door creates
+   the same dataset as (1) — `source_type="folder"`, manifest sync every
+   60 s through `source_sync` instead of the legacy watchdog watcher. The
+   picker's root and the folder-source allowlist are separate deployment
+   decisions, so a folder the allowlist refuses (a Docker mount path it
+   does not name, a free-navigation pick elsewhere on the machine) stays
+   on the legacy watcher, with the reason logged; this door never answers
+   403 for it.
+3. **The multipart `/upload/folder` door stays on legacy** (`V2_NONE`).
+   Its files live in object storage; the file lane reads a server-local
+   tree, and materialising uploads to disk for a one-shot dataset buys
+   nothing the legacy lane does not already do. Revisit if the legacy
+   pipeline is retired.
+4. **RTF** is converted with striprtf, as on legacy (it was delivered as
+   raw markup).
 
-- **Phase 4 — the default.** Flip the `folder` row to `V2_DEFAULT`, route
-  `POST /create-live-dataset` through the v2 folder source, and decide the
-  multipart `/upload/folder` door (object-storage refs through the same
-  lane).
+The way back is the existing knob: `LATENTLAB_DEFAULT_ENGINE=legacy` (or
+the admin AI Setting, or a user's `engine=legacy` pin) keeps both folder
+doors on the 12-step pipeline. Existing datasets keep their engine.
+
+What a platform deployment gives up on these two doors relative to legacy:
+text-preview tiles, tiles for Office documents, parser-extracted images
+from inside documents, layout-aware parsing of PDFs that have a text
+layer, and — where no image lane exists — image files (skipped, counted).
+This phase landed before the lanes had been run in a packaged desktop
+build or against a live parser service; the tests stub those.
 
 ## Consequences
 
@@ -216,5 +242,6 @@ test_folder_door_documents_metadata_and_full_reread` and
 Postgres), the paired-lane cases in `tests/test_media_lane.py` and
 `tests/test_redesign_p2_doors.py`, the local-file cases in
 `tests/test_thumbnails_v2_job.py`,
-the folder-source cases in `tests/test_default_engine.py` and
-`tests/test_default_engine_doors.py`.
+the folder-source and live-folder cases in `tests/test_default_engine.py`
+and `tests/test_default_engine_doors.py`,
+`tests/test_v2_viewer_parity.py::test_live_folder_door_creates_a_v2_folder_source_and_enqueues_its_sync`.

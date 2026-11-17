@@ -19,7 +19,7 @@ deployment default moves a door to v2 only when that door ingests on v2
 everything it ingests on legacy; a door whose v2 lane would silently drop
 content (live URL sources: binaries, frontmatter dates, author chunks)
 goes to v2 only on an explicit ask; a door with no v2 lane at all
-(folder uploads, local live folders, the Algorithmic Mirror merge) stays
+(multipart folder uploads, the Algorithmic Mirror merge) stays
 on legacy and refuses an explicit ask with an actionable error instead of
 creating a row no engine will ever advance.
 
@@ -90,14 +90,13 @@ DOOR_V2_SUPPORT: dict = {
     ),
     UPLOAD_FOLDER: (
         V2_NONE,
-        "folder uploads have no v2 lane (the binary/parser lane has not "
-        "landed); files are parsed by the legacy processing server",
+        "folder uploads have no v2 lane: the files land in object storage, "
+        "and the v2 file lane reads a server-local tree; they are parsed by "
+        "the legacy processing server",
     ),
-    UPLOAD_LIVE_FOLDER: (
-        V2_NONE,
-        "local live folders are watched by the legacy processing server; "
-        "use a live URL dataset with source_type='folder' for the v2 lane",
-    ),
+    # The door itself falls back to the legacy watcher for a folder outside
+    # the folder-source allowlist (see ``create_live_dataset``).
+    UPLOAD_LIVE_FOLDER: (V2_DEFAULT, None),
     UPLOAD_MIRROR: (
         V2_NONE,
         "the Algorithmic Mirror enrichment and harmonisation stages run "
@@ -109,16 +108,12 @@ DOOR_V2_SUPPORT: dict = {
 #: Live source types whose v2 lane differs from the live-URL door's row
 #: above: source_type → (level, reason). ``POST /create-live-url-dataset``
 #: serves several adapters, and the local ``folder`` source is the one the
-#: filescape desktop app creates every landscape through (it asks for v2
-#: explicitly). Its row is the place to flip once the lane has run in a
-#: packaged build (ADR-081 phase 4).
+#: filescape desktop app creates every landscape through (it also asks for
+#: v2 explicitly). ADR-081 phase 4 moved it to the default.
 LIVE_SOURCE_V2_SUPPORT: dict = {
-    "folder": (
-        V2_EXPLICIT,
-        "the v2 folder sync embeds images only where the embedding space has "
-        "an image lane, reads scanned PDFs and legacy Office files only where "
-        "the parser service runs, and draws no text-preview tiles",
-    ),
+    # At parity since ADR-081: documents, the parser lane, images (where
+    # the embedding space has an image lane), per-file metadata, tiles.
+    "folder": (V2_DEFAULT, None),
 }
 
 

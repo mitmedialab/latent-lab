@@ -551,3 +551,24 @@ def test_local_source_file_accepts_only_files_under_a_source_root(tmp_path, monk
     assert local_source_file("https://example.com/a.png")[0] is None
     assert local_source_file(f"file://{tmp_path}/allowed/missing.png") == (None, "no such file")
     assert set(FILE_SOURCE_TYPES) == {"folder", "git", "gdrive"}
+
+
+# ── phase 4: RTF (the last text format the legacy lane converted) ────
+
+def test_rtf_is_delivered_as_prose_not_markup(ingest_v2, tmp_path):
+    pytest.importorskip("striprtf")
+    path = tmp_path / "letter.rtf"
+    path.write_text(r"{\rtf1\ansi{\fonttbl{\f0 Helvetica;}}\f0\fs24 Dear reader, \b bold\b0  words.}")
+    d = ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path))
+    assert "Dear reader" in d.text and "bold" in d.text
+    assert "\\rtf1" not in d.text and "fonttbl" not in d.text
+    assert d.metadata["parser"] == "rtf" and d.metadata["group"] == "application/rtf"
+
+
+def test_rtf_that_cannot_be_converted_is_skipped_with_a_reason(ingest_v2, tmp_path, monkeypatch):
+    monkeypatch.setattr(ingest_v2, "_rtf_to_text", lambda raw: None)
+    path = tmp_path / "letter.rtf"
+    path.write_text(r"{\rtf1 hello}")
+    skipped = {}
+    assert ingest_v2._materialize_delivery(_Adapter(tmp_path), str(path), skipped=skipped) is None
+    assert skipped == {ingest_v2.SKIP_NO_TEXT: 1}
