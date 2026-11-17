@@ -1,6 +1,6 @@
 # ADR-081: The v2 file lane (documents and per-file metadata for folder sources)
 
-**Status:** Accepted (phases 1–3 landed; phase 4 planned)
+**Status:** Accepted (phases 1–3 and the paired lane landed; phase 4 planned)
 **Date:** 2026-11-17
 **Builds on:** ADR-069 (the v2 ingest DAG), ADR-070 (the live bridge),
 ADR-071 (the v2 `folder` source), ADR-074 (branded deployments: filescape),
@@ -130,12 +130,9 @@ layer (they keep the fast lane), and parser-extracted images.
    the frozen space (joint, native or caption). Without a lane every image
    would be an item with no point on the map; they are skipped and counted
    with the reason instead, and Reprocess delivers them once a lane
-   exists. **With the desktop app's default models (a text-only local
-   embedding model and a chat model that cannot see images) there is no
-   lane, so image files stay skipped** until the user configures a
-   provider that embeds images or a vision-capable chat model — or until
-   the local text + vision pair becomes a joint lane (ADR-078 "Still
-   legacy-only").
+   exists. With the desktop app's default models (a text-only local
+   embedding model and a chat model that cannot see images) that lane is
+   the paired lane below.
 4. **Tiles.** `thumbnails_v2` renders a tile from the local file for a
    file source's image items and for PDFs whose link is the local file
    (first page, `render_pdf_page`) — the `folder` source; a git / Drive
@@ -147,13 +144,52 @@ layer (they keep the fast lane), and parser-extracted images.
 Not in phase 3: text-preview tiles (the legacy step 9 draws them), tiles
 for Office documents, and local images in the top-down labeller's samples.
 
+### The paired lane (landed): Nomic text + Nomic vision
+
+The desktop default embeds text with `nomic-embed-text` and the legacy
+engine embeds images with `nomic-embed-vision` (the parser service's
+`/embed-image-batch`, `PARSER_VISION_EMBEDS=true`). The two encoders share
+one 768-dim space only when every text carries the `search_query: `
+prefix; the legacy engine always adds it, v2 did not.
+
+1. **The pairing is a property of the space, decided while nothing is
+   embedded.** A Nomic text space declared where the paired vision backend
+   runs (`OCR_PARSING=true` and `PARSER_VISION_EMBEDS=true`) records
+   `embedding_space.task_type = "search_query"`
+   (`media.paired_text_task_for`, stamped by `ensure_primary_space`; a
+   never-embedded space is re-stamped on `heal_unfrozen`, because the door
+   that created the row may run without the parser's environment and the
+   worker that embeds has it). A space with vectors is never re-declared.
+2. **Every text of a paired space is prefixed** in `steps._embed_texts`,
+   the one text seam — chunks, captions, search queries, semantic axes,
+   concept descriptions, topic names.
+3. **Images go to the parser's vision embedder**
+   (`media.embed_images_paired`, lane `"paired"` in
+   `space_capabilities`), 8 per request. The parser is a local, optional
+   process, so its failure is a per-image soft miss — never a failed job —
+   and Reprocess retries the vector-less images.
+4. **A Nomic space without the marker never gets the lane**: every v2
+   Nomic dataset created before this change holds unprefixed text vectors,
+   and image vectors must not be mixed into it. Its image files stay
+   skipped (or captioned, with a vision-capable chat model). A new
+   landscape of the same folder is paired.
+5. A comparative overlay between two v2 datasets now also requires the
+   same text task: a paired and an unpaired Nomic dataset are not the same
+   space.
+
+Known gaps: a dataset migrated from the legacy engine (`make migrate-v2`)
+carries prefixed vectors but no marker, so its v2 queries are embedded
+without the prefix — that predates this change and is not fixed here. The
+Ollama-served vision model is not a paired backend yet (only the parser).
+
+### Later phases
+
 ### Later phases
 
 - **Phase 4 — the default.** Flip the `folder` row to `V2_DEFAULT`, route
   `POST /create-live-dataset` through the v2 folder source, and decide the
   multipart `/upload/folder` door (object-storage refs through the same
-  lane). Before the flip: the local text + vision joint lane, so the
-  desktop defaults place images.
+  lane).
 
 ## Consequences
 
@@ -177,6 +213,8 @@ reasons, raw deliveries, the parser backend), `tests/test_redesign_p2_doors.py::
 test_folder_door_documents_metadata_and_full_reread` and
 `::test_folder_door_parser_lane_soft_failure_and_recovery` and
 `::test_folder_door_image_files_embed_and_get_tile_sources` (pgvector
-Postgres), the local-file cases in `tests/test_thumbnails_v2_job.py`,
+Postgres), the paired-lane cases in `tests/test_media_lane.py` and
+`tests/test_redesign_p2_doors.py`, the local-file cases in
+`tests/test_thumbnails_v2_job.py`,
 the folder-source cases in `tests/test_default_engine.py` and
 `tests/test_default_engine_doors.py`.

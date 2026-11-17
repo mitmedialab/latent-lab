@@ -110,15 +110,14 @@ DOOR_V2_SUPPORT: dict = {
 #: above: source_type → (level, reason). ``POST /create-live-url-dataset``
 #: serves several adapters, and the local ``folder`` source is the one the
 #: filescape desktop app creates every landscape through (it asks for v2
-#: explicitly). Its row is the place to flip when the remaining gap — a
-#: joint lane for the local text + vision pair — closes.
+#: explicitly). Its row is the place to flip once the lane has run in a
+#: packaged build (ADR-081 phase 4).
 LIVE_SOURCE_V2_SUPPORT: dict = {
     "folder": (
         V2_EXPLICIT,
-        "the v2 folder sync skips images unless the embedding space has an "
-        "image lane (the local text + vision pair is not one yet) and reads "
-        "scanned PDFs and legacy Office files only where the parser service "
-        "runs",
+        "the v2 folder sync embeds images only where the embedding space has "
+        "an image lane, reads scanned PDFs and legacy Office files only where "
+        "the parser service runs, and draws no text-preview tiles",
     ),
 }
 

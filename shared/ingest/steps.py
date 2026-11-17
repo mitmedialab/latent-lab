@@ -349,6 +349,14 @@ def _embed_texts(space: EmbeddingSpace, texts: List[str]) -> List[List[float]]:
         return joint_text_vectors(space, {"vision_provider": spec.vision_provider}, texts)
 
     from shared.ai_client.factory import create_embedding_client
+    from shared.ingest.media import paired_text_prefix
+
+    # A space paired with the Nomic vision encoder (ADR-081): every text —
+    # chunks, captions, search queries — carries the alignment prefix, or
+    # text and images would not share the space.
+    prefix = paired_text_prefix(space)
+    if prefix:
+        texts = [f"{prefix}{t}" for t in texts]
 
     client = create_embedding_client(space.provider)
     vectors = client.embedding(input=texts, model=space.model)
@@ -557,7 +565,7 @@ def embed_item_chunks(session: Session, payload: dict) -> dict:
             logger.debug(f"item {item.id}: include_images=false; {len(image_chunks)} image chunk(s) skipped")
         else:
             resolved = _space_capabilities(space, settings)
-            if resolved.get("images") in ("native", "joint", "caption"):
+            if resolved.get("images") in ("native", "joint", "paired", "caption"):
                 caps = resolved
             else:
                 logger.debug(f"item {item.id}: {resolved.get('reason')}")
@@ -720,7 +728,21 @@ def _embed_image_chunks(
             }
         return len(captioned)
 
-    vectors = _embed_images(space, caps, images)
+    if caps["images"] == "paired":
+        # The paired vision encoder lives in the parser service — a local,
+        # optional process (it may be down, or running without its vision
+        # model). Its failure is a per-image soft miss like a failed
+        # caption, never a failed job: the text items of the dataset must
+        # not go to 'error' with it. /reprocess retries the vector-less
+        # image items.
+        try:
+            vectors = _embed_images(space, caps, images)
+        except Exception as exc:  # noqa: BLE001 — see above
+            for chunk, _ in fetched:
+                _miss(chunk, f"paired vision embedder failed ({type(exc).__name__}: {exc})")
+            return 0
+    else:
+        vectors = _embed_images(space, caps, images)
     if len(vectors) != len(fetched):
         raise RuntimeError(f"image embedder returned {len(vectors)} vectors for {len(fetched)} images")
     for (chunk, _), vector in zip(fetched, vectors):

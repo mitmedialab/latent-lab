@@ -670,6 +670,168 @@ def test_folder_door_image_files_embed_and_get_tile_sources(
 
 
 @needs_pg
+def test_paired_space_declaration_is_decided_only_while_nothing_is_embedded(
+    engine, S, monkeypatch
+):
+    """The paired-lane marker (ADR-081): a Nomic text space declared where
+    the Nomic vision backend runs records ``task_type='search_query'``. A
+    never-embedded space is re-declared when the worker's environment
+    differs from the door's; a frozen space is never touched."""
+    import sqlalchemy as sa
+
+    from shared.ingest import ensure_primary_space
+
+    settings = {"embedding_provider": "ollama", "embedding_model": "nomic-embed-text"}
+
+    def _new_dataset():
+        with engine.begin() as conn:
+            return conn.execute(
+                sa.text("INSERT INTO dataset DEFAULT VALUES RETURNING id")
+            ).scalar_one()
+
+    # The door's process has no parser environment: declared plain.
+    monkeypatch.delenv("OCR_PARSING", raising=False)
+    monkeypatch.delenv("PARSER_VISION_EMBEDS", raising=False)
+    ds = _new_dataset()
+    with S() as s:
+        space = ensure_primary_space(s, ds, settings)
+        assert space.task_type is None and space.modality_coverage == ["text"]
+
+    # The worker's process has it, and nothing is embedded yet: re-declared.
+    monkeypatch.setenv("OCR_PARSING", "true")
+    monkeypatch.setenv("PARSER_VISION_EMBEDS", "true")
+    with S() as s:
+        space = ensure_primary_space(s, ds, settings)  # no heal: untouched
+        assert space.task_type is None
+        space = ensure_primary_space(s, ds, settings, heal_unfrozen=True)
+        assert space.task_type == "search_query"
+        assert space.modality_coverage == ["text", "image"]
+        # Frozen with vectors: the declaration is final, whatever the env.
+        space.dims = 768
+        s.commit()
+    monkeypatch.setenv("PARSER_VISION_EMBEDS", "false")
+    with S() as s:
+        space = ensure_primary_space(s, ds, settings, heal_unfrozen=True)
+        assert space.task_type == "search_query" and space.dims == 768
+
+    # A new dataset where the backend runs is paired from the start; a
+    # frozen plain Nomic space stays plain when the backend appears later.
+    monkeypatch.setenv("PARSER_VISION_EMBEDS", "true")
+    ds2 = _new_dataset()
+    with S() as s:
+        assert ensure_primary_space(s, ds2, settings).task_type == "search_query"
+        other = ensure_primary_space(
+            s, _new_dataset(),
+            {"embedding_provider": "openai", "embedding_model": "text-embedding-3-small"},
+        )
+        assert other.task_type is None
+    monkeypatch.setenv("PARSER_VISION_EMBEDS", "false")
+    ds3 = _new_dataset()
+    with S() as s:
+        plain = ensure_primary_space(s, ds3, settings)
+        plain.dims = 768
+        s.commit()
+    monkeypatch.setenv("PARSER_VISION_EMBEDS", "true")
+    with S() as s:
+        assert ensure_primary_space(s, ds3, settings, heal_unfrozen=True).task_type is None
+
+
+@needs_pg
+def test_folder_door_paired_lane_places_images_and_survives_a_parser_outage(
+    engine, S, tmp_path, monkeypatch, fake_embedder
+):
+    """The desktop default (Nomic text + the parser's Nomic vision
+    embedder) end to end on the folder source: image files are delivered,
+    embedded by the paired backend from the local file and placed; a parser
+    outage is a per-image soft miss that never errors the dataset and that
+    the full re-read heals."""
+    from shared.database.v2.models import EmbeddingSpace, Item, ItemEmbedding, Job
+    from shared.ingest import drain_queue_sync, media
+
+    root = tmp_path / "album"
+    root.mkdir()
+    (root / "a.md").write_text("notes about a harbour town")
+    one = b"\x89PNG\r\n\x1a\n" + b"\x01" * 30
+    (root / "one.png").write_bytes(one)
+    monkeypatch.setenv("LATENTLAB_LOCAL_FOLDER_ROOTS", str(tmp_path))
+    monkeypatch.setenv("LIVE_SOURCES_PATH", str(tmp_path / "state6"))
+    monkeypatch.setenv("OCR_PARSING", "true")
+    monkeypatch.setenv("PARSER_VISION_EMBEDS", "true")
+
+    world = _mk_world(engine, S, "folder", root, monkeypatch)
+    world["dataset"].status = "processing"
+    world["dataset"].settings = {"include_images": True}
+    with S() as s:
+        space = s.get(EmbeddingSpace, world["space_id"])
+        space.provider, space.model = "ollama", "nomic-embed-text"
+        space.task_type = media.PAIRED_TEXT_TASK
+        s.commit()
+
+    import ingest_v2
+
+    monkeypatch.setattr(ingest_v2, "_parser_enabled", lambda: False)  # no .doc here anyway
+    backend = {"up": True, "seen": []}
+
+    def _post(images):
+        if not backend["up"]:
+            raise ConnectionError("parser service unreachable")
+        backend["seen"].extend(data for data, _ in images)
+        return [[float(len(data)), 2.0, 1.0] for data, _ in images]
+
+    monkeypatch.setattr(media, "_post_parser_vision_batch", _post)
+
+    def _adapter():
+        from live_sources.folder_adapter import FolderSourceAdapter
+
+        return FolderSourceAdapter(
+            dataset_id=world["dataset_id"],
+            source_url=str(root),
+            is_processable=lambda p: p.endswith((".md", ".png")),
+        )
+
+    def _vectors():
+        with S() as s:
+            rows = (
+                s.query(Item.native_id, ItemEmbedding.vector)
+                .outerjoin(ItemEmbedding, ItemEmbedding.item_id == Item.id)
+                .filter(Item.dataset_id == world["dataset_id"], Item.lifecycle == "active")
+                .all()
+            )
+            failed = (
+                s.query(Job)
+                .filter(Job.dataset_id == world["dataset_id"], Job.state == "failed")
+                .count()
+            )
+            return {n: (None if v is None else [float(x) for x in v]) for n, v in rows}, failed
+
+    result = _sync(S, world, _adapter())
+    assert result["created"] == 2 and result["skipped_files"] == {}
+    vectors, failed = _vectors()
+    assert failed == 0
+    assert vectors["one.png"] == [float(len(one)), 2.0, 1.0]   # the vision vector
+    assert vectors["a.md"] is not None
+    assert backend["seen"] == [one]                             # the real local read
+
+    # The parser goes down; a new image arrives.
+    backend["up"] = False
+    two = b"\x89PNG\r\n\x1a\n" + b"\x02" * 50
+    (root / "two.png").write_bytes(two)
+    result = _sync(S, world, _adapter())
+    assert result["created"] == 1
+    vectors, failed = _vectors()
+    assert failed == 0 and vectors["two.png"] is None and vectors["one.png"] is not None
+
+    # Back up: the full re-read heals the vector-less image only.
+    backend["up"] = True
+    with S() as s:
+        ingest_v2.sync_dataset_to_v2(s, world["dataset"], adapter=_adapter(), full_state=True)
+    drain_queue_sync(S)
+    vectors, failed = _vectors()
+    assert failed == 0 and vectors["two.png"] == [float(len(two)), 2.0, 1.0]
+    assert backend["seen"] == [one, two]
+
+
+@needs_pg
 def test_folder_cleanup_never_touches_the_watched_tree(
     engine, S, tmp_path, monkeypatch
 ):

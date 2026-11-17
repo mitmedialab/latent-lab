@@ -223,7 +223,9 @@ behavior:
   `fetch_media(ref)` (http(s) with `IMAGE_FETCH_TIMEOUT` 30 s /
   `IMAGE_FETCH_MAX_BYTES` 20 MB, `data:` URLs, `storage://<key>`; local
   paths only with `allow_local`; never raises) and
-  `space_capabilities(space, settings)` → lane `joint` (registry entry
+  `space_capabilities(space, settings)` → lane `paired` (a Nomic text
+  space marked for the parser's Nomic vision embedder — ADR-081, see the
+  file lane below) | `joint` (registry entry
   with a `vision_provider`: CLIP / SigLIP2 — BOTH text and images go
   through `shared/vision_client`, `steps._embed_texts` included, with the
   Nomic prefix) | `native` (Cohere / Gemini
@@ -294,10 +296,24 @@ behavior:
   path passes `local_source_file` (folder allowlist / `GIT_REPOS_PATH`) —
   any other source's `file://` ref stays refused, and the parse step's raw
   read has the same guard. `_image_policy` delivers image files only when
-  `include_images` is on AND the frozen space has an image lane; with the
-  desktop defaults (text-only local embedding model, non-vision chat
-  model) there is none, so images are skipped with
-  `SKIP_IMAGE_NO_LANE` until a lane exists (then Reprocess). `thumbnails_v2`
+  `include_images` is on AND the frozen space has an image lane, else they
+  are skipped with `SKIP_IMAGE_NO_LANE` (Reprocess once a lane exists).
+  **The paired lane** is that lane on the desktop defaults: a Nomic text
+  space declared where the parser's Nomic vision embedder runs
+  (`media.paired_vision_backend`: `OCR_PARSING` and `PARSER_VISION_EMBEDS`
+  both true) is stamped `embedding_space.task_type="search_query"` by
+  `ensure_primary_space` (re-stamped on `heal_unfrozen` while `dims == 0`
+  — the door may lack the parser env, the worker has it; never once
+  vectors exist). `steps._embed_texts` prefixes EVERY text of such a
+  space with `search_query: ` (queries, captions, axes included — the two
+  encoders share a space only then), `space_capabilities` answers
+  `images="paired"`, and `media.embed_images_paired` posts images to the
+  parser's `/embed-image-batch` (seam `_post_parser_vision_batch`); a
+  failure there is a per-image soft miss in `_embed_image_chunks`, never a
+  failed job. A Nomic space WITHOUT the marker (every one frozen before
+  this lane) holds unprefixed vectors and never gets the lane.
+  `serving_v2.overlay_rows` refuses a v2 overlay whose text task differs
+  from the base's. `thumbnails_v2`
   adds `_local_tile_items` (file sources only: image chunks with a
   `file://` ref, PDFs whose `link` is `file://` — i.e. the `folder`
   source) rendered by the toolkit's
@@ -312,7 +328,8 @@ behavior:
   `folder` source has its own row, `engine_routing.LIVE_SOURCE_V2_SUPPORT`
   (`V2_EXPLICIT`; `decide_engine(..., source_type=)`), the switch for
   phase 4 (the default). Tests: `tests/test_v2_file_lane.py`, the folder cases in
-  `tests/test_redesign_p2_doors.py`, the local-file cases in
+  `tests/test_redesign_p2_doors.py`, the paired-lane cases in
+  `tests/test_media_lane.py`, the local-file cases in
   `tests/test_thumbnails_v2_job.py`, `tests/test_default_engine.py`,
   `tests/test_default_engine_doors.py`.
 - **Live bridge + serving (ADR-070)**: v2 live git datasets sync via

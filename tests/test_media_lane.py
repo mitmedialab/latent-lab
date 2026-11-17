@@ -528,3 +528,140 @@ def test_labeller_caps_the_images_it_sends(monkeypatch):
     many = [{"title": f"{i}.png", "text": None, "image": f"https://img.example/{i}.png"} for i in range(10)]
     td._llm_label_cluster(many)
     assert len(sent[0][0]["content"]) - 1 == td.MAX_LABEL_IMAGES
+
+
+# ── the paired lane: Nomic text + Nomic vision (ADR-081) ─────────────
+
+class _PairedSpace(_Space):
+    def __init__(self, task_type="search_query", provider="ollama", model="nomic-embed-text", **kw):
+        super().__init__(provider, model, **kw)
+        self.task_type = task_type
+
+
+@pytest.fixture()
+def paired_env(monkeypatch):
+    monkeypatch.setenv("OCR_PARSING", "true")
+    monkeypatch.setenv("PARSER_VISION_EMBEDS", "true")
+    monkeypatch.setattr(mods.media, "provider_embeds_images", lambda provider: False)
+    monkeypatch.setattr(mods.vision_chat, "resolve_vision_chat", lambda settings=None: None)
+
+
+def test_paired_backend_needs_the_parser_and_its_vision_embedder(monkeypatch):
+    media = mods.media
+    for parsing, vision, expected in (
+        ("true", "true", "parser"), ("true", "false", None),
+        ("false", "true", None), ("", "", None),
+    ):
+        monkeypatch.setenv("OCR_PARSING", parsing)
+        monkeypatch.setenv("PARSER_VISION_EMBEDS", vision)
+        assert media.paired_vision_backend() == expected
+    monkeypatch.setenv("OCR_PARSING", "true")
+    monkeypatch.setenv("PARSER_VISION_EMBEDS", "true")
+    # Only a Nomic text model is declared paired, and only where the backend runs.
+    assert media.paired_text_task_for("nomic-embed-text") == "search_query"
+    assert media.paired_text_task_for("nomic-ai/nomic-embed-text-v1.5") == "search_query"
+    assert media.paired_text_task_for("text-embedding-3-small") is None
+    monkeypatch.setenv("PARSER_VISION_EMBEDS", "false")
+    assert media.paired_text_task_for("nomic-embed-text") is None
+
+
+def test_a_paired_space_has_the_paired_lane(paired_env):
+    media = mods.media
+    caps = media.space_capabilities(_PairedSpace(), {})
+    assert caps["images"] == "paired" and caps["vision_backend"] == "parser"
+    assert media.modality_coverage_for(_PairedSpace()) == ["text", "image"]
+
+
+def test_a_nomic_space_without_the_marker_never_gets_the_paired_lane(paired_env):
+    """Every Nomic space frozen before this lane: its texts were embedded
+    without the alignment prefix, so image vectors must not join it."""
+    media = mods.media
+    for space in (_PairedSpace(task_type=None), _Space("ollama", "nomic-embed-text")):
+        caps = media.space_capabilities(space, {})
+        assert caps["images"] == "none"
+        assert media.paired_text_prefix(space) == ""
+        assert not media.is_paired_space(space)
+
+
+def test_a_paired_space_without_the_backend_falls_back_to_captions_or_none(paired_env, monkeypatch):
+    media = mods.media
+    monkeypatch.setenv("PARSER_VISION_EMBEDS", "false")
+    assert media.space_capabilities(_PairedSpace(), {})["images"] == "none"
+    monkeypatch.setattr(mods.vision_chat, "resolve_vision_chat", lambda settings=None: ("ollama", "llava"))
+    caps = media.space_capabilities(_PairedSpace(), {})
+    assert caps["images"] == "caption"  # captions are prefixed text: same space
+
+
+def test_every_text_of_a_paired_space_carries_the_alignment_prefix(monkeypatch):
+    steps = mods.steps
+    seen = []
+
+    class _Client:
+        def embedding(self, input, model):
+            seen.append((list(input), model))
+            return [[1.0, 2.0] for _ in input]
+
+    import shared.ai_client.factory as factory
+
+    monkeypatch.setattr(factory, "create_embedding_client", lambda provider: _Client())
+    steps._embed_texts(_PairedSpace(), ["a chunk", "a search query"])
+    assert seen == [(["search_query: a chunk", "search_query: a search query"], "nomic-embed-text")]
+    # An unmarked Nomic space keeps embedding exactly what it always did.
+    seen.clear()
+    steps._embed_texts(_PairedSpace(task_type=None), ["a chunk"])
+    assert seen == [(["a chunk"], "nomic-embed-text")]
+
+
+def test_paired_images_go_to_the_parser_embedder_in_batches(monkeypatch):
+    media = mods.media
+    calls = []
+
+    def _post(images):
+        calls.append(len(images))
+        return [[float(len(data)), 1.0] for data, _ in images]
+
+    monkeypatch.setattr(media, "_post_parser_vision_batch", _post)
+    images = [(bytes(i + 1), "image/png") for i in range(media.PAIRED_VISION_BATCH + 3)]
+    out = media.embed_images(_PairedSpace(), {"images": "paired", "vision_backend": "parser"}, images)
+    assert calls == [media.PAIRED_VISION_BATCH, 3]
+    assert out == [[float(i + 1), 1.0] for i in range(len(images))]
+
+    # A missing vector, or no backend, raises (the step turns it into a soft miss).
+    monkeypatch.setattr(media, "_post_parser_vision_batch", lambda images: [None for _ in images])
+    with pytest.raises(RuntimeError, match="0 vector"):
+        media.embed_images(_PairedSpace(), {"images": "paired", "vision_backend": "parser"}, images[:2])
+    with pytest.raises(RuntimeError, match="no paired vision backend"):
+        media.embed_images(_PairedSpace(), {"images": "paired", "vision_backend": None}, images[:1])
+
+
+def test_the_parser_vision_call_posts_files_and_reads_the_embeddings(monkeypatch):
+    media = mods.media
+    posted = {}
+
+    class _Response:
+        def __init__(self, body):
+            self._body = body
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self._body
+
+    def _post(url, files=None, timeout=None):
+        posted.update(url=url, names=[f[1][0] for f in files], blobs=[f[1][1] for f in files], timeout=timeout)
+        return _Response(posted["body"])
+
+    import requests
+
+    monkeypatch.setattr(requests, "post", _post)
+    monkeypatch.setenv("OCR_PARSER_URL", "http://localhost:8085/")
+    posted["body"] = {"success": True, "embeddings": [[0.1, 0.2], [0.3, 0.4]]}
+    out = media._post_parser_vision_batch([(b"one", "image/png"), (b"two", "image/jpeg")])
+    assert out == [[0.1, 0.2], [0.3, 0.4]]
+    assert posted["url"] == "http://localhost:8085/embed-image-batch"
+    assert posted["blobs"] == [b"one", b"two"] and posted["timeout"] == media.DEFAULT_PAIRED_VISION_TIMEOUT
+
+    posted["body"] = {"success": False, "error": "Vision embedding model not available"}
+    with pytest.raises(RuntimeError, match="not available"):
+        media._post_parser_vision_batch([(b"one", "image/png")])

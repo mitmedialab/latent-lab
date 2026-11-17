@@ -454,8 +454,14 @@ tests in `tests/test_v2_viewer_parity.py`:
   space has an image lane; `thumbnails_v2` renders tiles from local images
   and from PDFs whose link is the local file. `file://` refs are opened
   only for file-source items, under an allowed source root.
+- **Phase U — the paired Nomic text + vision lane (done; ADR-081).** A
+  Nomic text space declared where the parser's Nomic vision embedder runs
+  is marked `task_type="search_query"`: its texts carry the alignment
+  prefix (`steps._embed_texts`) and its images are embedded by the
+  parser's `/embed-image-batch` (lane `paired`), a soft per-image miss
+  when the parser is down. Unmarked Nomic spaces are untouched.
 - **Still legacy-only** — the author lane; text-preview tiles; the Mirror enrichment stages as v2 job
-  kinds; the multipart folder and local live-folder doors; the Nomic text
-  + Nomic vision pair as a joint lane. `DOOR_V2_SUPPORT` levels are
-  unchanged by phases A–T.
+  kinds; the multipart folder and local live-folder doors; the Ollama-served
+  Nomic vision model as a paired backend. `DOOR_V2_SUPPORT` levels are
+  unchanged by phases A–U.
 

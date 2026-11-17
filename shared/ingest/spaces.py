@@ -124,8 +124,32 @@ def _heal_unfrozen_space(
         space.provider = provider
         space.model = model
         space.signature = None
+        space.task_type = _text_task_for(model)
         space.modality_coverage = _coverage_for(space, dataset_settings)
         session.commit()
+        return
+    # Same pair, still nothing embedded: the text task may be declared now
+    # (the door that created the row can run without the vision backend's
+    # environment; the worker that embeds has it).
+    task = _text_task_for(space.model)
+    if task != (space.task_type or None):
+        space.task_type = task
+        space.modality_coverage = _coverage_for(space, dataset_settings)
+        session.commit()
+
+
+def _text_task_for(model: Optional[str]) -> Optional[str]:
+    """The text task a never-embedded space of ``model`` is declared with
+    (the paired-lane marker for a Nomic text model where the paired vision
+    backend runs — ``shared.ingest.media.paired_text_task_for``). Decided
+    only while nothing is embedded: afterwards the vectors are the truth."""
+    from shared.ingest.media import paired_text_task_for
+
+    try:
+        return paired_text_task_for(model)
+    except Exception as exc:  # noqa: BLE001 — never block a declaration
+        logger.debug(f"text task probe failed for {model!r}: {exc}")
+        return None
 
 
 def _coverage_for(space: EmbeddingSpace, dataset_settings: Optional[dict]) -> list:
@@ -189,6 +213,10 @@ def ensure_primary_space(
         modality_coverage=["text"],
         is_primary=True,
         signature_provenance="declared",
+        # Paired-lane marker (ADR-081): a Nomic text space declared where
+        # the Nomic vision backend runs embeds every text with the
+        # alignment prefix, so images can join the same space.
+        task_type=_text_task_for(model),
     )
     # What the media lane can do for this pair is decided once, here, and
     # recorded on the row (ADR-080 §A); the embed step re-reads the lane
@@ -198,6 +226,7 @@ def ensure_primary_space(
     session.commit()
     logger.info(
         f"dataset {dataset_id}: primary embedding space frozen to "
-        f"{provider}/{model} (modalities: {', '.join(space.modality_coverage)})"
+        f"{provider}/{model} (modalities: {', '.join(space.modality_coverage)}"
+        f"{', text task: ' + space.task_type if space.task_type else ''})"
     )
     return space
