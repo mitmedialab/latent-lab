@@ -2124,6 +2124,11 @@ Uses `env.electron.template`. Key differences from Docker templates:
 - `DB_HOST=localhost` (not `postgres` Docker service name)
 - `STORAGE_HOST=localhost:9000` (not the `object-store` Docker service name)
 - `OLLAMA_BASE_URL=http://localhost:11434` (not `ollama` Docker service name)
+- `LIVE_SOURCES_PATH`, `GIT_REPOS_PATH`, `TELEMETRY_EVENTS_PATH` default to
+  `live-sources/`, `repos/`, `telemetry-events/` under the app's data root
+  (`python-manager.applyLocalStatePaths`; a value in `.env` wins). Their
+  built-in defaults are Docker volume paths under `/var/lib/latentlab`,
+  which failed every folder / Mail sync in the desktop app with `[Errno 13]`.
 
 ### Why No Docker?
 
