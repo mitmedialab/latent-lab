@@ -365,6 +365,29 @@ function applyElectronSurface(env) {
   return env;
 }
 
+/**
+ * Keep the servers' working state inside the app's own data root.
+ *
+ * The live-source adapters keep their manifests and sync tokens under
+ * LIVE_SOURCES_PATH, git / Drive working trees under GIT_REPOS_PATH and the
+ * telemetry spool under TELEMETRY_EVENTS_PATH. Their built-in defaults are
+ * the Docker volume mounts (/var/lib/latentlab/…), which a Mac user cannot
+ * create: every folder or Mail sync failed with "[Errno 13] Permission
+ * denied: '/var/lib/latentlab'". A value pinned in .env wins. Pure.
+ */
+function applyLocalStatePaths(env, dataRoot) {
+  if (!dataRoot) return env;
+  const defaults = {
+    LIVE_SOURCES_PATH: path.join(dataRoot, 'live-sources'),
+    GIT_REPOS_PATH: path.join(dataRoot, 'repos'),
+    TELEMETRY_EVENTS_PATH: path.join(dataRoot, 'telemetry-events'),
+  };
+  for (const [key, value] of Object.entries(defaults)) {
+    if (env[key] === undefined || String(env[key]).trim() === '') env[key] = value;
+  }
+  return env;
+}
+
 /** Build the environment variables for the backend services. */
 function buildServiceEnv() {
   // Read .env file from runtime dir and merge with process.env
@@ -443,6 +466,10 @@ function buildServiceEnv() {
   // `build:mac:<brand>` build, else from .env (default: platform).
   applyElectronSurface(env);
   applyAppIdentity(env, packageBrand());
+
+  // Adapter state, working trees and the telemetry spool live in the data
+  // root (their defaults are Docker volume paths under /var/lib).
+  applyLocalStatePaths(env, paths.dataRoot());
 
   // Processing server URL for app-server → processing-server communication
   // Docker uses "processing-server" hostname; native/Electron always uses localhost
@@ -613,6 +640,7 @@ module.exports = {
   applyJobWorkerDefault,
   applyElectronSurface,
   applyAppIdentity,
+  applyLocalStatePaths,
   applyBrandToEnvContent,
   packageBrand,
   buildServiceEnv,

@@ -18,6 +18,7 @@ const {
   applyJobWorkerDefault,
   applyElectronSurface,
   applyAppIdentity,
+  applyLocalStatePaths,
   applyBrandToEnvContent,
 } = require('../native/python-manager');
 const { verifyBundledExtensions } = require('../native/postgres-manager');
@@ -41,6 +42,22 @@ test('applyAppIdentity opens the home folder for filescape unless .env pins root
   );
   // Only filescape gets the home-folder default.
   assert.equal(applyAppIdentity({}, 'platform', '/Users/x').LATENTLAB_LOCAL_FOLDER_ROOTS, undefined);
+});
+
+test('applyLocalStatePaths keeps adapter state inside the data root', () => {
+  const env = applyLocalStatePaths({}, '/Users/x/Library/Application Support/filescape');
+  assert.equal(env.LIVE_SOURCES_PATH, '/Users/x/Library/Application Support/filescape/live-sources');
+  assert.equal(env.GIT_REPOS_PATH, '/Users/x/Library/Application Support/filescape/repos');
+  assert.equal(env.TELEMETRY_EVENTS_PATH, '/Users/x/Library/Application Support/filescape/telemetry-events');
+  // Nothing may fall back to the Docker volume paths a Mac user cannot create.
+  for (const value of Object.values(env)) assert.ok(!value.startsWith('/var/lib'));
+});
+
+test('applyLocalStatePaths keeps a value pinned in .env and fills a blank one', () => {
+  const env = applyLocalStatePaths({ GIT_REPOS_PATH: '/data/repos', LIVE_SOURCES_PATH: ' ' }, '/root');
+  assert.equal(env.GIT_REPOS_PATH, '/data/repos');
+  assert.equal(env.LIVE_SOURCES_PATH, '/root/live-sources');
+  assert.deepEqual(applyLocalStatePaths({}, ''), {});
 });
 
 test('applyBrandToEnvContent rewrites the LATENTLAB_APP line in place', () => {

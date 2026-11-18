@@ -479,3 +479,19 @@ def test_mail_settings_are_validated():
     assert s.mail_max_messages == 0 and s.mail_strip_quoted is False
     with pytest.raises(Exception):
         PipelineSettings(mail_max_messages=-1)
+
+
+def test_an_implausible_date_header_falls_back_to_the_received_time(emlx):
+    """A sender's broken clock (1970, 2000, 2099) must not stretch the
+    timeline over decades: Mail's own receive time is used instead."""
+    for bad in ("Thu, 1 Jan 1970 00:00:00 +0000", "Mon, 1 Jan 9999 23:59:59 -1200"):
+        mail = emlx.parse_emlx_bytes(emlx_bytes(message(date=bad), received=1790000000))
+        assert mail.ok and int(mail.date.timestamp()) == 1790000000, bad
+    # Neither date usable: no date (the adapter then uses the file time).
+    none = emlx.parse_emlx_bytes(emlx_bytes(message(date="Thu, 1 Jan 1970 00:00:00 +0000"), received=5))
+    assert none.ok and none.date is None
+
+
+def test_a_runaway_subject_is_clipped(emlx):
+    mail = emlx.parse_emlx_bytes(emlx_bytes(message(subject="x" * 50000)))
+    assert mail.ok and len(mail.subject) == emlx.MAX_SUBJECT_CHARS
