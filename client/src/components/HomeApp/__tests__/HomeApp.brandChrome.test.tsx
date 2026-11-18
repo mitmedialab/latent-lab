@@ -106,6 +106,12 @@ async function mount() {
             <HomeClient initialDatasets={FIXTURE} />
         </QueryClientProvider>
     );
+    // The SSR list renders at once, then the refetch swaps it for the loading
+    // line and back. Wait for that round trip, or an assertion can land in
+    // the gap (it did on a slow CI runner).
+    await waitFor(() =>
+        expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).endsWith('/dataset'))).toBe(true)
+    );
     await waitFor(() => expect(screen.queryByText(/^Loading (datasets|landscapes)\.\.\.$/)).toBeNull());
     // Mirror shows the name without the server's "Algorithmic Mirror: " prefix.
     await waitFor(() => expect(screen.getByText(/20250708-neat-panda-wup6$/)).toBeInTheDocument());
