@@ -8,7 +8,8 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import Providers from './providers';
 import ThemeInitializer from '@/components/ThemeInitializer';
 import PortraitOverlay from '@/components/PortraitOverlay';
-import { ACTIVE_BRAND } from '@/lib/brand/registry';
+import { ACTIVE_BRAND, ACTIVE_SURFACE } from '@/lib/brand/registry';
+import { RUNTIME_CONFIG_PATH } from '@/lib/runtimeConfig';
 import { BrandProvider } from '@/lib/brand/BrandProvider';
 
 export const viewport: Viewport = {
@@ -38,6 +39,12 @@ export default function RootLayout({
             suppressHydrationWarning
         >
             <head>
+                {/* Desktop app only: the service URLs the launcher resolved,
+                    set on window before any bundle (lib/runtimeConfig.ts).
+                    Blocking on purpose; never rendered on a web build. */}
+                {ACTIVE_SURFACE === 'electron' && (
+                    <script src={RUNTIME_CONFIG_PATH} />
+                )}
                 <link
                     rel="preconnect"
                     href="https://fonts.googleapis.com"

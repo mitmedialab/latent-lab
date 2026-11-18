@@ -331,9 +331,56 @@ the other is running). What is shared is what was already machine-wide and
 content-addressed: Ollama's models in `~/.ollama`, and the uv and Hugging
 Face caches, so set-up downloads little that is already on the machine.
 
-**Not solved here: both apps open at once.** Separate roots remove the
-shared database and the mutual orphan sweep, and the port registry gives the
-second app shifted ports. But the client bundle has the default API and
-WebSocket URLs baked in at build time, so the second app's window would talk
-to the first app's servers. Until the client takes those URLs at run time,
-run one desktop app at a time.
+**Both apps open at once.** Separate roots remove the shared database and
+the mutual orphan sweep, and the port registry gives the second app shifted
+ports. The remaining blocker was the client bundle, which has the default
+API and WebSocket URLs baked in at build time, so the second app's window
+talked to the first app's servers; the next addendum makes the desktop
+client take those URLs at run time. Two packaged apps side by side have not
+been exercised yet.
+
+## Addendum (2026-11): the desktop client takes its service URLs at run time
+
+The launcher's port registry moves a service to the next free port when its
+preferred one is taken, but the packaged client did not follow: `next build`
+inlines `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WEBSOCKET_URL` into the
+browser bundle and into the server code, so every DMG carried
+`localhost:8000` / `localhost:8765`, and exporting those names when the
+standalone server is spawned had no effect. A desktop app whose app server
+started on 8001 opened a window that called whatever held 8000: another
+desktop app, or a development stack.
+
+**Decision.** On the electron surface only, the URLs travel at run time:
+
+- `electron-app/native/runtime-urls.js` turns the resolved ports into
+  `LATENTLAB_RUNTIME_API_URL`, `LATENTLAB_RUNTIME_WEBSOCKET_URL` and
+  `INTERNAL_API_URL` for the Next server (names without the `NEXT_PUBLIC_`
+  prefix are read when the server runs), and adds a shifted client origin to
+  the app server's `CORS_ORIGINS`.
+- The client's root layout loads `/api/runtime-config` as a blocking script
+  in `<head>`. The route (`force-dynamic`, `no-store`) answers
+  `window.__LATENTLAB_RUNTIME__ = {apiUrl, websocketUrl}`; because the script
+  blocks, the global exists before any bundle evaluates.
+- `client/src/constants/index.ts` resolves `BASE_URL` and
+  `WEBSOCKET_PROCESSING_SERVER_URL` through `lib/runtimeConfig.ts`: the
+  run-time value first, the baked value as the fallback. Those two constants
+  are the only place the client reads either URL. Server-side rendering uses
+  `INTERNAL_API_URL`, as it already did in Docker.
+
+The Next server serves the values, rather than the Electron preload exposing
+them, because the desktop client is also opened in an ordinary browser (the
+device-code approval page), where no preload runs.
+
+**Web and Docker builds are unchanged.** The script tag is rendered only
+when the baked surface is `electron`, the constants ignore the global on any
+other surface, and the route answers an empty script there.
+
+**What this does and does not settle.** With separate data roots per app, a
+second desktop app now talks to its own servers on its shifted ports, which
+was the last known blocker to running Latent Lab.app and filescape.app
+together. The unit tests on both sides and a production build of the client
+started with shifted variables cover the URL path; two packaged apps running
+side by side have not been exercised, and session cookies are scoped to
+`localhost` regardless of port, so two apps open at once share a cookie jar
+in an ordinary browser (each app's own window keeps its own).
+

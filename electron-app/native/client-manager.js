@@ -11,6 +11,7 @@ const paths = require('./paths');
 const { spawnService, stopProcess, waitForHttp, withPathedEnv } = require('./process-utils');
 
 const portRegistry = require('./port-registry');
+const { clientUrlEnv } = require('./runtime-urls');
 
 const DEFAULT_CLIENT_PORT = 3000;
 
@@ -93,15 +94,15 @@ async function start() {
     }
   }
 
-  // Override NEXT_PUBLIC_* with resolved ports from the port registry.
-  // The .env file has preferred defaults, but at runtime the actual ports
-  // may differ if the preferred ones were busy.
+  // Hand the client the ports that were actually resolved. The .env file
+  // and the build carry the preferred defaults; see runtime-urls.js for why
+  // the NEXT_PUBLIC_* names alone are not enough.
   try {
-    const appServerPort = portRegistry.get('appServer');
-    const wsPort = portRegistry.get('processingServerWs');
-    env.NEXT_PUBLIC_API_URL = `http://localhost:${appServerPort}`;
-    env.NEXT_PUBLIC_WEBSOCKET_URL = `ws://localhost:${wsPort}`;
-    env.NEXTAUTH_URL = `http://localhost:${port}`;
+    Object.assign(env, clientUrlEnv({
+      appServer: portRegistry.get('appServer'),
+      processingServerWs: portRegistry.get('processingServerWs'),
+      client: port,
+    }));
   } catch (_) {
     // Port registry not resolved yet (shouldn't happen during normal startup)
   }

@@ -489,6 +489,8 @@ function buildServiceEnv() {
   env.NEXT_PUBLIC_API_URL = `http://localhost:${appServerPort}`;
   env.NEXT_PUBLIC_WEBSOCKET_URL = `ws://localhost:${procWsPort}`;
   env.NEXTAUTH_URL = `http://localhost:${clientPort}`;
+  // A client on a shifted port is a different browser origin.
+  require('./runtime-urls').applyClientCorsOrigin(env, clientPort);
 
   _log(`[PYTHON] buildServiceEnv: envFile=${envFile} found=${envFileFound} DB_LOCAL=${env.DB_LOCAL} DB_HOST=${env.DB_HOST}`);
 
