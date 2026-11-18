@@ -403,3 +403,135 @@
   border-top: 1px solid var(--m-line);
   margin: 0;
 }
+
+/* ====== filescape (ADR-074) ======
+   The same modal in filescape's material: window ground, system type,
+   blue accent, concentric radii, sentence-case accent / clear buttons.
+   Theme-locked to light, so one block. */
+
+:global(html[data-brand='filescape']) .backdrop {
+  background-color: rgba(16, 24, 40, 0.28);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+}
+
+:global(html[data-brand='filescape']) .modal {
+  --m-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif;
+  --m-mono: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --m-panel: var(--fs-fill-quiet);
+  --m-panel-hi: rgba(16, 24, 40, 0.09);
+  --m-line: var(--fs-hairline);
+  --m-line-hi: rgba(16, 24, 40, 0.16);
+  --m-ink: var(--fs-text-primary);
+  --m-ink2: var(--fs-text-secondary);
+  --m-mute: var(--fs-text-tertiary);
+  --m-mute-dim: var(--fs-text-quaternary);
+  --m-bg: var(--fs-bg-window);
+  --m-accent: var(--fs-accent);
+  --m-accent-line: rgba(10, 120, 230, 0.4);
+  --m-accent-wash: rgba(10, 120, 230, 0.08);
+  --m-amber: #a9742c;
+  --m-amber-line: rgba(218, 158, 82, 0.6);
+  --m-amber-wash: rgba(218, 158, 82, 0.1);
+  --m-red: #b4532f;
+  --m-invert-bg: var(--fs-accent);
+  --m-invert-fg: #fff;
+  border: 0.5px solid var(--fs-hairline);
+  border-radius: var(--fs-radius-window);
+  box-shadow:
+    0 2px 6px rgba(16, 24, 40, 0.08),
+    0 18px 48px rgba(16, 24, 40, 0.14),
+    inset 0 0.5px 0 var(--fs-rim-light);
+  letter-spacing: 0;
+}
+
+:global(html[data-brand='filescape']) .title {
+  font-weight: 640;
+  letter-spacing: -0.012em;
+}
+
+:global(html[data-brand='filescape']) .tierBanner,
+:global(html[data-brand='filescape']) .warning {
+  border-width: 0.5px;
+  border-radius: var(--fs-radius-card);
+}
+
+:global(html[data-brand='filescape']) .sectionLabel,
+:global(html[data-brand='filescape']) .titleTag,
+:global(html[data-brand='filescape']) .advancedToggle {
+  font-size: 11px;
+  font-weight: 640;
+  letter-spacing: 0.05em;
+}
+
+:global(html[data-brand='filescape']) .providerBtn,
+:global(html[data-brand='filescape']) .tierButton {
+  border: none;
+  border-radius: var(--fs-radius-control);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.66));
+  box-shadow: inset 0 0 0 0.5px rgba(16, 24, 40, 0.16);
+  color: var(--fs-text-primary);
+}
+
+:global(html[data-brand='filescape']) .tierButton {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+:global(html[data-brand='filescape']) .providerBtnActive,
+:global(html[data-brand='filescape']) .providerBtnActive:hover {
+  background: rgba(10, 120, 230, 0.1);
+  box-shadow: inset 0 0 0 1px var(--fs-accent);
+  color: var(--fs-accent-lo);
+}
+
+:global(html[data-brand='filescape']) .select,
+:global(html[data-brand='filescape']) .input {
+  border: none;
+  border-radius: var(--fs-radius-control);
+  background-color: #fff;
+  box-shadow: inset 0 0 0 0.5px rgba(16, 24, 40, 0.18);
+}
+
+:global(html[data-brand='filescape']) .select:focus,
+:global(html[data-brand='filescape']) .input:focus {
+  box-shadow:
+    inset 0 0 0 1px var(--fs-accent),
+    0 0 0 3px rgba(10, 120, 230, 0.18);
+}
+
+:global(html[data-brand='filescape']) .cancelBtn,
+:global(html[data-brand='filescape']) .saveBtn {
+  border: none;
+  border-radius: var(--fs-radius-control);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+:global(html[data-brand='filescape']) .cancelBtn,
+:global(html[data-brand='filescape']) .cancelBtn:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.66));
+  box-shadow: inset 0 0 0 0.5px rgba(16, 24, 40, 0.16);
+  color: var(--fs-text-primary);
+}
+
+:global(html[data-brand='filescape']) .saveBtn {
+  background: linear-gradient(180deg, var(--fs-accent-hi) 0%, var(--fs-accent) 52%, var(--fs-accent-lo) 100%);
+  color: #fff;
+  box-shadow:
+    0 1px 2px rgba(16, 24, 40, 0.1),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.55);
+}
+
+:global(html[data-brand='filescape']) .saveBtn:hover:not(:disabled) {
+  color: #fff;
+  filter: brightness(1.04);
+}
+
+:global(html[data-brand='filescape']) .checkboxLabel input[type='checkbox'] {
+  accent-color: var(--fs-accent);
+}

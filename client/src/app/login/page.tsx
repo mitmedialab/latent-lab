@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import { safeNextPath } from '@/lib/routeGuard';
 import MirrorSignIn from '@/components/brand/mirror/SignIn';
+import FilescapeSignIn from '@/components/brand/filescape/SignIn';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -46,6 +47,18 @@ export default function LoginPage() {
   if (ACTIVE_BRAND.slug === 'mirror') {
     return (
       <MirrorSignIn
+        onSignedIn={() => {
+          const next = safeNextPath(new URLSearchParams(window.location.search).get('next'));
+          router.push(next || '/app');
+          router.refresh();
+        }}
+      />
+    );
+  }
+
+  if (ACTIVE_BRAND.slug === 'filescape') {
+    return (
+      <FilescapeSignIn
         onSignedIn={() => {
           const next = safeNextPath(new URLSearchParams(window.location.search).get('next'));
           router.push(next || '/app');

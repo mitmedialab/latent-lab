@@ -194,10 +194,11 @@ function MirrorStory() {
 }
 
 export default function InfoModal({ setInfoTriggerd }: InfoModalProps) {
-    const { slug, displayName, about } = useBrand();
+    const { slug, displayName, about, tagline } = useBrand();
     const hasPeople = about.people.length > 0;
     const isPlatform = slug === 'platform';
     const isMirror = slug === 'mirror';
+    const isFilescape = slug === 'filescape';
 
     return (
         <div className={styles.infoBackground} onClick={() => setInfoTriggerd(false)}>
@@ -217,6 +218,21 @@ export default function InfoModal({ setInfoTriggerd }: InfoModalProps) {
                     </>
                 )}
                 {isMirror && <MirrorStory />}
+                {/* filescape: the New Landscape sheet's head — the app
+                    glyph, a centred title and the tagline. */}
+                {isFilescape && (
+                    <div className={styles.fsHead}>
+                        <img
+                            className={styles.fsIcon}
+                            src="/brand/filescape/glyph.svg"
+                            alt=""
+                            width={44}
+                            height={44}
+                        />
+                        <h2 className={styles.heading}>About {displayName}</h2>
+                        <p className={styles.fsTagline}>{tagline}</p>
+                    </div>
+                )}
                 {/* No sentence opens with the display name: filescape's is
                     lower-case and must not be capitalised. The Mirror sheet
                     above says all of this in its own words. */}
@@ -259,8 +275,9 @@ export default function InfoModal({ setInfoTriggerd }: InfoModalProps) {
                 )}
                 {!isMirror && (
                 <p>
-                    To use this with your own data, click upload on the home
-                    page!
+                    {isFilescape
+                        ? 'To map a folder of your own, choose New landscape on the home screen. Files stay where they are.'
+                        : 'To use this with your own data, click upload on the home page!'}
                 </p>
                 )}
                 <div

@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import MirrorSignIn from '@/components/brand/mirror/SignIn';
+import FilescapeSignIn from '@/components/brand/filescape/SignIn';
 import { BASE_URL } from '@/constants';
 
 function ResetPasswordForm() {
@@ -63,6 +64,18 @@ function ResetPasswordForm() {
   if (ACTIVE_BRAND.slug === 'mirror') {
     return (
       <MirrorSignIn
+        reset={{ email, token }}
+        onSignedIn={() => {
+          router.push('/app');
+          router.refresh();
+        }}
+      />
+    );
+  }
+
+  if (ACTIVE_BRAND.slug === 'filescape') {
+    return (
+      <FilescapeSignIn
         reset={{ email, token }}
         onSignedIn={() => {
           router.push('/app');

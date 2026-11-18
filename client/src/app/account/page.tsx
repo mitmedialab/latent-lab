@@ -172,7 +172,7 @@ export default function AccountPage() {
 
     if (sessionStatus === 'loading') {
         return (
-            <main className="flex min-h-screen items-center justify-center bg-black text-white">
+            <main data-fs-page className="flex min-h-screen items-center justify-center bg-black text-white">
                 <Icon name="loading" size={32} className="animate-spin" />
             </main>
         );
@@ -208,7 +208,7 @@ export default function AccountPage() {
     }
 
     return (
-        <main className="min-h-screen bg-black text-white pt-[120px] pb-32 px-6">
+        <main data-fs-page className="min-h-screen bg-black text-white pt-[120px] pb-32 px-6">
             <div className="max-w-3xl mx-auto">
                 <h1 className="text-4xl font-bold mb-8">Account</h1>
 

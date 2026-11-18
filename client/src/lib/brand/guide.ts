@@ -312,12 +312,12 @@ export const GUIDE_REGISTRY: Record<BrandSlug, GuideContent> = {
             tips: [
                 {
                     title: 'Sign in.',
-                    body: 'Use the Login tile to create a local account or sign in.',
+                    body: 'Use the Sign in tile to create a local account or sign in.',
                 },
                 {
                     title: 'Choose a folder.',
                     body:
-                        'Click Upload and pick a folder. Documents, spreadsheets, code and ' +
+                        'Click New landscape and pick a folder. Documents, spreadsheets, code and ' +
                         'images are all read; keep watching a folder to pick up new files as ' +
                         'they arrive.',
                 },

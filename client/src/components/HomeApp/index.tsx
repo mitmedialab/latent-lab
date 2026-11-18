@@ -18,6 +18,7 @@ import GuideButton from '@/components/GuideModal/GuideButton';
 import LoginModal from '@/components/LoginModal';
 import AISettingsModal from '@/components/AISettingsModal';
 import DatasetTileName from '@/components/HomeApp/DatasetTileName';
+import { tileGradient } from '@/components/HomeApp/tileGradient';
 import {
     bulkControlState,
     bulkDeleteConfirmMessage,
@@ -60,7 +61,45 @@ async function fetchAllDatasets(): Promise<Array<Dataset>> {
 const UPLOAD_EYEBROW: Record<BrandSlug, string> = {
     platform: 'csv · sheet · folder · url',
     mirror: 'youtube · tiktok · netflix',
-    filescape: 'folder',
+    filescape: 'folder · mail',
+};
+
+// What the home screen calls the things it lists, and the tile that makes
+// one (ADR-074). filescape maps folders into "landscapes" — the New
+// Landscape sheet's word — and has nothing to "upload": files stay where
+// they are. Platform strings are the originals, verbatim.
+interface HomeCopy {
+    one: string;
+    many: string;
+    create: string;
+    login: string;
+    logout: string;
+    signedInAs: string;
+    about: string;
+}
+// The platform's labels are upper-case in the source and lower-cased by
+// its stylesheet; filescape writes its buttons in sentence case.
+const PLATFORM_HOME_COPY: HomeCopy = {
+    one: 'dataset',
+    many: 'datasets',
+    create: 'UPLOAD',
+    login: 'LOGIN',
+    logout: 'LOGOUT',
+    signedInAs: 'logged in as:',
+    about: 'ABOUT',
+};
+const HOME_COPY: Record<BrandSlug, HomeCopy> = {
+    platform: PLATFORM_HOME_COPY,
+    mirror: PLATFORM_HOME_COPY,
+    filescape: {
+        one: 'landscape',
+        many: 'landscapes',
+        create: 'New landscape',
+        login: 'Sign in',
+        logout: 'Sign out',
+        signedInAs: 'signed in as:',
+        about: 'About',
+    },
 };
 
 interface DatasetProgress {
@@ -71,6 +110,9 @@ interface DatasetProgress {
 }
 
 export default function HomeClient({ initialDatasets }: { initialDatasets: Array<Dataset> }) {
+    // Read at render (a build-time constant in the app; switchable in tests).
+    const COPY = HOME_COPY[ACTIVE_BRAND.slug];
+    const IS_FILESCAPE = ACTIVE_BRAND.slug === 'filescape';
     const [infoModalTriggered, setInfoModalTriggered] = useState(false);
     const [guideOpen, setGuideOpen] = useState(false);
     const [loginModalTriggered, setLoginModalTriggered] = useState(false);
@@ -596,7 +638,9 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
             return {
                 className: `${styles.tile} ${styles.pendingTile}`,
                 clickable: false,
-                tooltip: 'Dataset is still processing, please check back later.',
+                tooltip: IS_FILESCAPE
+                    ? 'This landscape is still being built, please check back later.'
+                    : 'Dataset is still processing, please check back later.',
             };
         }
         // "updating" datasets are accessible — incremental processing on existing data
@@ -623,7 +667,7 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
             return {
                 className: `${styles.tile} ${styles.pendingTile}`,
                 clickable: false,
-                tooltip: 'This dataset is being deleted...',
+                tooltip: `This ${COPY.one} is being deleted...`,
             };
         }
         // "complete" or other/unknown
@@ -644,51 +688,8 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
     }
 
     // Generate a unique amorphous purple gradient per dataset (theme-aware)
-    function getTileGradient(dataset: Dataset): string | undefined {
-        if (dataset.status !== 'complete' && dataset.status !== 'updating') return undefined;
-        const isLight = theme === 'light';
-        // Simple hash from id, num_objects, and created_at timestamp
-        const ts = dataset.created_at ? new Date(dataset.created_at).getTime() : 0;
-        const pts = dataset.num_objects ?? 0;
-        const seed = dataset.id * 2654435761; // Knuth multiplicative hash
-        const s1 = ((seed ^ (ts & 0xffff)) % 360);
-        const s2 = (((seed >>> 8) ^ (pts * 7)) % 360);
-        const s3 = (((seed >>> 16) ^ ((ts >>> 16) & 0xffff)) % 360);
-        // Derive blob positions from seed components
-        const x1 = (Math.abs(seed % 80)) + 10;
-        const y1 = (Math.abs((seed >>> 4) % 80)) + 10;
-        const x2 = (Math.abs((seed >>> 8) % 80)) + 10;
-        const y2 = (Math.abs((seed >>> 12) % 80)) + 10;
-        const x3 = (Math.abs((seed >>> 16) % 80)) + 10;
-        const y3 = (Math.abs((seed >>> 20) % 80)) + 10;
-        // Derive radii from points count and timestamp
-        const r1 = 30 + (pts % 40);
-        const r2 = 25 + ((ts >>> 8) % 35);
-        const r3 = 20 + ((seed >>> 5) % 45);
-        // Purple hues: mix between deep purple, violet, and magenta
-        const hue1 = 260 + (s1 % 40) - 20; // 240-300 range
-        const hue2 = 270 + (s2 % 50) - 25;
-        const hue3 = 280 + (s3 % 30) - 15;
-        // Light mode: brighter purples on white base; dark mode: deeper purples on black base
-        // Dark: deep indigo / violet glows sinking into near-black, the way
-        // the landing's space tiles read. Light: the same glows as pale
-        // washes on warm paper.
-        const l1 = isLight ? 78 : 30;
-        const l2 = isLight ? 72 : 22;
-        const l3 = isLight ? 82 : 34;
-        const a1 = isLight ? 0.55 : 0.7;
-        const a2 = isLight ? 0.45 : 0.6;
-        const a3 = isLight ? 0.4 : 0.5;
-        const base = isLight
-            ? 'linear-gradient(135deg, #f3effa 0%, #ebe6f4 50%, #f8f6f2 100%)'
-            : 'linear-gradient(135deg, #0b0916 0%, #120b26 50%, #06060a 100%)';
-        return [
-            `radial-gradient(ellipse ${r1}% ${r1 + 15}% at ${x1}% ${y1}%, hsla(${hue1}, 62%, ${l1}%, ${a1}) 0%, transparent 100%)`,
-            `radial-gradient(ellipse ${r2 + 10}% ${r2}% at ${x2}% ${y2}%, hsla(${hue2}, 55%, ${l2}%, ${a2}) 0%, transparent 100%)`,
-            `radial-gradient(ellipse ${r3}% ${r3 + 20}% at ${x3}% ${y3}%, hsla(${hue3}, 70%, ${l3}%, ${a3}) 0%, transparent 100%)`,
-            base,
-        ].join(', ');
-    }
+    const getTileGradient = (dataset: Dataset) =>
+        tileGradient(dataset, { light: theme === 'light', filescape: IS_FILESCAPE });
 
     // The tile shows the day ("Feb 6, 2026"); the full timestamp is the
     // span's tooltip. The time used to be inline and wrapped the line
@@ -847,7 +848,7 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                     <span className={styles.eyebrow}>
                         <span className={styles.eyebrowDot} aria-hidden="true" />
                         {filteredAndSortedDatasets.length}{' '}
-                        {filteredAndSortedDatasets.length === 1 ? 'dataset' : 'datasets'}
+                        {filteredAndSortedDatasets.length === 1 ? COPY.one : COPY.many}
                     </span>
                     <div className={styles.headerActions}>
                         {/* The guide (viewing a map, uploading data) sits
@@ -939,7 +940,7 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                     <input
                         className={styles.searchBar}
                         type="text"
-                        placeholder="Search datasets..."
+                        placeholder={`Search ${COPY.many}...`}
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                     />
@@ -970,9 +971,9 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                             style={{ cursor: backendReady ? 'pointer' : 'not-allowed', opacity: backendReady ? 1 : 0.5 }}
                         >
                             <span className={styles.actionEyebrow}>
-                                logged in as: <span className={styles.actionEmail}>{userEmail}</span>
+                                {COPY.signedInAs} <span className={styles.actionEmail}>{userEmail}</span>
                             </span>
-                            <span className={styles.actionLabel}>LOGOUT</span>
+                            <span className={styles.actionLabel}>{COPY.logout}</span>
                         </div>
                     ) : (
                         <div
@@ -981,7 +982,7 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                             style={{ cursor: backendReady ? 'pointer' : 'not-allowed', opacity: backendReady ? 1 : 0.5 }}
                         >
                             <span className={styles.actionEyebrow}>account</span>
-                            <span className={styles.actionLabel}>LOGIN</span>
+                            <span className={styles.actionLabel}>{COPY.login}</span>
                         </div>
                     )}
                     <div
@@ -997,7 +998,7 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                     >
                         <span className={styles.actionEyebrow}>{UPLOAD_EYEBROW[ACTIVE_BRAND.slug]}</span>
                         <span className={styles.actionLabel}>
-                            UPLOAD <span className={styles.actionPlus}>+</span>
+                            {COPY.create} <span className={styles.actionPlus}>+</span>
                         </span>
                     </div>
                     <div
@@ -1006,7 +1007,7 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                         style={{ cursor: backendReady ? 'pointer' : 'not-allowed', opacity: backendReady ? 1 : 0.5 }}
                     >
                         <span className={styles.actionEyebrow}>project</span>
-                        <span className={styles.actionLabel}>ABOUT</span>
+                        <span className={styles.actionLabel}>{COPY.about}</span>
                     </div>
                 </>
             )}
@@ -1021,7 +1022,7 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                 </div>
             )}
             {isLoading ? (
-                <div className={styles.tile}>Loading datasets...</div>
+                <div className={styles.tile}>Loading {COPY.many}...</div>
             ) : (
                 filteredAndSortedDatasets.map((dataset) => {
                     const { className, clickable, tooltip } = getTileClassAndState(dataset);
@@ -1058,7 +1059,11 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                                             </span>
                                         )}
                                         {dataset.num_objects != null && (
-                                            <span>Points: {dataset.num_objects.toLocaleString()}</span>
+                                            <span>
+                                                {IS_FILESCAPE
+                                                    ? `${dataset.num_objects.toLocaleString()} files`
+                                                    : `Points: ${dataset.num_objects.toLocaleString()}`}
+                                            </span>
                                         )}
                                         <span
                                             className={styles.tileId}
@@ -1146,8 +1151,8 @@ export default function HomeClient({ initialDatasets }: { initialDatasets: Array
                                                 isDeleting
                                                     ? 'Deletion in progress — click to retry if it stalled'
                                                     : isBusy
-                                                      ? 'Stop processing and delete this dataset'
-                                                      : 'Delete this dataset'
+                                                      ? `Stop processing and delete this ${COPY.one}`
+                                                      : `Delete this ${COPY.one}`
                                             }
                                             aria-label={`Delete ${dataset.name}`}
                                         >

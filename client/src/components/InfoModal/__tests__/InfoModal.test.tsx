@@ -38,6 +38,8 @@ describe('InfoModal', () => {
         expect(screen.getByText(ABOUT_STORY.lead)).toBeInTheDocument();
         expect(screen.getByText('The research')).toBeInTheDocument();
         expect(screen.getByText('The engine')).toBeInTheDocument();
+        expect(screen.getByText(/click upload on the home page!/)).toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: 'About Latent Lab' })).toBeNull();
         for (const inv of ABOUT_STORY.investigations) {
             expect(screen.getByText(inv.title)).toBeInTheDocument();
         }
@@ -100,11 +102,17 @@ describe('InfoModal', () => {
         expect(text).not.toMatch(/becomes? public/);
     });
 
-    it('filescape: keeps the short brand text', () => {
+    it('filescape: keeps the short brand text, under its own head and in its own words', () => {
         brandRef.current = 'filescape';
-        render(<InfoModal setInfoTriggerd={() => {}} />);
+        const { container } = render(<InfoModal setInfoTriggerd={() => {}} />);
         expect(screen.getByText(/This is filescape, a project of the/)).toBeInTheDocument();
-        expect(screen.getByText(/click upload on the home/)).toBeInTheDocument();
+        expect(screen.getByRole('heading', { level: 2, name: 'About filescape' })).toBeInTheDocument();
+        expect(screen.getByText(BRAND_REGISTRY.filescape.tagline)).toBeInTheDocument();
+        expect(container.querySelector('img')?.getAttribute('src')).toBe('/brand/filescape/glyph.svg');
+        // filescape has nothing to "upload": it maps a folder in place.
+        expect(screen.getByText(/choose New landscape on the home screen/)).toBeInTheDocument();
+        expect(screen.queryByText(/click upload on the home/)).toBeNull();
+        expect(container.textContent).not.toMatch(/Filescape/);
         expect(screen.queryByText(MIRROR_ABOUT.lead)).toBeNull();
         expect(screen.queryByText(ABOUT_STORY.heading)).toBeNull();
     });

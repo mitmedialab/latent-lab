@@ -122,14 +122,14 @@ function DevicePageInner() {
 
     if (sessionStatus === 'loading') {
         return (
-            <main className="flex min-h-screen items-center justify-center bg-black text-white">
+            <main data-fs-page className="flex min-h-screen items-center justify-center bg-black text-white">
                 <Icon name="loading" size={32} className="animate-spin" />
             </main>
         );
     }
 
     return (
-        <main className="min-h-screen bg-black text-white pt-[120px] pb-32 px-6">
+        <main data-fs-page className="min-h-screen bg-black text-white pt-[120px] pb-32 px-6">
             <div className="max-w-xl mx-auto">
                 <h1 className="text-3xl font-bold mb-2">Approve device access</h1>
                 <p className="text-custom-gray-200 text-sm mb-6">

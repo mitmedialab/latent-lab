@@ -106,11 +106,21 @@ async function mount() {
             <HomeClient initialDatasets={FIXTURE} />
         </QueryClientProvider>
     );
-    await waitFor(() => expect(screen.queryByText('Loading datasets...')).toBeNull());
+    // The SSR list renders at once, then the refetch swaps it for the loading
+    // line and back. Wait for that round trip, or an assertion can land in
+    // the gap (it did on a slow CI runner).
+    await waitFor(() =>
+        expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).endsWith('/dataset'))).toBe(true)
+    );
+    await waitFor(() => expect(screen.queryByText(/^Loading (datasets|landscapes)\.\.\.$/)).toBeNull());
     // Mirror shows the name without the server's "Algorithmic Mirror: " prefix.
     await waitFor(() => expect(screen.getByText(/20250708-neat-panda-wup6$/)).toBeInTheDocument());
     return utils;
 }
+
+// The tiles format the count in the runtime's locale (`toLocaleString()`),
+// which is not en-US on every CI runner.
+const COUNT = (2000).toLocaleString();
 
 describe('home screen on the Algorithmic Mirror build', () => {
     beforeEach(() => {
@@ -167,6 +177,35 @@ describe('home screen on the platform build', () => {
         expect(screen.queryByRole('contentinfo')).toBeNull();
         expect(screen.getByText('csv · sheet · folder · url')).toBeInTheDocument();
         expect(screen.getByText('UPLOAD')).toBeInTheDocument();
+        expect(screen.getByText('LOGIN')).toBeInTheDocument();
+        expect(screen.getByText('ABOUT')).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Search datasets...')).toBeInTheDocument();
+        expect(screen.getByText(`Points: ${COUNT}`)).toBeInTheDocument();
+        expect(screen.getByText(/^1\s+dataset$/)).toBeInTheDocument();
         expect(screen.queryByText(PLATFORM_DISCLAIMER)).toBeNull();
+    });
+});
+
+describe('home screen on the filescape build', () => {
+    beforeEach(() => {
+        brandRef.current = 'filescape';
+    });
+
+    it('speaks of landscapes and files, in sentence case, with the lower-case wordmark', async () => {
+        const { container } = await mount();
+        expect(screen.getByText('filescape')).toBeInTheDocument();
+        expect(screen.getByText(/^1\s+landscape$/)).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Search landscapes...')).toBeInTheDocument();
+        expect(screen.getByText('folder · mail')).toBeInTheDocument();
+        expect(screen.getByText('New landscape')).toBeInTheDocument();
+        expect(screen.getByText('Sign in')).toBeInTheDocument();
+        expect(screen.getByText('About')).toBeInTheDocument();
+        expect(screen.getByText(`${COUNT} files`)).toBeInTheDocument();
+        // None of the platform's or Mirror's wording.
+        expect(screen.queryByText('UPLOAD')).toBeNull();
+        expect(screen.queryByText('LOGIN')).toBeNull();
+        expect(screen.queryByText(/Points:/)).toBeNull();
+        expect(container.textContent).not.toMatch(/Filescape|Latent Lab|dataset/);
+        expect(container.querySelector('.am-atmosphere')).toBeNull();
     });
 });

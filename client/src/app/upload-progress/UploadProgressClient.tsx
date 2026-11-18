@@ -10,6 +10,7 @@ import { useUploadWithProgress } from '@/hooks/useUploadWithProgress';
 import { useUploadStore } from '@/stores/useUploadStore';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import MirrorProcess from '@/components/brand/mirror/Process';
+import FilescapeProgress from '@/components/brand/filescape/Progress';
 import { UploadCSVFormData } from '@/types/UploadFormData';
 import {
     CSVMetaDataFields,
@@ -122,6 +123,19 @@ export default function UploadProgressClient() {
                 percent={progress}
                 empty={isFallback && !slug}
                 secondsLeft={secondsLeft}
+                onHome={() => router.push('/app')}
+            />
+        );
+    }
+
+    // filescape: the New Landscape sheet's second step, in its own words
+    // (no upload, no email — the files are read in place).
+    if (ACTIVE_BRAND.slug === 'filescape') {
+        return (
+            <FilescapeProgress
+                slug={slug}
+                secondsLeft={secondsLeft}
+                showCountdown={isFallback}
                 onHome={() => router.push('/app')}
             />
         );

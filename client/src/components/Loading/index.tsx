@@ -7,6 +7,10 @@ import styles from './Loading.module.css';
 // italic violet word — over the brand's own tagline. Every other brand keeps
 // the platform's wordmark and line exactly as they were.
 const IS_MIRROR = ACTIVE_BRAND.slug === 'mirror';
+// filescape says its own tagline too (the platform line is about the
+// engine, not about a folder on your Mac); its look is the
+// `html[data-brand='filescape']` block in Loading.module.css.
+const USES_BRAND_TAGLINE = IS_MIRROR || ACTIVE_BRAND.slug === 'filescape';
 const [BRAND_FIRST_WORD, ...BRAND_REST_WORDS] = ACTIVE_BRAND.displayName.split(' ');
 
 interface LoadingProps {
@@ -37,7 +41,7 @@ const Loading = ({ loaded, setLoadingModalOpen }: LoadingProps) => {
                         ACTIVE_BRAND.displayName
                     )}
                 </h1>
-                {IS_MIRROR
+                {USES_BRAND_TAGLINE
                     ? ACTIVE_BRAND.tagline
                     : 'Knowledge exploration powered by artificial intelligence'}
                 {loaded ? (

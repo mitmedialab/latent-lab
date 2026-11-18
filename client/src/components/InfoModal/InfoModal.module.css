@@ -482,3 +482,94 @@
   border-radius: 999px;
   color: var(--am-ink);
 }
+
+/* =====================================================
+   filescape (ADR-074): the sheet in filescape's material — window ground,
+   system type, blue accent, radius 16 with the floating shadow, the New
+   Landscape sheet's centred head, and the tinted accent Close button.
+   Theme-locked to light, so one block.
+   ===================================================== */
+:global(html[data-brand='filescape']) .infoBackground {
+  background-color: rgba(16, 24, 40, 0.28);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+}
+
+:global(html[data-brand='filescape']) .infoModal {
+  --a-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif;
+  --a-mono: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --a-panel: var(--fs-fill-quiet);
+  --a-panel-hi: rgba(16, 24, 40, 0.09);
+  --a-line: var(--fs-hairline);
+  --a-line-hi: rgba(16, 24, 40, 0.18);
+  --a-ink: var(--fs-text-primary);
+  --a-ink2: var(--fs-text-secondary);
+  --a-mute: var(--fs-text-tertiary);
+  --a-mute-dim: var(--fs-text-quaternary);
+  --a-bg: var(--fs-bg-window);
+  --a-accent: var(--fs-accent);
+  --a-accent-line: rgba(10, 120, 230, 0.35);
+  border: 0.5px solid var(--fs-hairline);
+  border-radius: var(--fs-radius-window);
+  box-shadow:
+    0 2px 6px rgba(16, 24, 40, 0.08),
+    0 18px 48px rgba(16, 24, 40, 0.14),
+    inset 0 0.5px 0 var(--fs-rim-light);
+  letter-spacing: 0;
+}
+
+.fsHead {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.fsIcon {
+  width: 44px;
+  height: 44px;
+  filter: drop-shadow(0 6px 14px rgba(16, 24, 40, 0.16));
+}
+
+.fsHead .heading {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 640;
+  letter-spacing: -0.012em;
+  line-height: 1.15;
+}
+
+.fsTagline {
+  margin: 0;
+  font-size: 13px;
+  color: var(--fs-text-tertiary);
+}
+
+:global(html[data-brand='filescape']) .link {
+  color: var(--fs-accent);
+  border-bottom-color: rgba(10, 120, 230, 0.35);
+}
+
+:global(html[data-brand='filescape']) .link:hover {
+  border-bottom-color: var(--fs-accent);
+}
+
+:global(html[data-brand='filescape']) .close,
+:global(html[data-brand='filescape']) .close:hover {
+  padding: 8px 20px;
+  border: none;
+  border-radius: var(--fs-radius-control);
+  background: var(--fs-accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.35);
+}
+
+:global(html[data-brand='filescape']) .close:hover {
+  background: var(--fs-accent-lo);
+}

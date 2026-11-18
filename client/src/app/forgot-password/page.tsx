@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { BASE_URL } from '@/constants';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import MirrorSignIn from '@/components/brand/mirror/SignIn';
+import FilescapeSignIn from '@/components/brand/filescape/SignIn';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
@@ -43,6 +44,18 @@ export default function ForgotPasswordPage() {
   if (ACTIVE_BRAND.slug === 'mirror') {
     return (
       <MirrorSignIn
+        startOnForgot
+        onSignedIn={() => {
+          router.push('/app');
+          router.refresh();
+        }}
+      />
+    );
+  }
+
+  if (ACTIVE_BRAND.slug === 'filescape') {
+    return (
+      <FilescapeSignIn
         startOnForgot
         onSignedIn={() => {
           router.push('/app');
