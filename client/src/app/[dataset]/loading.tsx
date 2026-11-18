@@ -8,9 +8,11 @@ export default function Loading() {
         <div className={styles.initLoading}>
             <div className={styles.loadingContainer}>
                 <h1 className={styles.header}>{ACTIVE_BRAND.displayName}</h1>
-                Knowledge exploration powered by artificial intelligence
+                {ACTIVE_BRAND.slug === 'filescape'
+                    ? ACTIVE_BRAND.tagline
+                    : 'Knowledge exploration powered by artificial intelligence'}
                 <div className={styles.loading}>
-                    Loading dataset...
+                    {ACTIVE_BRAND.slug === 'filescape' ? 'Loading landscape...' : 'Loading dataset...'}
                     <div className={styles.spinner}></div>
                 </div>
             </div>

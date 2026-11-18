@@ -1161,8 +1161,10 @@ and `runDeleteDataset` / `runBulkDelete` so Mirror can confirm inline. The
 about sheet on Mirror is its
 own story in the landing's words (`lib/brand/mirror/about.ts`: what it
 is, the five stages, the three exports, privacy, links, the TMDB notice +
-disclaimer). Platform and filescape render byte-identically;
-`HomeApp/__tests__/HomeApp.brandChrome.test.tsx` pins both.
+disclaimer). The platform renders byte-identically; filescape keeps the
+platform's screen and behaviour in its own material and words (see
+"filescape app chrome" under Branded deployments);
+`HomeApp/__tests__/HomeApp.brandChrome.test.tsx` pins all three.
 
 The home screen (`client/src/components/HomeApp`, `styles/Home.module.css`)
 speaks the platform landing's design language: hairline (1px) borders, 6px
@@ -1196,7 +1198,10 @@ token block so the light theme is one override:
   Publications and Learn more — every string in
   `lib/brand/platform/about.ts`, which draws on `landing.ts` so the landing
   and the sheet never disagree; Mirror and filescape keep their short
-  text and Mirror its own look (the `html[data-brand='mirror']` block). The
+  text, each in its own look (the `html[data-brand='mirror']` and
+  `html[data-brand='filescape']` blocks; filescape adds a glyph / "About
+  filescape" / tagline head and points at New landscape instead of
+  "upload"). The
   backdrop, the Close pill and Enter / Space on it all close.
   `InfoModal/__tests__/InfoModal.test.tsx` pins the three.
 - **Upload page** (platform branch of `app/upload/UploadPage.tsx`): the
@@ -1664,6 +1669,44 @@ the window and is clipped with no way to scroll (the Mirror upload footer
 and its "Explore the map" vanished on laptops). Use `height: 100dvh` with
 `overflow-y: auto` (every Mirror screen does this; their scrollbars overlay
 the page so they never narrow the layout); `brand/*/__tests__` pin it.
+
+**filescape app chrome.** Every screen a filescape desktop user reaches
+speaks the brand's material (`styles/brands/filescape.css`: the cool window
+ground and gradient wash, the system type stack — never Geist / Geist Mono
+— the blue accent, concentric radii, tinted-glass buttons, light only),
+not the platform look in light mode. Three patterns, in order of
+preference: (1) a shared component whose CSS module is token-driven gets a
+`:global(html[data-brand='filescape'])` block that re-points its tokens and
+changes only what tokens cannot — the home screen (`Home.module.css`,
+`--home-*`), AI Settings (`--m-*`), the About sheet (`--a-*`, plus the
+`fsHead` glyph / title / tagline head), the guide (`--g-*`) and the loading
+veil / dataset error page (`Loading.module.css`); (2) a screen whose
+platform markup cannot be restyled into the brand gets its own component
+under `brand/filescape/`, with the SAME requests: `SignIn.tsx` (sign in,
+create account, forgot password and the emailed reset link in one card —
+rendered by `/login`, `/forgot-password`, `/reset-password`, and by
+`LoginModal` as an `overlay` dialog over a light scrim; `allowSignUp` /
+`onClose` are off for the map's dataset prompt) and `Progress.tsx`
+("Building your landscape", what `/upload-progress` shows after the New
+Landscape sheet — no upload, no promised email); (3) the Tailwind utility
+pages (`/account` with its API keys, `/device`) mark their `<main>` with
+the inert `data-fs-page` attribute and `styles/brands/filescape-pages.css`
+restyles them by the utilities they use for meaning, the
+`upload-theme.css` approach. Wording: filescape lists **landscapes**, not
+datasets, counts **files**, not points, and has nothing to "upload" — the
+home screen reads its labels from `HOME_COPY` in `HomeApp/index.tsx` (the
+tile is "New landscape", the labels are sentence case; the platform's
+strings are verbatim), and the home tiles' seeded glow
+(`HomeApp/tileGradient.ts`, pure) uses the brand's moss / teal / ocean
+tones instead of the platform's violets. The map chrome is
+`styles/brands/filescape-map.css` over the brand tokens. The launcher's
+splash and setup windows are branded by `electron-app/native/brand.js`.
+Known leftovers, deliberately not reworded: the AI Settings modal and the
+map's Settings panel speak the engine's vocabulary (uploads, datasets,
+deployment). Tests: `brand/filescape/__tests__/{SignIn,Progress}.test.tsx`,
+`LoginModal/__tests__/LoginModal.brand.test.tsx`,
+`HomeApp/__tests__/{HomeApp.brandChrome,tileGradient}.test.ts(x)`,
+`InfoModal/__tests__/InfoModal.test.tsx`.
 
 **Mirror map chrome.** The map view on a Mirror build is
 `mirror-design/mirror-map.html`: the map fills the screen and the engine

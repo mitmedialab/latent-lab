@@ -5,6 +5,7 @@ import styles from './LoginModal.module.css';
 import { BASE_URL } from '@/constants';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import MirrorSignIn from '@/components/brand/mirror/SignIn';
+import FilescapeSignIn from '@/components/brand/filescape/SignIn';
 
 export default function LoginModal({
     handleCloseClick,
@@ -109,6 +110,19 @@ export default function LoginModal({
     if (ACTIVE_BRAND.slug === 'mirror') {
         return (
             <MirrorSignIn
+                overlay
+                allowSignUp={!!homePageLogin}
+                onClose={homePageLogin ? handleCloseClick : undefined}
+                onSignedIn={() => setLoginModalTriggered(false)}
+            />
+        );
+    }
+
+    // filescape: its own card (the New Landscape sheet's voice) over a light
+    // scrim, with the same requests.
+    if (ACTIVE_BRAND.slug === 'filescape') {
+        return (
+            <FilescapeSignIn
                 overlay
                 allowSignUp={!!homePageLogin}
                 onClose={homePageLogin ? handleCloseClick : undefined}

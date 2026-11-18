@@ -16,6 +16,17 @@ export default function Error({ error, reset }: ErrorProps) {
     }, [error]);
 
     const getErrorMessage = () => {
+        // filescape lists landscapes, not datasets, and has no access
+        // requests: everything is local to this Mac.
+        if (ACTIVE_BRAND.slug === 'filescape') {
+            if (error.message.includes('Unauthorized')) {
+                return 'This landscape belongs to another account. Sign in with the account that created it.';
+            }
+            if (error.message.includes('not found') || error.message.includes('404')) {
+                return 'Landscape not found. It may have been deleted; go back to see everything you have mapped.';
+            }
+            return 'Something went wrong loading this landscape. Please try again.';
+        }
         if (error.message.includes('Unauthorized')) {
             return "You don't have permission to access this dataset. Please log in or request access.";
         }

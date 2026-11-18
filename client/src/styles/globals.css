@@ -6,6 +6,7 @@
    :root / [data-theme] blocks below regardless of this import's position. */
 @import "./brands/filescape.css";
 @import "./brands/filescape-map.css";
+@import "./brands/filescape-pages.css";
 @import "./brands/mirror.css";
 @import "./brands/mirror-map.css";
 

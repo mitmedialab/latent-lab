@@ -106,7 +106,7 @@ async function mount() {
             <HomeClient initialDatasets={FIXTURE} />
         </QueryClientProvider>
     );
-    await waitFor(() => expect(screen.queryByText('Loading datasets...')).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/^Loading (datasets|landscapes)\.\.\.$/)).toBeNull());
     // Mirror shows the name without the server's "Algorithmic Mirror: " prefix.
     await waitFor(() => expect(screen.getByText(/20250708-neat-panda-wup6$/)).toBeInTheDocument());
     return utils;
@@ -167,6 +167,35 @@ describe('home screen on the platform build', () => {
         expect(screen.queryByRole('contentinfo')).toBeNull();
         expect(screen.getByText('csv · sheet · folder · url')).toBeInTheDocument();
         expect(screen.getByText('UPLOAD')).toBeInTheDocument();
+        expect(screen.getByText('LOGIN')).toBeInTheDocument();
+        expect(screen.getByText('ABOUT')).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Search datasets...')).toBeInTheDocument();
+        expect(screen.getByText('Points: 2,000')).toBeInTheDocument();
+        expect(screen.getByText(/^1\s+dataset$/)).toBeInTheDocument();
         expect(screen.queryByText(PLATFORM_DISCLAIMER)).toBeNull();
+    });
+});
+
+describe('home screen on the filescape build', () => {
+    beforeEach(() => {
+        brandRef.current = 'filescape';
+    });
+
+    it('speaks of landscapes and files, in sentence case, with the lower-case wordmark', async () => {
+        const { container } = await mount();
+        expect(screen.getByText('filescape')).toBeInTheDocument();
+        expect(screen.getByText(/^1\s+landscape$/)).toBeInTheDocument();
+        expect(screen.getByPlaceholderText('Search landscapes...')).toBeInTheDocument();
+        expect(screen.getByText('folder · mail')).toBeInTheDocument();
+        expect(screen.getByText('New landscape')).toBeInTheDocument();
+        expect(screen.getByText('Sign in')).toBeInTheDocument();
+        expect(screen.getByText('About')).toBeInTheDocument();
+        expect(screen.getByText('2,000 files')).toBeInTheDocument();
+        // None of the platform's or Mirror's wording.
+        expect(screen.queryByText('UPLOAD')).toBeNull();
+        expect(screen.queryByText('LOGIN')).toBeNull();
+        expect(screen.queryByText(/Points:/)).toBeNull();
+        expect(container.textContent).not.toMatch(/Filescape|Latent Lab|dataset/);
+        expect(container.querySelector('.am-atmosphere')).toBeNull();
     });
 });

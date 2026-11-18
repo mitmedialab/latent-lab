@@ -1,0 +1,203 @@
+/*
+ * filescape — the utility pages that are written in shared Tailwind markup
+ * (/account and its API keys, /device), in filescape's material (ADR-074).
+ *
+ * Same approach as styles/upload-theme.css: the markup and handlers are
+ * untouched; the pages mark their <main> with `data-fs-page` (an inert
+ * attribute on every other brand) and the rules below key on the utilities
+ * the pages use for MEANING (page ground, muted text, cards, notices,
+ * primary / outline buttons). Every selector is at least (0,3,1), so it
+ * beats a utility without !important.
+ */
+
+html[data-brand='filescape'] [data-fs-page] {
+    height: 100dvh;
+    min-height: 0;
+    overflow-y: auto;
+    box-sizing: border-box;
+    background:
+        radial-gradient(closest-side at 22% 26%, rgba(103, 154, 108, 0.14), rgba(79, 160, 168, 0.08) 60%, transparent),
+        radial-gradient(closest-side at 78% 70%, rgba(74, 125, 191, 0.13), rgba(218, 158, 82, 0.07) 62%, transparent),
+        var(--fs-bg-window);
+    color: var(--fs-text-primary);
+    font-size: 14px;
+}
+
+html[data-brand='filescape'] [data-fs-page] h1 {
+    font-size: 28px;
+    font-weight: 640;
+    letter-spacing: -0.012em;
+    line-height: 1.15;
+}
+
+html[data-brand='filescape'] [data-fs-page] h2,
+html[data-brand='filescape'] [data-fs-page] h3 {
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--fs-text-primary);
+}
+
+html[data-brand='filescape'] [data-fs-page] h2 {
+    font-size: 18px;
+}
+
+html[data-brand='filescape'] [data-fs-page] h3 {
+    font-size: 15px;
+}
+
+/* Ink */
+html[data-brand='filescape'] [data-fs-page] [class~='text-white'] {
+    color: var(--fs-text-primary);
+}
+
+html[data-brand='filescape'] [data-fs-page] [class~='text-custom-gray-200'] {
+    color: var(--fs-text-tertiary);
+}
+
+html[data-brand='filescape'] [data-fs-page] a,
+html[data-brand='filescape'] [data-fs-page] a[class~='hover:text-white']:hover {
+    color: var(--fs-accent);
+}
+
+/* Cards: opaque content surfaces with a hairline, radius 14. */
+html[data-brand='filescape'] [data-fs-page] [class~='bg-gray-900/50'],
+html[data-brand='filescape'] [data-fs-page] [class~='bg-custom-gray-100/20'],
+html[data-brand='filescape'] [data-fs-page] [class~='overflow-hidden'][class~='border'] {
+    background: #fff;
+    border: 0.5px solid var(--fs-hairline);
+    border-radius: var(--fs-radius-list);
+    box-shadow:
+        0 1px 2px rgba(16, 24, 40, 0.05),
+        0 6px 18px rgba(16, 24, 40, 0.06);
+}
+
+html[data-brand='filescape'] [data-fs-page] [class~='border-dashed'] {
+    border: 1.5px dashed rgba(16, 24, 40, 0.14);
+    border-radius: var(--fs-radius-list);
+    background: rgba(255, 255, 255, 0.5);
+}
+
+/* Table */
+html[data-brand='filescape'] [data-fs-page] thead {
+    background: var(--fs-fill-quiet);
+    color: var(--fs-text-tertiary);
+    font-size: 11px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+}
+
+html[data-brand='filescape'] [data-fs-page] th {
+    font-weight: 640;
+}
+
+html[data-brand='filescape'] [data-fs-page] tr[class~='border-t'] {
+    border-top: 0.5px solid var(--fs-hairline);
+}
+
+html[data-brand='filescape'] [data-fs-page] code,
+html[data-brand='filescape'] [data-fs-page] [class~='font-mono'] {
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+html[data-brand='filescape'] [data-fs-page] code[class~='bg-black/40'] {
+    background: var(--fs-fill-quiet);
+}
+
+/* Fields */
+html[data-brand='filescape'] [data-fs-page] input,
+html[data-brand='filescape'] [data-fs-page] select {
+    border: none;
+    border-radius: var(--fs-radius-control);
+    background: #fff;
+    box-shadow: inset 0 0 0 0.5px rgba(16, 24, 40, 0.18);
+    color: var(--fs-text-primary);
+    outline: none;
+}
+
+html[data-brand='filescape'] [data-fs-page] input::placeholder {
+    color: var(--fs-text-disabled);
+}
+
+html[data-brand='filescape'] [data-fs-page] input:focus-visible,
+html[data-brand='filescape'] [data-fs-page] select:focus-visible {
+    box-shadow:
+        inset 0 0 0 1px var(--fs-accent),
+        0 0 0 3px rgba(10, 120, 230, 0.18);
+}
+
+html[data-brand='filescape'] [data-fs-page] label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fs-text-secondary);
+}
+
+/* Buttons: ui/button's default = tinted accent, outline = clear. */
+html[data-brand='filescape'] [data-fs-page] button[class~='bg-custom-blue-500'],
+html[data-brand='filescape'] [data-fs-page] button[class~='bg-custom-blue-500']:hover {
+    border: none;
+    border-radius: var(--fs-radius-control);
+    background: linear-gradient(180deg, var(--fs-accent-hi) 0%, var(--fs-accent) 52%, var(--fs-accent-lo) 100%);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow:
+        0 1px 2px rgba(16, 24, 40, 0.1),
+        inset 0 0.5px 0 rgba(255, 255, 255, 0.55);
+}
+
+html[data-brand='filescape'] [data-fs-page] button[class~='bg-custom-blue-500']:hover:not(:disabled) {
+    filter: brightness(1.04);
+}
+
+html[data-brand='filescape'] [data-fs-page] button[class~='bg-custom-blue-500']:disabled {
+    opacity: 0.55;
+}
+
+html[data-brand='filescape'] [data-fs-page] button[class~='border-custom-gray-100'],
+html[data-brand='filescape'] [data-fs-page] button[class~='border-custom-gray-100']:hover {
+    border: none;
+    border-radius: var(--fs-radius-control);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.66));
+    box-shadow: inset 0 0 0 0.5px rgba(16, 24, 40, 0.16);
+    color: var(--fs-text-primary);
+    font-size: 13px;
+    font-weight: 600;
+}
+
+/* Text buttons (revoke) keep their own colour: the global button:hover
+   fill must not reach them. */
+html[data-brand='filescape'] [data-fs-page] button[class~='hover:underline'],
+html[data-brand='filescape'] [data-fs-page] button[class~='hover:underline']:hover {
+    background: none;
+    color: #b4532f;
+}
+
+/* Notices, in the brand's clay / moss / amber tones. */
+html[data-brand='filescape'] [data-fs-page] [class~='bg-red-900/20'] {
+    background: rgba(201, 112, 79, 0.1);
+    border: none;
+    border-radius: var(--fs-radius-card);
+}
+
+html[data-brand='filescape'] [data-fs-page] [class~='text-red-400'] {
+    color: #8d3f25;
+}
+
+html[data-brand='filescape'] [data-fs-page] [class~='bg-green-900/20'] {
+    background: rgba(103, 154, 108, 0.12);
+    border: 0.5px solid rgba(103, 154, 108, 0.45);
+    border-radius: var(--fs-radius-list);
+}
+
+html[data-brand='filescape'] [data-fs-page] [class~='text-green-300'],
+html[data-brand='filescape'] [data-fs-page] [class~='text-green-400'] {
+    color: #3f6f45;
+}
+
+html[data-brand='filescape'] [data-fs-page] [class~='text-yellow-400'] {
+    color: #8a5a17;
+}
+
+html[data-brand='filescape'] [data-fs-page] button {
+    white-space: nowrap;
+}

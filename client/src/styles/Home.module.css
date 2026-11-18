@@ -941,3 +941,197 @@
     font-size: 15px;
   }
 }
+
+/* ====== filescape (ADR-074) ======
+   The same screen in filescape's own material (styles/brands/filescape.css):
+   the cool window ground, the system type stack instead of Geist / Geist
+   Mono, blue accent instead of violet, concentric radii, the micro label
+   instead of mono eyebrows, and tinted-glass buttons. Token overrides
+   first; the rules after them change only what tokens cannot. The brand is
+   theme-locked to light, so there is no dark variant. */
+
+:global(html[data-brand='filescape']) .container {
+  --home-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', system-ui, sans-serif;
+  --home-mono: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  --home-bg: var(--fs-bg-window);
+  --home-panel: var(--fs-fill-quiet);
+  --home-panel-hi: rgba(16, 24, 40, 0.09);
+  --home-line: var(--fs-hairline);
+  --home-line-hi: rgba(16, 24, 40, 0.16);
+  --home-ink: var(--fs-text-primary);
+  --home-ink2: var(--fs-text-secondary);
+  --home-mute: var(--fs-text-tertiary);
+  --home-mute-dim: var(--fs-text-quaternary);
+  --home-tile: #fff;
+  --home-accent: var(--fs-accent);
+  --home-accent-line: rgba(10, 120, 230, 0.4);
+  --home-amber: #a9742c;
+  --home-amber-line: rgba(218, 158, 82, 0.6);
+  --home-red: #b4532f;
+  --home-red-line: rgba(201, 112, 79, 0.6);
+  --home-ok: var(--fs-tone-moss);
+  --home-glass: rgba(246, 248, 251, 0.82);
+  --home-check: #fff;
+  background:
+    radial-gradient(closest-side at 22% 26%, rgba(103, 154, 108, 0.14), rgba(79, 160, 168, 0.08) 60%, transparent),
+    radial-gradient(closest-side at 78% 70%, rgba(74, 125, 191, 0.13), rgba(218, 158, 82, 0.07) 62%, transparent),
+    var(--fs-bg-window);
+}
+
+:global(html[data-brand='filescape']) .tile {
+  border-width: 0.5px;
+  border-radius: var(--fs-radius-list);
+  letter-spacing: 0;
+  box-shadow:
+    0 1px 2px rgba(16, 24, 40, 0.05),
+    0 6px 18px rgba(16, 24, 40, 0.06);
+}
+
+:global(html[data-brand='filescape']) .tile:hover {
+  filter: none;
+  box-shadow:
+    0 1px 2px rgba(16, 24, 40, 0.07),
+    0 10px 26px rgba(16, 24, 40, 0.1);
+}
+
+:global(html[data-brand='filescape']) .userDataset,
+:global(html[data-brand='filescape']) .selectedTile {
+  border-width: 1px;
+}
+
+/* The header is the screen's one glass surface (navigation layer). */
+:global(html[data-brand='filescape']) .header {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(255, 255, 255, 0.62) 46%,
+    rgba(255, 255, 255, 0.72) 100%
+  );
+  -webkit-backdrop-filter: blur(32px) saturate(200%);
+  backdrop-filter: blur(32px) saturate(200%);
+  box-shadow:
+    0 1px 2px rgba(16, 24, 40, 0.07),
+    0 8px 24px rgba(16, 24, 40, 0.09),
+    inset 0 0.5px 0 var(--fs-rim-light);
+}
+
+:global(html[data-brand='filescape']) .headerBrandLine {
+  font-weight: 640;
+  letter-spacing: -0.012em;
+}
+
+/* Micro labels (the handoff's .fs-micro) where the platform sets mono caps. */
+:global(html[data-brand='filescape']) .eyebrow,
+:global(html[data-brand='filescape']) .actionEyebrow,
+:global(html[data-brand='filescape']) .bulkButton,
+:global(html[data-brand='filescape']) .tileId,
+:global(html[data-brand='filescape']) .progressText {
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+:global(html[data-brand='filescape']) .eyebrow {
+  border: none;
+  background: var(--fs-fill-quiet);
+  box-shadow: inset 0 0 0 0.5px var(--fs-hairline);
+  font-size: 10.5px;
+}
+
+:global(html[data-brand='filescape']) .eyebrowDot,
+:global(html[data-brand='filescape']) .bulkDeleteButton:not(:disabled) .bulkDot {
+  box-shadow: none;
+}
+
+:global(html[data-brand='filescape']) .tileId,
+:global(html[data-brand='filescape']) .progressText,
+:global(html[data-brand='filescape']) .actionEmail {
+  letter-spacing: 0;
+  font-weight: 400;
+}
+
+:global(html[data-brand='filescape']) .searchBar,
+:global(html[data-brand='filescape']) .sortSelect {
+  border: none;
+  border-radius: var(--fs-radius-control);
+  background: #fff;
+  box-shadow: inset 0 0 0 0.5px rgba(16, 24, 40, 0.18);
+  letter-spacing: 0;
+}
+
+:global(html[data-brand='filescape']) .searchBar:focus,
+:global(html[data-brand='filescape']) .sortSelect:focus {
+  box-shadow:
+    inset 0 0 0 1px var(--fs-accent),
+    0 0 0 3px rgba(10, 120, 230, 0.18);
+}
+
+/* Action tiles: a quiet dashed guide like the New Landscape dropwell; the
+   verb in sentence case, as the brand writes its buttons. */
+:global(html[data-brand='filescape']) .uploadTile {
+  border: 1.5px dashed rgba(16, 24, 40, 0.14);
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow: none;
+}
+
+:global(html[data-brand='filescape']) .uploadTile:hover {
+  border-style: solid;
+  border-color: var(--fs-accent);
+  background: rgba(10, 120, 230, 0.04);
+  color: var(--fs-text-primary);
+  box-shadow: none;
+}
+
+:global(html[data-brand='filescape']) .actionLabel {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+
+/* Status tiles: tone blooms on white rather than the platform's glows. */
+:global(html[data-brand='filescape']) .pendingTile {
+  background:
+    radial-gradient(ellipse 70% 60% at 80% 15%, rgba(218, 158, 82, 0.16) 0%, transparent 100%),
+    #fff;
+}
+
+:global(html[data-brand='filescape']) .errorTile {
+  background:
+    radial-gradient(ellipse 70% 60% at 80% 15%, rgba(201, 112, 79, 0.16) 0%, transparent 100%),
+    #fff;
+}
+
+/* Overlays: a light scrim with ink text, never the platform's black veil. */
+:global(html[data-brand='filescape']) .backendCheckOverlay {
+  background-color: rgba(246, 248, 251, 0.78);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+}
+
+:global(html[data-brand='filescape']) .backendCheckSpinner {
+  border: 1.5px solid rgba(16, 24, 40, 0.12);
+  border-top-color: var(--fs-accent);
+}
+
+:global(html[data-brand='filescape']) .backendCheckText {
+  color: var(--fs-text-primary);
+  font-family: var(--home-sans);
+}
+
+:global(html[data-brand='filescape']) .overlayDismissButton,
+:global(html[data-brand='filescape']) .overlayDismissButton:hover {
+  border: none;
+  border-radius: var(--fs-radius-control);
+  background: var(--fs-accent);
+  color: #fff;
+  font-family: var(--home-sans);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.35);
+}
+
+:global(html[data-brand='filescape']) .overlayDismissButton:hover {
+  background: var(--fs-accent-lo);
+}
