@@ -290,7 +290,11 @@ describe('useProgressiveLoading', () => {
 
         it('loaded reaches total and the first commit lands before the last', async () => {
             const n = 2500;
-            fakeServer(n, { delayFor: () => 5 });
+            // Pages must land further apart than the commit throttle
+            // (16 ms at this size) and a render: at 5 ms a busy CI runner
+            // delivered every page inside one commit, so `loaded` went
+            // 0 -> n with nothing in between and the assertion below failed.
+            fakeServer(n, { delayFor: () => 40 });
             const seen: number[] = [];
             const { result } = renderHook(() => {
                 const s = useProgressiveLoading('s', rangeBounds(n), true);

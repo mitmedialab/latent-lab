@@ -43,6 +43,14 @@ from typing import List, Optional, Tuple
 MAX_EMLX_BYTES = 64 * 1024 * 1024
 #: Default cap on the text kept from one message.
 DEFAULT_MAX_CHARS = 20000
+# A subject is a title, a legend entry and a metadata value: one runaway
+# header line (a megabyte of text is legal) must not become all three.
+MAX_SUBJECT_CHARS = 300
+# A Date header is whatever the sender's machine said. Outside this window
+# it is a broken clock or spam (year 1970, 2000, 2099): one such message
+# stretches the timeline over decades, so Mail's own receive time is used.
+MIN_PLAUSIBLE_YEAR = 1980
+MAX_FUTURE_DAYS = 2
 
 MAILBOX_SUFFIX = ".mbox"
 MESSAGES_DIR = "Messages"
@@ -281,16 +289,30 @@ def _date(msg, plist: dict) -> Optional[datetime.datetime]:
             if parsed is not None:
                 if parsed.tzinfo is None:
                     parsed = parsed.replace(tzinfo=datetime.timezone.utc)
-                return parsed
-        except (TypeError, ValueError, IndexError):
+                if _plausible(parsed):
+                    return parsed
+        except (TypeError, ValueError, IndexError, OverflowError):
             pass
     received = plist.get("date-received")
     if isinstance(received, (int, float)) and received > 0:
         try:
-            return datetime.datetime.fromtimestamp(received, tz=datetime.timezone.utc)
+            when = datetime.datetime.fromtimestamp(received, tz=datetime.timezone.utc)
+            if _plausible(when):
+                return when
         except (OverflowError, OSError, ValueError):
             pass
     return None
+
+
+def _plausible(when: datetime.datetime) -> bool:
+    """A date a message could really carry (see MIN_PLAUSIBLE_YEAR)."""
+    try:
+        latest = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
+            days=MAX_FUTURE_DAYS
+        )
+        return when.year >= MIN_PLAUSIBLE_YEAR and when <= latest
+    except (OverflowError, ValueError, TypeError):
+        return False
 
 
 def parse_emlx_bytes(
@@ -327,7 +349,7 @@ def parse_emlx_bytes(
         attachments = 0
     flags = plist.get("flags")
     return ParsedMail(
-        subject=_header("Subject"),
+        subject=_header("Subject")[:MAX_SUBJECT_CHARS].rstrip(),
         sender_name=sender_name.strip(),
         sender_email=sender_email.strip().lower(),
         recipients=recipients,

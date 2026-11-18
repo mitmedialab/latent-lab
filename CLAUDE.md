@@ -111,6 +111,12 @@ behavior:
   checkpointing, dependency gating, backoff, heartbeat leases). Workers are
   OS processes (`processing_server/jobs_worker.py`), started only when
   `LATENTLAB_JOB_WORKERS > 0`.
+  Two indexes keep the queue's hot statements off the whole table
+  (migration `a5b6c7d8e9f0`): `ix_job_queue_order` (`priority DESC, id`
+  where queued) serves the claim, which otherwise checked dependencies for
+  every queued row (~95 ms per claim at 100k queued jobs, 0.1 ms with it);
+  `ix_job_key` serves `enqueue`'s dedupe lookup, which the partial unique
+  index cannot (it leaves `done` out). `tests/test_job_queue_indexes.py`.
 - **Event feed** in `shared/events.py` (per-dataset monotonic seq).
 - Postgres images are now `pgvector/pgvector:pg15`; the migration enables the
   `vector` extension. Electron/DMG: pgvector is compiled into the bundled
@@ -370,7 +376,9 @@ behavior:
   `thread` / attachments / read / flagged / replied / forwarded as
   metadata. `processing_server/utils/emlx.py` reads the container
   (length line, RFC 822 message, trailing plist) with the stdlib and never
-  raises. Content identity is the text, so a message moved to another
+  raises; a `Date` header before 1980 or more than two days ahead (a broken
+  clock, spam) falls back to Mail's receive time, and a subject is clipped
+  at 300 characters. Content identity is the text, so a message moved to another
   mailbox is a relink — and `upsert_batch`'s rename leg now takes the
   delivery's metadata, so the tag follows the move. **Permission**: macOS
   answers EPERM for `~/Library/Mail` without Full Disk Access, and
@@ -1660,7 +1668,8 @@ opens only the social-media door; its landing offers "Explore a sample map"
 only when `MIRROR_SAMPLE_DATASET_SLUG` names a public dataset. The client
 bakes `NEXT_PUBLIC_LATENTLAB_APP` / `NEXT_PUBLIC_LATENTLAB_SURFACE` at build
 time (Dockerfile build args / `build-client.sh`), which drives presentation
-only. Each app runs its own database and accounts; no schema change is
+only. Each app runs its own database and accounts (the two DMGs through
+their own data roots, `electron-app/native/data-root.js`); no schema change is
 involved. Brand components live under `client/src/components/brand/<brand>/`
 and tokens under `client/src/styles/brands/`. A full-page brand screen must
 be its own scroll container: the app shell keeps `body { overflow: hidden }`
@@ -2046,7 +2055,7 @@ Instead of Docker Compose, Electron manages native processes:
 - **App Server**: uvicorn in a managed Python venv
 - **Processing Server**: Python in the same managed venv
 - **Client**: Pre-built Next.js standalone server
-- **OCR Parser**: Native macOS with MPS/MLX (unchanged)
+- **OCR Parser**: Native macOS with MPS/MLX, started in the background and supervised (see "OCR parser start-up" below)
 
 **Key principle**: `OBJECT_STORAGE_TYPE=minio` and `DB_LOCAL=true` are used in both Docker and Electron deployments. No separate storage or database code paths exist.
 
@@ -2060,12 +2069,56 @@ Instead of Docker Compose, Electron manages native processes:
   - `python-manager.js` - Venv creation, app-server and processing-server spawning
   - `client-manager.js` - Next.js standalone server
   - `port-registry.js` - Dynamic port allocation (scans upward from preferred defaults if a port is busy)
+  - `runtime-urls.js` - The service URLs for the ports that were actually resolved (ADR-074 addendum 2026-11). `next build` inlines `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WEBSOCKET_URL` into the browser bundle AND the server code, so the DMG's client always carries 8000 / 8765 and setting those names at spawn time changes nothing; with a shifted port the window used to call whichever program held the default one. `clientUrlEnv(ports)` (used by `client-manager.js`) passes the resolved URLs as `LATENTLAB_RUNTIME_API_URL` / `LATENTLAB_RUNTIME_WEBSOCKET_URL` (served to the page) and `INTERNAL_API_URL` (the client's server-side fetches); `applyClientCorsOrigin` (used by `python-manager.js`) adds a shifted client origin to `CORS_ORIGINS`. Client half: `client/src/lib/runtimeConfig.ts` — on the electron surface only, the root layout loads `/api/runtime-config` as a blocking script that sets `window.__LATENTLAB_RUNTIME__`, and `constants/index.ts` (`BASE_URL`, `WEBSOCKET_PROCESSING_SERVER_URL`) reads it before the baked value. A web build renders no script, ignores the global and gets an empty script from the route. Tests: `electron-app/test/runtime-urls.test.js`, `client/src/lib/__tests__/runtimeConfig.test.ts`.
   - `orphan-cleanup.js` - Pre-startup + post-shutdown sweep that identifies leftover Latent Lab services from a crashed run (via the inherited `LATENTLAB_INSTANCE=<dataRoot>` tag, with path fingerprint fallback) and kills them. Conservative — third-party processes on the same default ports are left alone. See ADR-024.
   - `setup.js` - First-run setup (venv, DB init, migrations)
   - `paths.js` - Centralized path resolution
   - `brand.js` - What the launcher's own windows show per packaged brand (ADR-074): `presentationFor(brand)` → wordmark, icon, theme; `pageQuery` hands it to `static/splash.html` / `static/setup.html` through `loadFile`'s query string, so a filescape.app never flashes the Latent Lab name or logo while starting. Dev runs (no `brand` in package.json) keep the Latent Lab look.
+  - `data-root.js` - Where a packaged build keeps its data (ADR-074 addendum). Electron derives `userData` from the package `name`, and both DMGs are packaged from one package.json (`latentlab-desktop`; electron-builder's `-c.productName` / `-c.appId` rename the bundle, not the data directory), so `applyDataRoot(app, brand)` re-points `userData` for a packaged brand: filescape.app uses `~/Library/Application Support/filescape-desktop`, Latent Lab.app and dev runs stay on `latentlab-desktop`. `main.js` calls it at module load, ahead of every `userData` read (the log directory, `paths.init`) and of `ready`. Everything under the data root follows: logs, `pgdata`, `object-store`, `backend-venv`, `uv-python`, `parser-venv`, `latentlab-runtime/.env`, `.setup-complete`, the Chromium profile (cookies) and the `LATENTLAB_INSTANCE` tag, so each app's orphan cleanup leaves the other's services alone. No data root name may contain another (the cleanup matches by substring). A build that finds the shared folder already set up says once (a dialog, marker `.data-root-notice`) that earlier data is still there; it never moves, copies or deletes it. `~/.ollama` models and the uv / Hugging Face caches stay shared by design. Running both apps AT ONCE: the port registry shifts the second app's services and its client follows them at run time (`runtime-urls.js`, above; the bundle's baked `http://localhost:8000` / `ws://localhost:8765` are only the fallback), but two packaged apps side by side have not been exercised. Tests: `test/data-root.test.js`.
   - `process-utils.js` - Shared process management utilities
+  - `parser-readiness.js` - Watches the spawned OCR parser until `/health` answers or it exits, and records the outcome in `<data root>/parser-status.json` for the Python servers
 - `/electron-app/test/` - Node `node:test` unit tests (`npm test`). No new deps — uses the built-in runner.
+
+### OCR parser start-up
+
+`main.js` starts the parser AFTER the window's services, fire-and-forget,
+through `ocr_parser_service/run_native.sh` with `PARSER_PYTHON` (the
+uv-managed interpreter) and `PARSER_VENV_DIR=<data root>/parser-venv`. The
+data root is under `~/Library/Application Support/…`: **every path in that
+script must be quoted** (an unquoted `$PYTHON` made the parser exit 1 on
+every launch of an installed app, while the launcher logged success).
+The rules the pieces enforce:
+
+- **A venv is ready only when its imports resolve** (`venv_ready`:
+  `bin/python` + `bin/activate` + `find_spec` of `uvicorn`, `fastapi`,
+  `docling`). A directory left by an interrupted set-up is rebuilt with
+  `python -m venv --clear`, not trusted. The script announces each set-up
+  step as a `PARSER_SETUP_PHASE: <text>` line.
+- **Spawned is not started.** `native/parser-readiness.js`
+  (`superviseParser`) waits for `GET /health` or an early exit (cap
+  90 min — a first run installs a ~1.6 GB venv; models, another ~1–1.5 GB,
+  download on first use into the Hugging Face cache) and writes
+  `parser-status.json`: `starting` (+ `phase`) → `ready` | `failed`
+  (+ `detail` with the last output lines); `unavailable` when nothing
+  could be spawned; `failed` again if a ready parser later dies. The
+  launcher resets it to `starting` before the servers start.
+- **The servers read that file** (`OCR_PARSER_STATUS_FILE`, set by
+  `buildServiceEnv`; `shared/parser_status.py`, `parser_down_reason()`,
+  2 s cache, never raises, None without the env var — so Docker stacks are
+  unchanged). `failed` / `unavailable` turn the parser off for
+  `utils/document_parse.parser_enabled()` (v2 file lane: scans and
+  `.doc/.ppt/.xls` are skipped with a reason instead of failing one by
+  one), `shared/ingest/media.paired_vision_backend()` (a NEW space is not
+  declared paired; an existing paired space falls to the caption lane) and
+  the legacy step-2 parser batch. `starting` is deliberately NOT down:
+  work that reaches a parser still installing fails softly per item and
+  `/reprocess` heals it, whereas declaring a dataset's space unpaired is
+  permanent.
+
+Tests: `electron-app/test/run-native-script.test.js` (the real script with
+a stub python, spaces in every path, incomplete and failed set-ups),
+`electron-app/test/parser-readiness.test.js`, `tests/test_parser_status.py`.
+None of them runs the real install.
 
 ### Development
 
@@ -2092,7 +2145,8 @@ cd electron-app
 # 3. Build the DMG
 npm run build:mac
 
-# Branded DMG (ADR-074): filescape.app — own appId/productName/icon/data root,
+# Branded DMG (ADR-074): filescape.app — own appId/productName/icon and its own
+# data root (~/Library/Application Support/filescape-desktop, native/data-root.js),
 # installs beside Latent Lab.app. The prebuild bakes NEXT_PUBLIC_LATENTLAB_APP
 # into the client, renders build/icons/filescape.icns from the committed SVGs
 # (scripts/build-icons.js, sharp + iconutil), and electron-builder writes
@@ -2167,6 +2221,11 @@ Uses `env.electron.template`. Key differences from Docker templates:
 - `DB_HOST=localhost` (not `postgres` Docker service name)
 - `STORAGE_HOST=localhost:9000` (not the `object-store` Docker service name)
 - `OLLAMA_BASE_URL=http://localhost:11434` (not `ollama` Docker service name)
+- `LIVE_SOURCES_PATH`, `GIT_REPOS_PATH`, `TELEMETRY_EVENTS_PATH` default to
+  `live-sources/`, `repos/`, `telemetry-events/` under the app's data root
+  (`python-manager.applyLocalStatePaths`; a value in `.env` wins). Their
+  built-in defaults are Docker volume paths under `/var/lib/latentlab`,
+  which failed every folder / Mail sync in the desktop app with `[Errno 13]`.
 
 ### Why No Docker?
 

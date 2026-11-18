@@ -1,58 +1,38 @@
+import { ACTIVE_SURFACE } from '@/lib/brand/registry';
+import {
+    readRuntimeConfig,
+    resolveApiUrl,
+    resolveWebsocketUrl,
+} from '@/lib/runtimeConfig';
+
 const isDev = process.env.NODE_ENV === 'development';
+const isServer = typeof window === 'undefined';
 
-export const BASE_URL = (() => {
-    if (isDev) {
-        return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-    }
+// Desktop app only: the service URLs the launcher resolved at start-up,
+// set on `window` by the /api/runtime-config script the root layout loads
+// before any bundle. Always empty on a web build. See lib/runtimeConfig.ts.
+const runtime = readRuntimeConfig(
+    ACTIVE_SURFACE,
+    isServer ? undefined : window,
+);
 
-    // Check if we're running on the client or server side
-    const isServer = typeof window === 'undefined';
+// `process.env.NEXT_PUBLIC_*` must stay a literal member access here: that
+// is what `next build` inlines.
+export const BASE_URL = resolveApiUrl({
+    isDev,
+    isServer,
+    runtime,
+    internalApiUrl: process.env.INTERNAL_API_URL,
+    publicApiUrl: process.env.NEXT_PUBLIC_API_URL,
+});
 
-    if (isServer) {
-        // Server-side (Next.js SSR / Server Components): prefer INTERNAL_API_URL
-        // so SSR fetches stay inside the Docker network. Without this, a
-        // NEXT_PUBLIC_API_URL pointing at the public hostname makes the
-        // server hairpin out through the TLS proxy and back in, which
-        // truncates large responses (e.g. 30k-row dataset payloads).
-        // Falls back to NEXT_PUBLIC_API_URL for native deployments
-        // (Electron) where there is no Docker DNS, then to the compose
-        // service name as the in-network default.
-        return (
-            process.env.INTERNAL_API_URL ||
-            process.env.NEXT_PUBLIC_API_URL ||
-            'http://app-server:8000'
-        );
-    } else {
-        // Client-side: Use runtime env var if provided (local direct access),
-        // otherwise default to relative path (behind proxy deployment)
-        return process.env.NEXT_PUBLIC_API_URL || '/api';
-    }
-})();
-
-export const WEBSOCKET_PROCESSING_SERVER_URL = (() => {
-    if (isDev) {
-        return (
-            process.env.NEXT_PUBLIC_WEBSOCKET_URL || 'ws://localhost:8000/ws'
-        );
-    }
-
-    // This should only run on the client-side
-    const isClient = typeof window !== 'undefined';
-    if (isClient) {
-        // Client-side: Use runtime env var if provided (local direct access),
-        // otherwise construct relative path (behind proxy deployment)
-        if (process.env.NEXT_PUBLIC_WEBSOCKET_URL) {
-            return process.env.NEXT_PUBLIC_WEBSOCKET_URL;
-        } else {
-            const protocol =
-                window.location.protocol === 'https:' ? 'wss' : 'ws';
-            const host = window.location.host; // Use the same host the page is served from
-            return `${protocol}://${host}/ws`;
-        }
-    }
-    // Should not be reached server-side, but provide a fallback
-    return process.env.NEXT_PUBLIC_WEBSOCKET_URL || 'ws://processing-server:8765';
-})();
+export const WEBSOCKET_PROCESSING_SERVER_URL = resolveWebsocketUrl({
+    isDev,
+    isServer,
+    runtime,
+    publicWebsocketUrl: process.env.NEXT_PUBLIC_WEBSOCKET_URL,
+    location: isServer ? undefined : window.location,
+});
 
 export const N = 440;
 export const EXTENT: [number, number] = [0.5, 12];
