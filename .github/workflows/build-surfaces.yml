@@ -104,9 +104,9 @@ jobs:
       # together raced on that directory: ENOTEMPTY in the installer of one,
       # `pnpm: command not found` in the other. runner.temp is private to
       # the job; the store stays at one stable path so setup-node's pnpm
-      # cache (absolute paths, keyed on the lockfile) restores where every
-      # runner's pnpm looks for it, and concurrent installs share it as
-      # pnpm's content-addressable store is designed to.
+      # cache (absolute paths, keyed on the lockfile; hosted runners only,
+      # see below) restores where pnpm looks for it, and concurrent installs
+      # share it as pnpm's content-addressable store is designed to.
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: client/package.json
@@ -119,7 +119,13 @@ jobs:
         with:
           # Matches client/Dockerfile (node:20.16.0-alpine).
           node-version: 20
-          cache: pnpm
+          # Hosted runners start empty, so restore pnpm's store from the
+          # Actions cache. A self-hosted runner keeps the store on disk, and
+          # there the restore is harmful: it untars over the store the other
+          # runner slots on the host are installing from at that moment
+          # (ERR_PNPM_ENOENT copyfile ... store/v3/files/... in their
+          # `pnpm install`).
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: client/pnpm-lock.yaml
 
       - name: Install dependencies
@@ -155,9 +161,9 @@ jobs:
       # together raced on that directory: ENOTEMPTY in the installer of one,
       # `pnpm: command not found` in the other. runner.temp is private to
       # the job; the store stays at one stable path so setup-node's pnpm
-      # cache (absolute paths, keyed on the lockfile) restores where every
-      # runner's pnpm looks for it, and concurrent installs share it as
-      # pnpm's content-addressable store is designed to.
+      # cache (absolute paths, keyed on the lockfile; hosted runners only,
+      # see below) restores where pnpm looks for it, and concurrent installs
+      # share it as pnpm's content-addressable store is designed to.
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: client/package.json
@@ -169,7 +175,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: pnpm
+          # Hosted runners start empty, so restore pnpm's store from the
+          # Actions cache. A self-hosted runner keeps the store on disk, and
+          # there the restore is harmful: it untars over the store the other
+          # runner slots on the host are installing from at that moment
+          # (ERR_PNPM_ENOENT copyfile ... store/v3/files/... in their
+          # `pnpm install`).
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: client/pnpm-lock.yaml
 
       - name: Install dependencies
@@ -417,9 +429,9 @@ jobs:
       # together raced on that directory: ENOTEMPTY in the installer of one,
       # `pnpm: command not found` in the other. runner.temp is private to
       # the job; the store stays at one stable path so setup-node's pnpm
-      # cache (absolute paths, keyed on the lockfile) restores where every
-      # runner's pnpm looks for it, and concurrent installs share it as
-      # pnpm's content-addressable store is designed to.
+      # cache (absolute paths, keyed on the lockfile; hosted runners only,
+      # see below) restores where pnpm looks for it, and concurrent installs
+      # share it as pnpm's content-addressable store is designed to.
       - uses: pnpm/action-setup@v4
         with:
           package_json_file: client/package.json
@@ -431,7 +443,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: pnpm
+          # Hosted runners start empty, so restore pnpm's store from the
+          # Actions cache. A self-hosted runner keeps the store on disk, and
+          # there the restore is harmful: it untars over the store the other
+          # runner slots on the host are installing from at that moment
+          # (ERR_PNPM_ENOENT copyfile ... store/v3/files/... in their
+          # `pnpm install`).
+          cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
           cache-dependency-path: client/pnpm-lock.yaml
 
       - name: Install client dependencies
