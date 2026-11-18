@@ -285,3 +285,55 @@ the tiles and every control are the engine's own.
 - Tests: `HomeApp/__tests__/HomeApp.brandChrome.test.tsx` (the registry
   mocked with a switchable brand: Mirror chrome present, platform chrome
   unchanged) and the Mirror case in `InfoModal/__tests__/InfoModal.test.tsx`.
+
+## Addendum (2026-11): each DMG has its own data root
+
+The decision says a deployment has "its own database, storage and accounts".
+For the two DMGs that was not true. Electron derives `userData` from the
+package `name`, and both are packaged from one `package.json`
+(`latentlab-desktop`); `build:mac:filescape`'s `-c.productName` / `-c.appId`
+rename the bundle, not the data directory. An installed filescape.app
+therefore opened `~/Library/Application Support/latentlab-desktop`: the same
+PostgreSQL cluster, object store, accounts, `.env`, venvs and browser profile
+as Latent Lab.app, and its home screen listed Latent Lab's datasets. Both
+apps also carried the same `LATENTLAB_INSTANCE` tag, so launching one swept
+the other's running services as orphans.
+
+**Decision.** A packaged brand keeps its data in a directory of its own, a
+sibling of the default one (`electron-app/native/data-root.js`):
+
+| build | data root |
+|---|---|
+| Latent Lab.app, dev runs | `~/Library/Application Support/latentlab-desktop` (unchanged) |
+| filescape.app | `~/Library/Application Support/filescape-desktop` |
+
+`main.js` re-points `userData` at module load, before the log directory,
+`paths.init` or `ready` read it. Everything derived from the data root
+follows it (logs, `pgdata`, `object-store`, `backend-venv`, `uv-python`,
+`parser-venv`, the runtime `.env`, the set-up marker, the Chromium profile,
+the instance tag). The name follows `latentlab-desktop` rather than the bare
+wordmark, which is a likelier name for some other program's folder; no data
+root name may contain another, because orphan cleanup matches by substring.
+
+**Existing installs are not migrated.** The shared folder cannot be
+attributed: Latent Lab.app may own it, may be running on it, and the rows in
+it may be either app's. So a filescape build that finds the shared folder
+already set up leaves it byte for byte as it is, says so once in a dialog,
+and runs first-run set-up in its own root: a new managed Python and backend
+venv (about 2 GB on disk, most of it the venv), a new empty database, a new
+account. Earlier data stays reachable from Latent Lab.app. Copying the
+PostgreSQL directory was rejected (unsafe under a running server, and it
+would duplicate the other app's datasets into filescape); so was sharing the
+backend venv between the roots (each app installs the dependencies of its
+own bundled source and rebuilds on a version change, so two apps at
+different versions would rewrite each other's environment, possibly while
+the other is running). What is shared is what was already machine-wide and
+content-addressed: Ollama's models in `~/.ollama`, and the uv and Hugging
+Face caches, so set-up downloads little that is already on the machine.
+
+**Not solved here: both apps open at once.** Separate roots remove the
+shared database and the mutual orphan sweep, and the port registry gives the
+second app shifted ports. But the client bundle has the default API and
+WebSocket URLs baked in at build time, so the second app's window would talk
+to the first app's servers. Until the client takes those URLs at run time,
+run one desktop app at a time.
