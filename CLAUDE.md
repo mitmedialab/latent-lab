@@ -111,6 +111,12 @@ behavior:
   checkpointing, dependency gating, backoff, heartbeat leases). Workers are
   OS processes (`processing_server/jobs_worker.py`), started only when
   `LATENTLAB_JOB_WORKERS > 0`.
+  Two indexes keep the queue's hot statements off the whole table
+  (migration `a5b6c7d8e9f0`): `ix_job_queue_order` (`priority DESC, id`
+  where queued) serves the claim, which otherwise checked dependencies for
+  every queued row (~95 ms per claim at 100k queued jobs, 0.1 ms with it);
+  `ix_job_key` serves `enqueue`'s dedupe lookup, which the partial unique
+  index cannot (it leaves `done` out). `tests/test_job_queue_indexes.py`.
 - **Event feed** in `shared/events.py` (per-dataset monotonic seq).
 - Postgres images are now `pgvector/pgvector:pg15`; the migration enables the
   `vector` extension. Electron/DMG: pgvector is compiled into the bundled
@@ -370,7 +376,9 @@ behavior:
   `thread` / attachments / read / flagged / replied / forwarded as
   metadata. `processing_server/utils/emlx.py` reads the container
   (length line, RFC 822 message, trailing plist) with the stdlib and never
-  raises. Content identity is the text, so a message moved to another
+  raises; a `Date` header before 1980 or more than two days ahead (a broken
+  clock, spam) falls back to Mail's receive time, and a subject is clipped
+  at 300 characters. Content identity is the text, so a message moved to another
   mailbox is a relink — and `upsert_batch`'s rename leg now takes the
   delivery's metadata, so the tag follows the move. **Permission**: macOS
   answers EPERM for `~/Library/Mail` without Full Disk Access, and
