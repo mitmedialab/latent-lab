@@ -388,6 +388,9 @@ class OllamaProvider(BaseAIProvider):
     def embedding(self, input: Union[str, List[str]], model: str, **kwargs) -> Union[List[float], List[List[float]]]:
         """Get embedding response."""
         kwargs.pop("task_type", None)  # Gemini-specific param, ignore here
+        if not isinstance(input, str):
+            return self._embed_list(list(input), model, **kwargs)
+
         endpoint = self._get_embedding_url()
         logger.debug(f"Using Ollama embedding endpoint: {endpoint}")
 
@@ -408,6 +411,48 @@ class OllamaProvider(BaseAIProvider):
                 f"Failed to get embedding response from {endpoint}: {response.status_code}, {response.text}"
             )
     
+    def _embed_list(self, inputs: List[str], model: str, **kwargs) -> List[List[float]]:
+        """One vector per text, in order, for a LIST input.
+
+        `/api/embeddings` takes a single string `prompt` (a list is a 400:
+        "cannot unmarshal array into ... prompt of type string"), so a list
+        goes to the batch endpoint `/api/embed`. A batch that exceeds the
+        model's context is split in half and retried; a server without
+        `/api/embed` (404) gets one `/api/embeddings` call per text.
+        """
+        if not inputs:
+            return []
+        endpoint = self._get_batch_embedding_url()
+        headers = {"Content-Type": "application/json"}
+        response = requests.post(
+            endpoint,
+            json={"model": model, "input": inputs, **kwargs},
+            headers=headers,
+            timeout=self.request_timeout,
+        )
+        if response.status_code == 200:
+            vectors = response.json().get("embeddings") or []
+            if len(vectors) != len(inputs):
+                raise Exception(
+                    f"Ollama {endpoint} returned {len(vectors)} embeddings for {len(inputs)} inputs"
+                )
+            return vectors
+        if response.status_code == 404 and "model" not in response.text.lower():
+            logger.warning("Ollama /api/embed not available, falling back to sequential")
+            return [self.embedding(text, model, **kwargs) for text in inputs]
+        if (
+            response.status_code == 400
+            and "context length" in response.text.lower()
+            and len(inputs) > 1
+        ):
+            mid = len(inputs) // 2
+            return self._embed_list(inputs[:mid], model, **kwargs) + self._embed_list(
+                inputs[mid:], model, **kwargs
+            )
+        raise Exception(
+            f"Failed to get embedding response from {endpoint}: {response.status_code}, {response.text}"
+        )
+
     def _get_batch_embedding_url(self) -> str:
         """Get the batch embedding URL (/api/embed)."""
         base_url = self._get_base_url()
@@ -505,6 +550,9 @@ class OllamaProvider(BaseAIProvider):
             http_session = session
         else:
             http_session = await self._get_session()
+
+        if not isinstance(input, str):
+            return await self.batch_embedding_async(list(input), model, session=session, **kwargs)
 
         endpoint = self._get_embedding_url()
         logger.debug(f"Using Ollama embedding endpoint (async): {endpoint}")
