@@ -480,6 +480,10 @@ function buildServiceEnv() {
 
   // OCR Parser
   env.OCR_PARSER_URL = `http://localhost:${parserPort}`;
+  // Where the launcher records whether the parser actually came up
+  // (native/parser-readiness.js); shared/parser_status.py reads it so a
+  // dead parser is treated as off instead of assumed up.
+  env.OCR_PARSER_STATUS_FILE = path.join(paths.dataRoot(), 'parser-status.json');
 
   // Client URLs — so Python services know how to reference the frontend
   env.NEXT_PUBLIC_API_URL = `http://localhost:${appServerPort}`;

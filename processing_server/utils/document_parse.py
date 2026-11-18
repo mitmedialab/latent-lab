@@ -23,8 +23,14 @@ PARSER_ID = "parser-service"
 
 
 def parser_enabled() -> bool:
-    """Whether this deployment runs the OCR parser service."""
-    return os.environ.get("OCR_PARSING", "false").strip().lower() == "true"
+    """Whether this deployment runs the OCR parser service: configured
+    (``OCR_PARSING``) and not reported down by the launcher that supervises
+    it (``shared.parser_status``; the desktop app)."""
+    if os.environ.get("OCR_PARSING", "false").strip().lower() != "true":
+        return False
+    from shared.parser_status import parser_down_reason
+
+    return parser_down_reason() is None
 
 
 def local_path_for(raw_ref: Optional[str]) -> Tuple[Optional[str], Optional[str]]:
@@ -51,6 +57,11 @@ def parse_raw_file(
 ) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     """``(text, parser_id, reason)``; ``text`` is None on any miss."""
     if not parser_enabled():
+        from shared.parser_status import parser_down_reason
+
+        down = parser_down_reason()
+        if down:
+            return None, None, f"the parser service is not running ({down})"
         return None, None, "the parser service is disabled (OCR_PARSING is not true)"
     path, reason = local_path_for(raw_ref)
     if path is None:

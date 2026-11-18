@@ -1204,7 +1204,17 @@ def get_data_from_folder(dataset, new_files=None, progress=None):
     # UNIVERSAL PARSER: If enabled, batch process ALL supported files
     # =========================================================================
     parser_results = {}
+    parser_down = None
     if OCR_PARSING:
+        from shared.parser_status import parser_down_reason
+
+        parser_down = parser_down_reason()
+        if parser_down:
+            logger.warning(
+                f"OCR_PARSING is on but the parser service is not running ({parser_down}); "
+                "files are read without it (scans and legacy Office files yield no text)"
+            )
+    if OCR_PARSING and not parser_down:
         # Collect all supported files for batch processing
         parser_file_items = []
         skipped_text = 0
