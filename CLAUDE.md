@@ -2003,7 +2003,7 @@ Instead of Docker Compose, Electron manages native processes:
 - **App Server**: uvicorn in a managed Python venv
 - **Processing Server**: Python in the same managed venv
 - **Client**: Pre-built Next.js standalone server
-- **OCR Parser**: Native macOS with MPS/MLX (unchanged)
+- **OCR Parser**: Native macOS with MPS/MLX, started in the background and supervised (see "OCR parser start-up" below)
 
 **Key principle**: `OBJECT_STORAGE_TYPE=minio` and `DB_LOCAL=true` are used in both Docker and Electron deployments. No separate storage or database code paths exist.
 
@@ -2022,7 +2022,49 @@ Instead of Docker Compose, Electron manages native processes:
   - `paths.js` - Centralized path resolution
   - `brand.js` - What the launcher's own windows show per packaged brand (ADR-074): `presentationFor(brand)` → wordmark, icon, theme; `pageQuery` hands it to `static/splash.html` / `static/setup.html` through `loadFile`'s query string, so a filescape.app never flashes the Latent Lab name or logo while starting. Dev runs (no `brand` in package.json) keep the Latent Lab look.
   - `process-utils.js` - Shared process management utilities
+  - `parser-readiness.js` - Watches the spawned OCR parser until `/health` answers or it exits, and records the outcome in `<data root>/parser-status.json` for the Python servers
 - `/electron-app/test/` - Node `node:test` unit tests (`npm test`). No new deps — uses the built-in runner.
+
+### OCR parser start-up
+
+`main.js` starts the parser AFTER the window's services, fire-and-forget,
+through `ocr_parser_service/run_native.sh` with `PARSER_PYTHON` (the
+uv-managed interpreter) and `PARSER_VENV_DIR=<data root>/parser-venv`. The
+data root is under `~/Library/Application Support/…`: **every path in that
+script must be quoted** (an unquoted `$PYTHON` made the parser exit 1 on
+every launch of an installed app, while the launcher logged success).
+The rules the pieces enforce:
+
+- **A venv is ready only when its imports resolve** (`venv_ready`:
+  `bin/python` + `bin/activate` + `find_spec` of `uvicorn`, `fastapi`,
+  `docling`). A directory left by an interrupted set-up is rebuilt with
+  `python -m venv --clear`, not trusted. The script announces each set-up
+  step as a `PARSER_SETUP_PHASE: <text>` line.
+- **Spawned is not started.** `native/parser-readiness.js`
+  (`superviseParser`) waits for `GET /health` or an early exit (cap
+  90 min — a first run installs a ~1.6 GB venv; models, another ~1–1.5 GB,
+  download on first use into the Hugging Face cache) and writes
+  `parser-status.json`: `starting` (+ `phase`) → `ready` | `failed`
+  (+ `detail` with the last output lines); `unavailable` when nothing
+  could be spawned; `failed` again if a ready parser later dies. The
+  launcher resets it to `starting` before the servers start.
+- **The servers read that file** (`OCR_PARSER_STATUS_FILE`, set by
+  `buildServiceEnv`; `shared/parser_status.py`, `parser_down_reason()`,
+  2 s cache, never raises, None without the env var — so Docker stacks are
+  unchanged). `failed` / `unavailable` turn the parser off for
+  `utils/document_parse.parser_enabled()` (v2 file lane: scans and
+  `.doc/.ppt/.xls` are skipped with a reason instead of failing one by
+  one), `shared/ingest/media.paired_vision_backend()` (a NEW space is not
+  declared paired; an existing paired space falls to the caption lane) and
+  the legacy step-2 parser batch. `starting` is deliberately NOT down:
+  work that reaches a parser still installing fails softly per item and
+  `/reprocess` heals it, whereas declaring a dataset's space unpaired is
+  permanent.
+
+Tests: `electron-app/test/run-native-script.test.js` (the real script with
+a stub python, spaces in every path, incomplete and failed set-ups),
+`electron-app/test/parser-readiness.test.js`, `tests/test_parser_status.py`.
+None of them runs the real install.
 
 ### Development
 

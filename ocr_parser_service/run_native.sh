@@ -59,9 +59,30 @@ find_python() {
     fi
 }
 
-# Create and setup venv if it doesn't exist
+# The marker the launcher greps for: one line per set-up phase, so a UI can
+# say what the (long) first run is doing. Keep the prefix stable.
+phase() {
+    echo "PARSER_SETUP_PHASE: $1"
+}
+
+# A venv is ready when its interpreter runs AND the service's own imports
+# resolve. A directory that merely exists is not enough: a set-up that died
+# half way (app quit, no network, disk full) leaves bin/python and pip but
+# no uvicorn, and used to be "activated" and then fail on every start.
+# find_spec, not import: importing docling pulls torch in (seconds).
+venv_ready() {
+    [ -x "$VENV_DIR/bin/python" ] || return 1
+    [ -f "$VENV_DIR/bin/activate" ] || return 1
+    "$VENV_DIR/bin/python" -c "
+import importlib.util as u, sys
+sys.exit(0 if all(u.find_spec(m) for m in ('uvicorn', 'fastapi', 'docling')) else 1)
+" > /dev/null 2>&1
+}
+
+# Create and setup venv if it doesn't exist (or is incomplete)
 setup_venv() {
-    echo -e "${YELLOW}No venv at $VENV_DIR. Setting up virtual environment...${NC}"
+    echo -e "${YELLOW}Setting up virtual environment at $VENV_DIR...${NC}"
+    echo -e "${YELLOW}First-time set-up downloads several GB (PyTorch, MLX, docling) and can take 10+ minutes.${NC}"
 
     # Find a base Python (PARSER_PYTHON override, then system)
     SYS_PYTHON=$(find_python)
@@ -75,7 +96,10 @@ setup_venv() {
 
     # Create venv
     echo -e "\n${BLUE}Creating virtual environment...${NC}"
-    "$SYS_PYTHON" -m venv "$VENV_DIR"
+    phase "creating the Python environment"
+    # --clear: an incomplete venv from an interrupted set-up is rebuilt from
+    # scratch rather than patched (no rm -rf of a path taken from the env).
+    "$SYS_PYTHON" -m venv --clear "$VENV_DIR"
 
     # Activate it
     source "$VENV_DIR/bin/activate"
@@ -83,28 +107,31 @@ setup_venv() {
     
     # Upgrade pip
     echo -e "\n${BLUE}Upgrading pip...${NC}"
-    $PYTHON -m pip install --upgrade pip
+    phase "upgrading pip"
+    "$PYTHON" -m pip install --upgrade pip
     
     # Install requirements
     echo -e "\n${BLUE}Installing dependencies (this may take a few minutes)...${NC}"
-    $PYTHON -m pip install -r requirements-native.txt
+    phase "downloading and installing dependencies (several GB)"
+    "$PYTHON" -m pip install -r requirements-native.txt
     
     # Install custom docling
     echo -e "\n${BLUE}Installing custom docling...${NC}"
+    phase "installing the document parser"
     if [ -n "$PARSER_VENV_DIR" ]; then
         # Managed (Electron) venv: non-editable copy so the install writes
         # nothing into the app bundle (read-only on a DMG mount; writes
         # would break the .app signature).
-        $PYTHON -m pip install ./custom_docling
+        "$PYTHON" -m pip install ./custom_docling
     else
-        $PYTHON -m pip install -e ./custom_docling
+        "$PYTHON" -m pip install -e ./custom_docling
     fi
     
     echo -e "\n${GREEN}Virtual environment setup complete!${NC}"
 }
 
 # Check for existing venv or create one
-if [ -d "$VENV_DIR" ]; then
+if venv_ready; then
     echo -e "${GREEN}Found venv at $VENV_DIR, activating...${NC}"
     # Deactivate any existing venv first
     if [ -n "$VIRTUAL_ENV" ]; then
@@ -114,24 +141,28 @@ if [ -d "$VENV_DIR" ]; then
     source "$VENV_DIR/bin/activate"
     PYTHON="$VENV_DIR/bin/python"
 else
+    if [ -e "$VENV_DIR" ]; then
+        echo -e "${YELLOW}Venv at $VENV_DIR is incomplete (an earlier set-up did not finish); rebuilding it.${NC}"
+    fi
     # Auto-create venv
     setup_venv
 fi
 
 echo -e "${GREEN}Using Python: $PYTHON${NC}"
-$PYTHON --version
+"$PYTHON" --version
 
 # Check for MLX (install if missing)
 echo -e "\n${BLUE}Checking MLX availability...${NC}"
-if ! $PYTHON -c "import mlx.core as mx" 2>/dev/null; then
+if ! "$PYTHON" -c "import mlx.core as mx" 2>/dev/null; then
     echo -e "${YELLOW}MLX not found, installing...${NC}"
-    $PYTHON -m pip install mlx mlx-vlm
+    phase "installing MLX"
+    "$PYTHON" -m pip install mlx mlx-vlm
 fi
-$PYTHON -c "import mlx.core as mx; print('  MLX: OK ✓')"
+"$PYTHON" -c "import mlx.core as mx; print('  MLX: OK ✓')"
 
 # Check for MPS
 echo -e "\n${BLUE}Checking MPS/Metal availability...${NC}"
-$PYTHON -c "
+"$PYTHON" -c "
 import torch
 if torch.backends.mps.is_available():
     print('  MPS/Metal: Available ✓')
@@ -180,4 +211,5 @@ echo -e "\n${GREEN}Starting OCR Parser on port $PORT...${NC}"
 echo -e "${BLUE}Press Ctrl+C to stop${NC}\n"
 
 # Start the FastAPI server
-exec $PYTHON -m uvicorn main:app --host 0.0.0.0 --port "$PORT" --reload
+phase "starting the service"
+exec "$PYTHON" -m uvicorn main:app --host 0.0.0.0 --port "$PORT" --reload

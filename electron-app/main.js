@@ -6,6 +6,7 @@ const net = require('net');
 
 const native = require('./native');
 const portRegistry = require('./native/port-registry');
+const parserReadiness = require('./native/parser-readiness');
 const { checkPortAvailable, killProcessesOnPort, waitForHttp, withPathedEnv } = require('./native/process-utils');
 
 let mainWindow;
@@ -163,6 +164,21 @@ function setSetupError(message) {
 // (Preserved from original — runs natively via run_native.sh)
 // ============================================
 
+function parserStatusFile() {
+  return parserReadiness.statusFilePath(native.paths.dataRoot());
+}
+
+/** Record that no parser will run this session, so the servers stop expecting one. */
+function markParserUnavailable(detail) {
+  parserReadiness.writeStatus(parserStatusFile(), { state: 'unavailable', detail });
+}
+
+/**
+ * Start the parser and resolve true only once its /health endpoint answers.
+ * A first run builds a multi-GB venv, so this can take many minutes; it is
+ * never awaited on the path to opening the window. The outcome is written
+ * to parser-status.json for the Python servers (native/parser-readiness.js).
+ */
 async function startParser(runtimeDir) {
   if (parserProcess) {
     log('[PARSER] Parser already running');
@@ -174,6 +190,7 @@ async function startParser(runtimeDir) {
   const parserPython = require('./native/python-manager').parserPython();
   if (!parserPython) {
     log('[PARSER] No managed or system Python available, skipping OCR parser startup');
+    markParserUnavailable('No Python interpreter is available to run the OCR parser.');
     return false;
   }
 
@@ -184,11 +201,13 @@ async function startParser(runtimeDir) {
 
   if (!fs.existsSync(parserDir)) {
     log(`[PARSER] Parser directory not found at ${parserDir}, skipping`);
+    markParserUnavailable('The OCR parser is not part of this build.');
     return false;
   }
 
   if (!fs.existsSync(runScript)) {
     log(`[PARSER] run_native.sh not found at ${runScript}, skipping`);
+    markParserUnavailable('The OCR parser is not part of this build.');
     return false;
   }
 
@@ -221,20 +240,34 @@ async function startParser(runtimeDir) {
       stdio: ['ignore', 'pipe', 'pipe']
     });
     parserProcess.unref();
+    const child = parserProcess;
 
-    parserProcess.stdout.on('data', (data) => log('[PARSER OUT]', data.toString().trim()));
-    parserProcess.stderr.on('data', (data) => logError('[PARSER ERR]', data.toString().trim()));
-    parserProcess.on('error', (err) => { logError('[PARSER] Process error:', err.message); parserProcess = null; });
-    parserProcess.on('exit', (code, signal) => {
+    child.stdout.on('data', (data) => log('[PARSER OUT]', data.toString().trim()));
+    child.stderr.on('data', (data) => logError('[PARSER ERR]', data.toString().trim()));
+    child.on('error', (err) => {
+      logError('[PARSER] Process error:', err.message);
+      if (parserProcess === child) parserProcess = null;
+    });
+    child.on('exit', (code, signal) => {
       if (code !== null) log(`[PARSER] Process exited with code ${code}`);
       else if (signal !== null) log(`[PARSER] Process killed with signal ${signal}`);
-      parserProcess = null;
+      if (parserProcess === child) parserProcess = null;
     });
 
-    log('[PARSER] OCR parser service started successfully');
-    return true;
+    // Spawned is not started: the script may die at once, or spend a long
+    // first run installing. Report what actually happens.
+    log('[PARSER] OCR parser process spawned; waiting for its health check (a first run installs several GB and can take 10+ minutes)');
+    return await parserReadiness.superviseParser({
+      child,
+      statusFile: parserStatusFile(),
+      probe: () => parserReadiness.httpProbe(`http://127.0.0.1:${parserPort}/health`),
+      log,
+      logError,
+      onPhase: (phase) => log(`[PARSER] Set-up: ${phase}`),
+    });
   } catch (err) {
     logError('[PARSER] Failed to start parser:', err.message);
+    markParserUnavailable(`The OCR parser could not be started (${err.message}).`);
     parserProcess = null;
     return false;
   }
@@ -258,6 +291,8 @@ function stopParser() {
     }
     const proc = parserProcess;
     parserProcess = null;
+    // A deliberate stop is not a parser failure: drop the exit reporting.
+    proc.removeAllListeners('exit');
     setTimeout(() => {
       try { process.kill(-pid, 'SIGKILL'); } catch (_) {}
       try { if (proc && !proc.killed) proc.kill('SIGKILL'); } catch (_) {}
@@ -333,6 +368,10 @@ async function startApp() {
   createSplashWindow();
   await setSplashStatus('Starting services...');
 
+  // The servers read the parser's state from this file; clear whatever the
+  // previous session left before they start.
+  parserReadiness.writeStatus(parserStatusFile(), { state: 'starting', phase: 'starting' });
+
   try {
     await native.startAll((message, percent) => {
       setSplashProgress(percent, message);
@@ -353,8 +392,8 @@ async function startApp() {
   Promise.resolve()
     .then(() => startParser(native.paths.appSourceRoot()))
     .then((started) => log(started
-      ? 'OCR parser service started successfully'
-      : 'OCR parser service not started (optional; Python may be unavailable)'))
+      ? 'OCR parser service is running'
+      : 'OCR parser service is NOT running (see the [PARSER] lines above); the app works without it for text files'))
     .catch((e) => logError('Failed to start parser (non-critical):', e.message));
 
   // Client readiness was already confirmed inside client.start() (it waits on

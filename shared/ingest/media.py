@@ -312,7 +312,12 @@ def paired_vision_backend() -> Optional[str]:
         return os.getenv(name, "false").strip().lower() == "true"
 
     if _flag("OCR_PARSING") and _flag("PARSER_VISION_EMBEDS"):
-        return "parser"
+        # Configured is not running: a launcher that supervises the parser
+        # (the desktop app) says when it died or was never started.
+        from shared.parser_status import parser_down_reason
+
+        if parser_down_reason() is None:
+            return "parser"
     return None
 
 
