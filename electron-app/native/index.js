@@ -15,6 +15,7 @@ const serviceManager = require('./service-manager');
 const orphanCleanup = require('./orphan-cleanup');
 const setup = require('./setup');
 const brand = require('./brand');
+const dataRootModule = require('./data-root');
 const { packageBrand } = require('./python-manager');
 
 function init(electronApp, logger) {
@@ -35,6 +36,9 @@ module.exports = {
   packageBrand,
   presentationFor: brand.presentationFor,
   brandPageQuery: brand.pageQuery,
+  applyDataRoot: dataRootModule.applyDataRoot,
+  sharedDataNoticeNeeded: dataRootModule.sharedDataNoticeNeeded,
+  markSharedDataNoticeShown: dataRootModule.markSharedDataNoticeShown,
   checkPrerequisites: setup.checkPrerequisites,
   ensureSetup: serviceManager.ensureSetup,
   startAll: serviceManager.startAll,

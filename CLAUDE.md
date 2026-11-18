@@ -1663,7 +1663,8 @@ opens only the social-media door; its landing offers "Explore a sample map"
 only when `MIRROR_SAMPLE_DATASET_SLUG` names a public dataset. The client
 bakes `NEXT_PUBLIC_LATENTLAB_APP` / `NEXT_PUBLIC_LATENTLAB_SURFACE` at build
 time (Dockerfile build args / `build-client.sh`), which drives presentation
-only. Each app runs its own database and accounts; no schema change is
+only. Each app runs its own database and accounts (the two DMGs through
+their own data roots, `electron-app/native/data-root.js`); no schema change is
 involved. Brand components live under `client/src/components/brand/<brand>/`
 and tokens under `client/src/styles/brands/`. A full-page brand screen must
 be its own scroll container: the app shell keeps `body { overflow: hidden }`
@@ -2029,6 +2030,7 @@ Instead of Docker Compose, Electron manages native processes:
   - `setup.js` - First-run setup (venv, DB init, migrations)
   - `paths.js` - Centralized path resolution
   - `brand.js` - What the launcher's own windows show per packaged brand (ADR-074): `presentationFor(brand)` → wordmark, icon, theme; `pageQuery` hands it to `static/splash.html` / `static/setup.html` through `loadFile`'s query string, so a filescape.app never flashes the Latent Lab name or logo while starting. Dev runs (no `brand` in package.json) keep the Latent Lab look.
+  - `data-root.js` - Where a packaged build keeps its data (ADR-074 addendum). Electron derives `userData` from the package `name`, and both DMGs are packaged from one package.json (`latentlab-desktop`; electron-builder's `-c.productName` / `-c.appId` rename the bundle, not the data directory), so `applyDataRoot(app, brand)` re-points `userData` for a packaged brand: filescape.app uses `~/Library/Application Support/filescape-desktop`, Latent Lab.app and dev runs stay on `latentlab-desktop`. `main.js` calls it at module load, ahead of every `userData` read (the log directory, `paths.init`) and of `ready`. Everything under the data root follows: logs, `pgdata`, `object-store`, `backend-venv`, `uv-python`, `parser-venv`, `latentlab-runtime/.env`, `.setup-complete`, the Chromium profile (cookies) and the `LATENTLAB_INSTANCE` tag, so each app's orphan cleanup leaves the other's services alone. No data root name may contain another (the cleanup matches by substring). A build that finds the shared folder already set up says once (a dialog, marker `.data-root-notice`) that earlier data is still there; it never moves, copies or deletes it. `~/.ollama` models and the uv / Hugging Face caches stay shared by design. Running both apps AT ONCE is still unsupported: the port registry shifts the second app's services, but the client bundle has `http://localhost:8000` / `ws://localhost:8765` baked in at build time (`scripts/build-client.sh`), so the second app's window would call the first app's API. Tests: `test/data-root.test.js`.
   - `process-utils.js` - Shared process management utilities
   - `parser-readiness.js` - Watches the spawned OCR parser until `/health` answers or it exits, and records the outcome in `<data root>/parser-status.json` for the Python servers
 - `/electron-app/test/` - Node `node:test` unit tests (`npm test`). No new deps — uses the built-in runner.
@@ -2099,7 +2101,8 @@ cd electron-app
 # 3. Build the DMG
 npm run build:mac
 
-# Branded DMG (ADR-074): filescape.app — own appId/productName/icon/data root,
+# Branded DMG (ADR-074): filescape.app — own appId/productName/icon and its own
+# data root (~/Library/Application Support/filescape-desktop, native/data-root.js),
 # installs beside Latent Lab.app. The prebuild bakes NEXT_PUBLIC_LATENTLAB_APP
 # into the client, renders build/icons/filescape.icns from the committed SVGs
 # (scripts/build-icons.js, sharp + iconutil), and electron-builder writes

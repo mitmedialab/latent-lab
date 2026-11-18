@@ -14,6 +14,10 @@ let splashWindow;
 // The packaged brand (ADR-074): null on a plain `electron .` dev run.
 const packagedBrand = native.packageBrand();
 const brandName = native.presentationFor(packagedBrand).name;
+// A packaged brand keeps its data in its own directory (native/data-root.js).
+// This must stay ahead of every `userData` read — the log directory below,
+// `paths.init` — and of the `ready` event; an unbranded build is unchanged.
+const dataRoots = native.applyDataRoot(app, packagedBrand);
 let setupWindow;
 let lastRuntimeDir = null;
 let logStream = null;
@@ -337,6 +341,30 @@ async function startApp() {
     );
     app.quit();
     return;
+  }
+
+  // A branded build used to share the unbranded app's data directory. It now
+  // starts from its own, so say once where the earlier data is — it is left
+  // exactly as it was (the other app may own it).
+  if (native.sharedDataNoticeNeeded(dataRoots)) {
+    log(`[DATA-ROOT] Earlier builds kept ${brandName} data in ${dataRoots.sharedRoot}; ` +
+      `this build uses ${dataRoots.dataRoot} and leaves the old folder untouched`);
+    try {
+      await dialog.showMessageBox({
+        type: 'info',
+        buttons: ['Continue'],
+        message: `${brandName} now keeps its data in its own folder`,
+        detail:
+          `Earlier builds shared a data folder with Latent Lab. This build sets itself up ` +
+          `from scratch in:\n${dataRoots.dataRoot}\n\n` +
+          `Anything you created before is still in:\n${dataRoots.sharedRoot}\n` +
+          `That folder has not been changed, and Latent Lab still opens it. ` +
+          `You will create a new account here, and set-up takes a few minutes.`,
+      });
+      native.markSharedDataNoticeShown(dataRoots);
+    } catch (e) {
+      logError('[DATA-ROOT] Could not show the data folder notice:', e.message);
+    }
   }
 
   // Check if first-time setup is needed

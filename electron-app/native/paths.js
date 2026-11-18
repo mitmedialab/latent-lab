@@ -2,7 +2,10 @@
  * Centralized path resolution for native Latent Lab deployment.
  *
  * In development (app.isPackaged === false) paths resolve relative to the repo root.
- * In a packaged .app they resolve under ~/Library/Application Support/Latent Lab/.
+ * In a packaged .app they resolve under Electron's `userData`:
+ * ~/Library/Application Support/latentlab-desktop for Latent Lab.app, and the
+ * brand's own directory (data-root.js, e.g. .../filescape-desktop) for a
+ * branded build — main.js re-points `userData` before this module is used.
  */
 
 const path = require('path');
@@ -18,7 +21,7 @@ function isPackaged() {
   return _appRef ? _appRef.isPackaged : false;
 }
 
-/** ~/Library/Application Support/Latent Lab */
+/** The app's data directory (`userData`; per packaged brand, see data-root.js) */
 function dataRoot() {
   if (!_appRef) throw new Error('paths.init(app) must be called first');
   return path.join(_appRef.getPath('userData'));
