@@ -112,6 +112,10 @@ async function mount() {
     return utils;
 }
 
+// The tiles format the count in the runtime's locale (`toLocaleString()`),
+// which is not en-US on every CI runner.
+const COUNT = (2000).toLocaleString();
+
 describe('home screen on the Algorithmic Mirror build', () => {
     beforeEach(() => {
         brandRef.current = 'mirror';
@@ -170,7 +174,7 @@ describe('home screen on the platform build', () => {
         expect(screen.getByText('LOGIN')).toBeInTheDocument();
         expect(screen.getByText('ABOUT')).toBeInTheDocument();
         expect(screen.getByPlaceholderText('Search datasets...')).toBeInTheDocument();
-        expect(screen.getByText('Points: 2,000')).toBeInTheDocument();
+        expect(screen.getByText(`Points: ${COUNT}`)).toBeInTheDocument();
         expect(screen.getByText(/^1\s+dataset$/)).toBeInTheDocument();
         expect(screen.queryByText(PLATFORM_DISCLAIMER)).toBeNull();
     });
@@ -190,7 +194,7 @@ describe('home screen on the filescape build', () => {
         expect(screen.getByText('New landscape')).toBeInTheDocument();
         expect(screen.getByText('Sign in')).toBeInTheDocument();
         expect(screen.getByText('About')).toBeInTheDocument();
-        expect(screen.getByText('2,000 files')).toBeInTheDocument();
+        expect(screen.getByText(`${COUNT} files`)).toBeInTheDocument();
         // None of the platform's or Mirror's wording.
         expect(screen.queryByText('UPLOAD')).toBeNull();
         expect(screen.queryByText('LOGIN')).toBeNull();
