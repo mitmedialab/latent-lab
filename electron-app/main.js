@@ -18,6 +18,26 @@ const brandName = native.presentationFor(packagedBrand).name;
 // This must stay ahead of every `userData` read — the log directory below,
 // `paths.init` — and of the `ready` event; an unbranded build is unchanged.
 const dataRoots = native.applyDataRoot(app, packagedBrand);
+// One running copy per data root. A second launch (a double-click while the
+// first is still starting, or anything that executes the app binary again)
+// would start a second set of services on the same Postgres data directory.
+// The lock is keyed on userData, so it must follow applyDataRoot: filescape
+// and Latent Lab each hold their own and still run side by side.
+const hasInstanceLock = app.requestSingleInstanceLock();
+if (!hasInstanceLock) {
+  // exit, not quit: quit runs the shutdown handlers below, whose service
+  // sweep is keyed on the data root and would stop the FIRST copy's services.
+  app.exit(0);
+} else {
+  app.on('second-instance', () => {
+    const win = mainWindow || setupWindow || splashWindow;
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+  });
+}
 let setupWindow;
 let lastRuntimeDir = null;
 let logStream = null;
@@ -455,7 +475,7 @@ async function startApp() {
 // Application Lifecycle
 // ============================================
 
-app.whenReady().then(startApp);
+if (hasInstanceLock) app.whenReady().then(startApp);
 
 app.on('window-all-closed', async () => {
   stopParser();
