@@ -96,3 +96,38 @@ def test_a_short_answer_is_refused(client, monkeypatch):
     _record(monkeypatch, lambda url, body: _Reply(200, {"embeddings": [[1.0]]}))
     with pytest.raises(Exception, match="1 embeddings for 2 inputs"):
         client.embedding(input=["a", "b"], model="m")
+
+
+def test_one_text_over_the_context_length_is_embedded_by_its_head(client, monkeypatch):
+    """Token-dense text (URLs, encoded data) overruns the context inside the
+    chunk budget and Ollama's own truncation does not rescue it; one such
+    message used to fail its embed job and, through the DAG, the dataset."""
+    seen = []
+
+    def answer(url, body):
+        text = body["input"][0]
+        seen.append(len(text))
+        if len(text) > 1000:
+            return _Reply(400, '{"error":"the input length exceeds the context length"}')
+        return _Reply(200, {"embeddings": [[float(len(text))]]})
+
+    _record(monkeypatch, answer)
+    vectors = client.embedding(input=["x" * 5000], model="m")
+    assert seen == [5000, 3000, 1800, 1080, 648]
+    assert vectors == [[648.0]]
+
+
+def test_a_short_text_refused_for_context_is_still_an_error(client, monkeypatch):
+    _record(monkeypatch, lambda url, body: _Reply(400, '{"error":"the input length exceeds the context length"}'))
+    with pytest.raises(Exception, match="context length"):
+        client.embedding(input=["short"], model="m")
+
+
+def test_a_long_text_inside_a_batch_does_not_fail_its_neighbours(client, monkeypatch):
+    def answer(url, body):
+        if any(len(t) > 1000 for t in body["input"]):
+            return _Reply(400, '{"error":"the input length exceeds the context length"}')
+        return _Reply(200, {"embeddings": [[float(len(t))] for t in body["input"]]})
+
+    _record(monkeypatch, answer)
+    assert client.embedding(input=["a", "x" * 2000, "bb"], model="m") == [[1.0], [720.0], [2.0]]

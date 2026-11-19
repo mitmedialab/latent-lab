@@ -11,6 +11,20 @@ from ...utils.logging import get_logger
 logger = get_logger()
 
 
+# A text Ollama refuses as over the context length is cut to this share of
+# its length and retried, down to a floor below which the refusal is real.
+_CONTEXT_SHRINK_FACTOR = 0.6
+_CONTEXT_SHRINK_FLOOR = 200
+
+
+def _shrink_for_context(text: str):
+    """The head of ``text`` to retry with, or None when it is already too
+    short for a context-length refusal to be about its length."""
+    if len(text) <= _CONTEXT_SHRINK_FLOOR:
+        return None
+    return text[: max(_CONTEXT_SHRINK_FLOOR, int(len(text) * _CONTEXT_SHRINK_FACTOR))]
+
+
 class OllamaProvider(BaseAIProvider):
     """Ollama provider implementation."""
 
@@ -440,15 +454,22 @@ class OllamaProvider(BaseAIProvider):
         if response.status_code == 404 and "model" not in response.text.lower():
             logger.warning("Ollama /api/embed not available, falling back to sequential")
             return [self.embedding(text, model, **kwargs) for text in inputs]
-        if (
-            response.status_code == 400
-            and "context length" in response.text.lower()
-            and len(inputs) > 1
-        ):
-            mid = len(inputs) // 2
-            return self._embed_list(inputs[:mid], model, **kwargs) + self._embed_list(
-                inputs[mid:], model, **kwargs
-            )
+        if response.status_code == 400 and "context length" in response.text.lower():
+            if len(inputs) > 1:
+                mid = len(inputs) // 2
+                return self._embed_list(inputs[:mid], model, **kwargs) + self._embed_list(
+                    inputs[mid:], model, **kwargs
+                )
+            # ONE text over the model's context. Ollama's own truncation does
+            # not rescue token-dense text (URLs, encoded data, long ids), so
+            # embed its head: keep shrinking until the model accepts it.
+            shorter = _shrink_for_context(inputs[0])
+            if shorter is not None:
+                logger.warning(
+                    f"Ollama embedding input of {len(inputs[0])} chars exceeds {model}'s "
+                    f"context length; embedding its first {len(shorter)} chars"
+                )
+                return self._embed_list([shorter], model, **kwargs)
         raise Exception(
             f"Failed to get embedding response from {endpoint}: {response.status_code}, {response.text}"
         )
@@ -508,6 +529,19 @@ class OllamaProvider(BaseAIProvider):
                     return embeddings
                 elif response.status == 400:
                     response_text = await response.text()
+                    if "context length" in response_text.lower() and len(inputs) == 1:
+                        shorter = _shrink_for_context(inputs[0])
+                        if shorter is None:
+                            raise Exception(
+                                f"Failed to get embedding response from {endpoint}: {response.status}, {response_text}"
+                            )
+                        logger.warning(
+                            f"Ollama embedding input of {len(inputs[0])} chars exceeds {model}'s "
+                            f"context length; embedding its first {len(shorter)} chars"
+                        )
+                        return await self._batch_embed_with_split(
+                            [shorter], model, session, min_batch, **kwargs,
+                        )
                     if "context length" in response_text.lower() and len(inputs) > min_batch:
                         # Split batch in half and retry each half
                         mid = len(inputs) // 2
