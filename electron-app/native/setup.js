@@ -116,6 +116,14 @@ function ensureEnvFile() {
     ensureAuthSecret(envFile);
     // Add any new keys from the template that are missing
     ensureMissingEnvKeys(envFile);
+    // A brand whose default chat model changed after this file was written
+    // gets it once (python-manager.applyBrandChatModel).
+    const existing = fs.readFileSync(envFile, 'utf8');
+    const updated = python.applyBrandChatModel(existing, python.packageBrand());
+    if (updated !== existing) {
+      fs.writeFileSync(envFile, updated);
+      _log('[SETUP] .env: brand default chat model applied');
+    }
     return;
   }
 
@@ -130,7 +138,10 @@ function ensureEnvFile() {
     if (brand) {
       fs.writeFileSync(
         envFile,
-        python.applyBrandToEnvContent(fs.readFileSync(envFile, 'utf8'), brand),
+        python.applyBrandChatModel(
+          python.applyBrandToEnvContent(fs.readFileSync(envFile, 'utf8'), brand),
+          brand,
+        ),
       );
       _log(`[SETUP] .env pinned to branded app: ${brand}`);
     }
