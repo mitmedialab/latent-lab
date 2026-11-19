@@ -1,8 +1,8 @@
 /**
  * Next.js client lifecycle manager for native Electron deployment.
  *
- * Serves the pre-built Next.js standalone app using Node.js (from Electron's
- * bundled Node or system Node). Same build output as the Docker client service.
+ * Serves the pre-built Next.js standalone app using Node.js (the app's own
+ * executable in Node mode — see clientRuntime). Same build output as the Docker client service.
  */
 
 const path = require('path');
@@ -27,20 +27,18 @@ function setLogger(logger) {
   _log = logger;
 }
 
-/** Find the Node.js binary to use for serving the client. */
-function findNodeBinary() {
-  // Prefer system Node if available, since Electron's Node may have
-  // incompatible module paths. The standalone Next.js server is plain Node.
-  const candidates = [
-    '/opt/homebrew/bin/node',
-    '/usr/local/bin/node',
-  ];
-  for (const p of candidates) {
-    if (fs.existsSync(p)) return p;
-  }
-
-  // Fall back to Electron's own Node binary
-  return process.execPath;
+/**
+ * How to run the standalone Next.js server: the app's own executable in Node
+ * mode. `ELECTRON_RUN_AS_NODE=1` is what makes it Node; WITHOUT it the
+ * executable is the app, so spawning it with `server.js` opened a second
+ * filescape, which opened a third, and so on until the machine gave up. That
+ * was every Mac without a Homebrew Node — the launcher used to prefer
+ * `/opt/homebrew/bin/node` / `/usr/local/bin/node` and only then fall back to
+ * `process.execPath`, bare. One runtime for everyone now: the Node the app
+ * ships (Electron 33 → Node 20), not whichever version a machine has.
+ */
+function clientRuntime(execPath = process.execPath) {
+  return { bin: execPath, env: { ELECTRON_RUN_AS_NODE: '1' } };
 }
 
 /** Check if the pre-built standalone client exists. */
@@ -67,12 +65,13 @@ async function start() {
     );
   }
 
-  const nodeBin = findNodeBinary();
+  const runtime = clientRuntime();
+  const nodeBin = runtime.bin;
   const port = getPort();
   _log(`[CLIENT] Starting Next.js standalone on port ${port} (node: ${nodeBin})...`);
 
   // Build environment for the client
-  const env = { ...process.env };
+  const env = { ...process.env, ...runtime.env };
   env.PORT = String(port);
   env.HOSTNAME = '0.0.0.0';
 
@@ -136,6 +135,7 @@ async function stop() {
 module.exports = {
   CLIENT_PORT: DEFAULT_CLIENT_PORT,  // Preferred default — use getPort() for resolved port
   getPort,
+  clientRuntime,
   setLogger,
   isClientBuilt,
   start,
