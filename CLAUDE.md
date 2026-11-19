@@ -164,7 +164,10 @@ behavior:
   parity landed in phases on top of it: the search bar projects the query
   with the promoted layout's model (`serving_v2.project_query`), the home
   tile counts v2 items and reads progress from the job table
-  (`serving_v2.get_progress`), `/data` rows + the bounds overview carry
+  (`serving_v2.get_progress`; `progress_percent` never answers 100 while a
+  job is queued or running, because the home screen reads 100 as
+  "finished" and reloads the list — `tests/test_v2_progress_percent.py`),
+  `/data` rows + the bounds overview carry
   cluster fields from the dataset's cluster topic set
   (`cluster_assignments`, a per-page join) and `/cluster-labels` serves
   that set's nodes; the chat agent's current-dataset tools read v2 through

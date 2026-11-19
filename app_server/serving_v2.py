@@ -1061,6 +1061,22 @@ def missing_topics_warning(session: Session, dataset) -> Optional[str]:
     return text + "; reprocess the dataset to rebuild them"
 
 
+def progress_percent(totals: dict) -> int:
+    """Done jobs over all live jobs, in percent — and never 100 while any
+    job is queued or running. A mailbox-sized build is ~100,000 per-item
+    jobs followed by three long ones (labelling alone runs for hours), so
+    the plain ratio rounds to 100 with the build far from over, and the
+    home screen reads ``progress == 100`` as "finished": it reloaded the
+    dataset list on every poll, flickering between the loading line and
+    the tiles for as long as labelling ran."""
+    active = totals.get("queued", 0) + totals.get("running", 0)
+    considered = active + totals.get("done", 0)
+    if not considered:
+        return 0
+    percent = int(round(100.0 * totals.get("done", 0) / considered))
+    return min(percent, 99) if active else percent
+
+
 def get_progress(session: Session, dataset) -> dict:
     """The home tile's /progress document for a v2 dataset, read from the
     job table instead of the legacy processor's in-memory map (which never
@@ -1086,8 +1102,7 @@ def get_progress(session: Session, dataset) -> dict:
         per_kind.setdefault(kind, {})[state] = int(n)
         if state in totals:
             totals[state] += int(n)
-    considered = totals["queued"] + totals["running"] + totals["done"]
-    percent = int(round(100.0 * totals["done"] / considered)) if considered else 0
+    percent = progress_percent(totals)
 
     status = getattr(dataset, "status", None)
     base = {"total_steps": V2_PROGRESS_TOTAL_STEPS, "engine": "v2", "jobs": totals}
