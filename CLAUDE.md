@@ -2223,6 +2223,13 @@ Uses `env.electron.template`. Key differences from Docker templates:
 - `DB_HOST=localhost` (not `postgres` Docker service name)
 - `STORAGE_HOST=localhost:9000` (not the `object-store` Docker service name)
 - `OLLAMA_BASE_URL=http://localhost:11434` (not `ollama` Docker service name)
+- `CHAT_MODEL` is the template's `llama3`, except in a packaged filescape.app,
+  whose `.env` gets `gemma3:4b` (`python-manager.applyBrandChatModel`,
+  `BRAND_CHAT_MODELS`): it labels a cluster in about half the time, and a
+  mailbox-sized landscape has hundreds of clusters. Applied when the file is
+  created and once to an existing file that still carries the untouched
+  template line (a marker comment makes it one-time, so a hand-set
+  `llama3` sticks); AI Settings still wins over the file.
 - `LIVE_SOURCES_PATH`, `GIT_REPOS_PATH`, `TELEMETRY_EVENTS_PATH` default to
   `live-sources/`, `repos/`, `telemetry-events/` under the app's data root
   (`python-manager.applyLocalStatePaths`; a value in `.env` wins). Their

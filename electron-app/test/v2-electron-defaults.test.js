@@ -20,6 +20,7 @@ const {
   applyAppIdentity,
   applyLocalStatePaths,
   applyBrandToEnvContent,
+  applyBrandChatModel,
 } = require('../native/python-manager');
 const { verifyBundledExtensions } = require('../native/postgres-manager');
 
@@ -138,4 +139,31 @@ test('verifyBundledExtensions names the missing extension and the fix', () => {
       /missing required extension\(s\): vector/.test(err.message) &&
       /download-binaries\.sh pgsql/.test(err.message),
   );
+});
+
+test('applyBrandChatModel gives filescape gemma3:4b in place of the template llama3', () => {
+  const out = applyBrandChatModel('AI_PROVIDER=ollama\nCHAT_MODEL=llama3\nEMBEDDING_MODEL=nomic-embed-text\n', 'filescape');
+  assert.match(out, /^CHAT_MODEL=gemma3:4b$/m);
+  assert.doesNotMatch(out, /^CHAT_MODEL=llama3$/m);
+  assert.match(out, /^EMBEDDING_MODEL=nomic-embed-text$/m);
+});
+
+test('applyBrandChatModel runs once: a llama3 set back by hand is kept', () => {
+  const first = applyBrandChatModel('CHAT_MODEL=llama3\n', 'filescape');
+  const reverted = first.replace('CHAT_MODEL=gemma3:4b', 'CHAT_MODEL=llama3');
+  assert.equal(applyBrandChatModel(reverted, 'filescape'), reverted);
+  assert.equal(applyBrandChatModel(first, 'filescape'), first);
+});
+
+test('applyBrandChatModel leaves other models, commented lines and other brands alone', () => {
+  for (const content of ['CHAT_MODEL=gpt-4o-mini\n', '# CHAT_MODEL=llama3\n', 'CHAT_MODEL=llama3.1:8b\n', 'A=1\n']) {
+    assert.equal(applyBrandChatModel(content, 'filescape'), content);
+  }
+  assert.equal(applyBrandChatModel('CHAT_MODEL=llama3\n', null), 'CHAT_MODEL=llama3\n');
+  assert.equal(applyBrandChatModel('CHAT_MODEL=llama3\n', 'platform'), 'CHAT_MODEL=llama3\n');
+});
+
+test('the real env template carries the line applyBrandChatModel replaces', () => {
+  const template = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'env.electron.template'), 'utf8');
+  assert.match(applyBrandChatModel(template, 'filescape'), /^CHAT_MODEL=gemma3:4b$/m);
 });

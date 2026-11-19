@@ -150,6 +150,40 @@ function applyBrandToEnvContent(content, brand) {
   return `${content.replace(/\s*$/, '')}\n${line}\n`;
 }
 
+/**
+ * Local chat model a packaged brand ships with, where it differs from the
+ * template's `llama3`. filescape labels hundreds of clusters per landscape
+ * with the local model; gemma3:4b answers a labelling prompt in about half
+ * the time of llama3 on Apple silicon and is a smaller download.
+ */
+const BRAND_CHAT_MODELS = {
+  filescape: 'gemma3:4b',
+};
+
+/** The chat model the env template ships; only this value is ever replaced. */
+const TEMPLATE_CHAT_MODEL = 'llama3';
+
+/** Comment line recording that the brand's chat model was applied (once). */
+const BRAND_CHAT_MODEL_MARKER = '# Brand default chat model applied';
+
+/**
+ * Give a packaged brand's `.env` its own default chat model. Pure. Only the
+ * template's untouched `CHAT_MODEL=llama3` line is replaced, and only once:
+ * the marker comment makes a later run a no-op, so a user who sets
+ * `CHAT_MODEL=llama3` back by hand keeps it. A no-op without a brand, for a
+ * brand with no model of its own, and when the file sets any other model.
+ */
+function applyBrandChatModel(content, brand) {
+  const key = typeof brand === 'string' ? brand.trim().toLowerCase() : '';
+  const model = Object.prototype.hasOwnProperty.call(BRAND_CHAT_MODELS, key)
+    ? BRAND_CHAT_MODELS[key]
+    : null;
+  if (!model || content.includes(BRAND_CHAT_MODEL_MARKER)) return content;
+  const line = new RegExp(`^CHAT_MODEL=${TEMPLATE_CHAT_MODEL}[ \\t]*$`, 'm');
+  if (!line.test(content)) return content;
+  return content.replace(line, `${BRAND_CHAT_MODEL_MARKER} (${key})\nCHAT_MODEL=${model}`);
+}
+
 // ---------------------------------------------------------------------------
 // Environment for uv commands
 // ---------------------------------------------------------------------------
@@ -648,6 +682,8 @@ module.exports = {
   applyAppIdentity,
   applyLocalStatePaths,
   applyBrandToEnvContent,
+  applyBrandChatModel,
+  BRAND_CHAT_MODELS,
   packageBrand,
   buildServiceEnv,
   startAppServer,
