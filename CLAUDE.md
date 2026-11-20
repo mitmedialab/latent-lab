@@ -218,7 +218,14 @@ behavior:
   hierarchy levels; labels come from the nearest-centroid sample with
   body leads (never the title chunk), boilerplate-stripped titles
   (`title_boilerplate`), the dataset description, the taken labels, and a
-  re-prompt before any `unique_label` suffix. A new v2 layout is UMAP
+  re-prompt before any `unique_label` suffix. The taken labels a prompt
+  lists are bounded: the labels drawn beside the node (coarsest layer,
+  ancestors, siblings — `_labels_beside`), at most `MAX_PROMPT_LABELS`
+  (60, the ones sharing words with the samples first — `prompt_labels`),
+  and a re-prompt names the label the answer collided with. Listing every
+  label of the build passed an 8k context at ~1,300 nodes: the local
+  model's prompt was truncated, each call took minutes and nearly every
+  answer was re-prompted. A new v2 layout is UMAP
   where umap-learn is installed unless `projection_method` pins PCA
   (`resolve_projection_method`); UMAP refits keep their Procrustes
   alignment in `params["align"]`. The Settings panel offers the Labelling
