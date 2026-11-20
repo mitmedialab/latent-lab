@@ -85,9 +85,8 @@ removes its own state only.
   made here — a relinked item now takes the delivery's metadata, so the
   tag follows the move. A flag change rewrites the file without changing
   the text: the metadata is refreshed, nothing is re-embedded.
-- **Size.** `mail_max_messages` (default 25,000; 0 = all) keeps the most
-  recently changed messages. A first map of a very large store would
-  otherwise take days on a local embedding model.
+- **Size.** Every message, newest first (revised; see "Addendum: the
+  whole mailbox" below). `mail_max_messages` > 0 is a hard cap instead.
 - **Unreadable is an error.** `os.walk` swallows permission errors and
   yields nothing; a sync would read that as "every message was deleted"
   and empty the map. The adapter lists the store explicitly and fails the
@@ -152,3 +151,48 @@ adapter walk / cap / delivery / permission failures, gating, settings),
 (pgvector Postgres), the `apple_mail` cases in
 `tests/test_default_engine_doors.py`, `electron-app/test/mail-access.test.js`,
 `client/src/components/brand/filescape/__tests__/NewLandscape.mail.test.tsx`.
+
+## Addendum: the whole mailbox
+
+The first version kept the 25,000 most recently changed messages and
+stopped there, because one batch over a 200,000-message store means days of
+local embedding and labelling before any map exists. That made the cap the
+product: a person's mail map silently left out most of their mail. A mail
+map should hold all of it and keep up with what arrives.
+
+- **Newest first, then everything.** The first sync admits the
+  `FIRST_TRANCHE` (25,000) most recently changed messages, so the first map
+  takes what it took before. Every later sync that finds the dataset idle
+  (status `complete`, no other job queued or running — the v2 sync tells
+  the adapter through `set_backfill_ready`) admits the next
+  `BACKFILL_TRANCHE` (10,000) older messages as an ordinary delta: they are
+  embedded, placed on the promoted layout and joined to their nearest
+  cluster like any later batch. The sync result carries
+  `backfill: {admitted, total, complete}`.
+- **A cutoff, not a count.** What is admitted is every message whose mtime
+  is at or above a cutoff persisted in the adapter's state directory
+  (`backfill.json`). Counting the newest N instead would retract an old
+  message each time a new one arrived. A dataset made before this change
+  has a manifest and no cutoff: its cutoff starts at the oldest message it
+  already holds, so nothing on the map is retracted and it widens from
+  there.
+- **A cap is still available.** `mail_max_messages` > 0 keeps the N most
+  recently changed messages with no backfill; unset or 0 is everything.
+- **The map is rebuilt as it grows.** Laid out and labelled from the first
+  tranche alone, the map would describe recent mail only. New mail maps get
+  `auto_promote: true` at the door (a request can say `false`), so the
+  generation the drift trigger builds when the map has doubled since its
+  last fit (`LATENTLAB_REFIT_DRIFT_FRACTION`) is promoted: a new layout,
+  Procrustes-aligned to the old one, and new labels. Each rebuild is a full
+  labelling pass, during which the backfill waits.
+- **The drift trigger builds a generation once.** It re-enqueued the forced
+  topic rebuild on every sync once a dataset had doubled and its next
+  generation sat unpromoted — on any live source, a relabelling of the
+  whole map every sync interval. It now returns when that generation
+  exists (`building` or `ready`).
+- **One walk per sync.** The backfill step, the manifest diff and the
+  full-state listing share one listing of the store.
+
+Not changed: a wiped state directory still reads as a first sync (the
+newest tranche as a snapshot), which retracts older items until the
+backfill re-admits them.

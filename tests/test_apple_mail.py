@@ -297,15 +297,124 @@ def test_the_walk_takes_only_messages_of_real_mailboxes(adapter_factory):
     ])
 
 
-def test_the_cap_keeps_the_most_recently_changed_messages(adapter_factory):
-    root = adapter_factory.root
-    for n in range(1, 6):
-        path = put(root, ["INBOX"], f"{n}.emlx", emlx_bytes(message(subject=f"m{n}")))
-        os.utime(path, (1790000000 + n, 1790000000 + n))
-    names = lambda rels: sorted(os.path.basename(r) for r in rels)  # noqa: E731
-    assert names(adapter_factory(max_messages=2)._walk_processable()) == ["4.emlx", "5.emlx"]
-    assert len(adapter_factory(max_messages=0)._walk_processable()) == 5   # 0 = all
-    assert len(adapter_factory()._walk_processable()) == 5                 # default cap is far above
+def _numbered(root, n, start=1):
+    """n messages m<start>.. in INBOX, each one second newer than the last."""
+    paths = []
+    for i in range(start, start + n):
+        path = put(root, ["INBOX"], f"{i}.emlx", emlx_bytes(message(subject=f"m{i}")))
+        os.utime(path, (1790000000 + i, 1790000000 + i))
+        paths.append(path)
+    return paths
+
+
+def _names(rels):
+    return sorted(int(os.path.basename(r).split(".")[0]) for r in rels)
+
+
+def test_every_message_is_mapped_by_default(adapter_factory):
+    _numbered(adapter_factory.root, 5)
+    assert _names(adapter_factory()._walk_processable()) == [1, 2, 3, 4, 5]
+    assert _names(adapter_factory(max_messages=0)._walk_processable()) == [1, 2, 3, 4, 5]
+
+
+def test_an_explicit_cap_keeps_the_most_recently_changed_messages(adapter_factory):
+    _numbered(adapter_factory.root, 5)
+    capped = adapter_factory(max_messages=2)
+    assert _names(capped._walk_processable()) == [4, 5]
+    asyncio.run(capped.fetch_changes_v2(None))
+    asyncio.run(capped.fetch_changes_v2(None))
+    assert _names(capped._walk_processable()) == [4, 5]          # a cap never backfills
+
+
+def test_a_large_store_is_mapped_newest_first_then_backfilled(adapter_factory, monkeypatch):
+    from live_sources import apple_mail_adapter as mod
+
+    monkeypatch.setattr(mod, "FIRST_TRANCHE", 4)
+    monkeypatch.setattr(mod, "BACKFILL_TRANCHE", 3)
+    _numbered(adapter_factory.root, 10)
+    base = lambda paths: _names(paths)  # noqa: E731
+
+    adapter = adapter_factory()
+    first = asyncio.run(adapter.fetch_changes_v2(None))
+    assert first.full_state and base(first.new_files) == [7, 8, 9, 10]
+    assert adapter.backfill_status() == {"admitted": 4, "total": 10, "complete": False}
+
+    # The dataset is still building: the next sync admits nothing older.
+    adapter = adapter_factory()
+    adapter.set_backfill_ready(False)
+    busy = asyncio.run(adapter.fetch_changes_v2(first.sync_token))
+    assert busy.is_empty() and not busy.full_state
+
+    # Idle: one tranche per sync, as a plain delta, until all are in.
+    adapter = adapter_factory()
+    adapter.set_backfill_ready(True)
+    second = asyncio.run(adapter.fetch_changes_v2(busy.sync_token))
+    assert not second.full_state and base(second.new_files) == [4, 5, 6]
+    assert not second.deleted_files
+
+    adapter = adapter_factory()
+    third = asyncio.run(adapter.fetch_changes_v2(second.sync_token))
+    assert base(third.new_files) == [1, 2, 3] and not third.deleted_files
+    assert adapter.backfill_status() == {"admitted": 10, "total": 10, "complete": True}
+
+    adapter = adapter_factory()
+    done = asyncio.run(adapter.fetch_changes_v2(third.sync_token))
+    assert done.is_empty()
+
+
+def test_new_mail_never_pushes_an_older_message_off_the_map(adapter_factory, monkeypatch):
+    from live_sources import apple_mail_adapter as mod
+
+    monkeypatch.setattr(mod, "FIRST_TRANCHE", 3)
+    monkeypatch.setattr(mod, "BACKFILL_TRANCHE", 2)
+    _numbered(adapter_factory.root, 6)
+    adapter = adapter_factory()
+    first = asyncio.run(adapter.fetch_changes_v2(None))
+    assert _names(first.new_files) == [4, 5, 6]
+
+    _numbered(adapter_factory.root, 2, start=7)                  # two messages arrive
+    adapter = adapter_factory()
+    adapter.set_backfill_ready(False)
+    live = asyncio.run(adapter.fetch_changes_v2(first.sync_token))
+    assert _names(live.new_files) == [7, 8] and not live.deleted_files
+    assert _names(adapter._walk_processable()) == [4, 5, 6, 7, 8]
+
+
+def test_a_map_from_before_the_backfill_keeps_its_messages_and_widens(adapter_factory, monkeypatch):
+    from live_sources import apple_mail_adapter as mod
+
+    monkeypatch.setattr(mod, "FIRST_TRANCHE", 2)
+    monkeypatch.setattr(mod, "BACKFILL_TRANCHE", 2)
+    _numbered(adapter_factory.root, 7)
+    # An earlier build mapped the newest four and left no backfill state.
+    old = adapter_factory(max_messages=4)
+    token = asyncio.run(old.fetch_changes_v2(None)).sync_token
+    assert not os.path.exists(old._backfill_path)
+
+    adapter = adapter_factory()
+    same = asyncio.run(adapter.fetch_changes_v2(token))
+    assert same.is_empty() and not same.full_state               # nothing retracted, nothing re-read
+    assert _names(adapter._walk_processable()) == [4, 5, 6, 7]
+
+    adapter = adapter_factory()
+    wider = asyncio.run(adapter.fetch_changes_v2(same.sync_token))
+    assert _names(wider.new_files) == [2, 3] and not wider.deleted_files
+
+
+def test_the_store_is_walked_once_per_fetch(adapter_factory, monkeypatch):
+    _numbered(adapter_factory.root, 3)
+    adapter = adapter_factory()
+    walks = []
+    real = os.walk
+
+    def _counting(*args, **kwargs):
+        walks.append(args[0])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(os, "walk", _counting)
+    asyncio.run(adapter.fetch_changes_v2(None))
+    assert len(walks) == 1
+    assert adapter._listing is None                              # nothing cached between syncs
 
 
 def test_a_message_becomes_a_delivery_tagged_with_its_mailbox(adapter_factory, emlx):

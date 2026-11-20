@@ -213,8 +213,9 @@ class PipelineSettings(BaseModel):
     exclude_extensions: Optional[List[str]] = None
 
     # ---- Apple Mail source (ADR-082) ------------------------------
-    # How many messages an Apple Mail dataset keeps: the N most recently
-    # changed in the store. None = the adapter default (25,000); 0 = all.
+    # A hard cap on an Apple Mail dataset: the N most recently changed
+    # messages, no backfill. None / 0 = every message (the default: the
+    # newest first, older mail admitted in tranches until all are mapped).
     mail_max_messages: Optional[int] = Field(default=None, ge=0, le=2_000_000)
     # Drop the earlier messages a reply quotes below itself ("On … wrote:"
     # and ">" lines) before embedding. None = True.

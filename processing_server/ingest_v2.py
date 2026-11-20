@@ -624,6 +624,13 @@ def sync_dataset_to_v2(session, dataset, adapter=None, full_state: bool = False)
     # set on token mismatch. Legacy consumers keep calling fetch_changes,
     # whose behavior is unchanged.
     fetch = getattr(adapter, "fetch_changes_v2", None) or adapter.fetch_changes
+    # A source that admits its backlog in tranches (Apple Mail: newest
+    # first, then older mail) takes the next one only when nothing of this
+    # dataset is still building — otherwise every 5-minute tick would pile
+    # another tranche onto a queue that is hours deep.
+    set_ready = getattr(adapter, "set_backfill_ready", None)
+    if set_ready is not None:
+        set_ready(_dataset_idle(session, dataset))
     change_set = asyncio.run(fetch(last_token))
     new_token = getattr(change_set, "sync_token", None)
 
@@ -768,7 +775,36 @@ def sync_dataset_to_v2(session, dataset, adapter=None, full_state: bool = False)
         "quarantined": quarantined,
         "skipped_files": skipped,
         "token": new_token,
+        **_backfill_result(adapter),
     }
+
+
+def _backfill_result(adapter) -> dict:
+    status = getattr(adapter, "backfill_status", None)
+    if status is None:
+        return {}
+    try:
+        return {"backfill": status()}
+    except Exception:
+        return {}
+
+
+def _dataset_idle(session, dataset) -> bool:
+    """Complete, with no job queued or running besides the sync asking."""
+    if (dataset.status or "") != "complete":
+        return False
+    from shared.database.v2.models import Job as V2Job
+
+    return (
+        session.query(V2Job.id)
+        .filter(
+            V2Job.dataset_id == dataset.id,
+            V2Job.state.in_(("queued", "running")),
+            V2Job.kind != "source_sync",
+        )
+        .first()
+        is None
+    )
 
 
 def _dataset_liveness(session, dataset_id: int) -> Optional[str]:

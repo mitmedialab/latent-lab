@@ -304,6 +304,24 @@ def maybe_enqueue_drift_refit(
         return None
 
     next_gen = promoted.generation + 1
+    # The next generation is built once. Without this, a dataset that
+    # leaves it unpromoted (promotion is explicit by default) re-ran the
+    # full topic rebuild chained below on EVERY sync from then on — the
+    # refit itself short-circuits on its generation, the forced rebuild
+    # did not: an endless relabelling of the whole map.
+    waiting = (
+        session.query(Projection.id)
+        .filter(
+            Projection.dataset_id == dataset_id,
+            Projection.space_id == space_id,
+            Projection.unit_type == "item",
+            Projection.generation == next_gen,
+            Projection.state.in_(("building", "ready")),
+        )
+        .first()
+    )
+    if waiting is not None:
+        return None
     auto_promote = bool((settings or {}).get("auto_promote"))
     refit = enqueue(
         session,

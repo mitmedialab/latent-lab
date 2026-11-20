@@ -5951,6 +5951,13 @@ async def create_live_url_dataset(
                     detail=f"{spec.label} datasets run on the v2 engine only; omit settings.engine.",
                 )
             request_overrides = {**(request_overrides or {}), "engine": "v2"}
+        if spec.extra.get("apple_mail"):
+            # A mail map starts as the newest messages and grows until it
+            # holds the whole store (the adapter's backfill). Laid out and
+            # labelled from the first tranche alone it would describe only
+            # recent mail, so the layout and labels the drift trigger
+            # rebuilds as it grows are promoted — unless the request says no.
+            request_overrides = {"auto_promote": True, **(request_overrides or {})}
         settings_seed = build_dataset_settings_seed(current_user, request_overrides)
         # Which engine (ADR-078): live URL sources reach v2 only on an
         # explicit ask (request or AI Settings pin) — the deployment default
