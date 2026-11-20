@@ -27,9 +27,11 @@ The ``topics_top_down`` step builds a NEW top_down topic-set generation:
 3. **Labels.** Each node's ``topdown_sample_size`` members nearest its
    raw-space centroid go to the LLM as title + body lead; the shared title
    boilerplate ("… | The Daily Show") is stripped first, the dataset's
-   description frames the prompt, the labels already given are listed so
-   the model avoids them, and a duplicate or word-overlapping answer is
-   re-prompted (``MAX_RELABEL_ATTEMPTS``). Only an EXACT collision that
+   description frames the prompt, the labels drawn beside this node (the
+   coarsest layer, its ancestors, its siblings — at most
+   ``MAX_PROMPT_LABELS`` per prompt) are listed so the model avoids them,
+   and a duplicate or word-overlapping answer is re-prompted naming the
+   label it collided with (``MAX_RELABEL_ATTEMPTS``). Only an EXACT collision that
    survives all of that takes a ``unique_label`` suffix — the last resort,
    never the first. Anchors are member medians in the promoted layout.
 
@@ -74,6 +76,11 @@ SAMPLE_PER_CLUSTER = DEFAULT_SAMPLE_SIZE  # historical name, kept importable
 # Re-prompts after a duplicate / near-duplicate label (legacy constants).
 MAX_RELABEL_ATTEMPTS = 2
 SIMILARITY_THRESHOLD = 0.5
+# Taken labels listed in one prompt. The list used to be every label of the
+# build: at ~1,300 nodes it alone passed an 8k-token context, the server
+# truncated the prompt, each call took minutes and nearly every answer was
+# re-prompted (a 25k-message mailbox labelled 9 clusters an hour).
+MAX_PROMPT_LABELS = 60
 # HDBSCAN min_cluster_size: pct of n, floored at 5, capped here (legacy).
 MAX_MIN_CLUSTER_SIZE = 50
 MIN_MIN_CLUSTER_SIZE = 5
@@ -805,19 +812,65 @@ def is_similar_label(new_label: str, existing_labels) -> bool:
     return False
 
 
-def label_cluster(samples: List[dict], context: dict, seen: set, fallback: str) -> str:
+def prompt_labels(avoid, samples: List[dict], must: Optional[list] = None,
+                  limit: int = MAX_PROMPT_LABELS) -> List[str]:
+    """The taken labels one prompt lists: at most ``limit`` of ``avoid``.
+
+    ``must`` (the labels an answer just collided with) always go in; the
+    rest are the labels sharing the most words with the samples' titles and
+    leads — the ones the model is likeliest to reach for — then
+    alphabetical. Sorted, so equal inputs give an identical prompt."""
+    must = [l for l in dict.fromkeys(must or []) if l]
+    pool = set(avoid or ()) - set(must)
+    room = max(limit - len(must), 0)
+    if len(pool) > room:
+        words = set()
+        for s in samples:
+            words |= _word_set(f"{s.get('title') or ''} {(s.get('text') or '')[:LEAD_TEXT_CHARS]}")
+        ranked = sorted(pool, key=lambda l: (-len(_word_set(l) & words), l))
+        pool = set(ranked[:room])
+    return sorted(pool | set(must))
+
+
+def similar_label(new_label: str, existing_labels) -> Optional[str]:
+    """The first (alphabetical) label ``new_label`` nearly duplicates, or None."""
+    for existing in sorted(existing_labels):
+        if is_similar_label(new_label, (existing,)):
+            return existing
+    return None
+
+
+def label_cluster(samples: List[dict], context: dict, seen: set, fallback: str,
+                  avoid: Optional[set] = None) -> str:
     """One cluster's final label: ask with the taken labels listed, re-ask
     (``MAX_RELABEL_ATTEMPTS``) while the answer duplicates or overlaps one,
     then make an exact collision unique as the last resort. Records the
-    label in ``seen``."""
-    ctx = {**context, "existing_labels": sorted(seen)}
-    label = _clean_label(_invoke_labeller(samples, ctx))
+    label in ``seen``.
+
+    ``seen`` is every label of the build (exact uniqueness is per topic
+    set). ``avoid`` is the subset this cluster must not resemble — the
+    labels drawn beside it; None = all of ``seen``. The prompt lists at most
+    ``MAX_PROMPT_LABELS`` of them (``prompt_labels``), and a re-prompt names
+    the label the previous answer collided with, so it is never the same
+    request twice."""
+    avoid = seen if avoid is None else avoid
+    collided: List[str] = []
+
+    def ask() -> str:
+        listed = prompt_labels(avoid, samples, must=collided)
+        return _clean_label(_invoke_labeller(samples, {**context, "existing_labels": listed}))
+
+    label = ask()
     attempts = 0
-    while label and (label in seen or is_similar_label(label, seen)) and attempts < MAX_RELABEL_ATTEMPTS:
+    while label and attempts < MAX_RELABEL_ATTEMPTS:
+        clash = label if label in seen else similar_label(label, avoid)
+        if clash is None:
+            break
         attempts += 1
         reason = "duplicate" if label in seen else "near-duplicate"
         logger.info(f"top-down: {reason} label {label!r}; re-prompting ({attempts}/{MAX_RELABEL_ATTEMPTS})")
-        label = _clean_label(_invoke_labeller(samples, {**context, "existing_labels": sorted(seen)}))
+        collided.append(clash)
+        label = ask()
     if label and label in seen:
         logger.warning(f"top-down: label {label!r} still duplicates after re-prompting; disambiguating")
     return unique_label(label, seen, fallback=fallback)
@@ -969,6 +1022,20 @@ def topics_top_down(session: Session, payload: dict) -> dict:
         raise
 
 
+def _labels_beside(key: str, parent_of: dict, children_of: dict, labels_by_key: dict) -> set:
+    """The labels a node's own must not resemble: the coarsest layer (the
+    legend and the colours), its ancestors, and its siblings — what a viewer
+    sees beside it. A cousin three branches away is not in the set, so the
+    list stays the size of one neighbourhood however large the tree is."""
+    keys = set(children_of.get(None, ())) | set(children_of.get(parent_of.get(key) or None, ()))
+    up = parent_of.get(key)
+    while up:
+        keys.add(up)
+        up = parent_of.get(up)
+    keys.discard(key)
+    return {labels_by_key[k] for k in keys if k in labels_by_key}
+
+
 def _build_top_down(
     session: Session,
     dataset_id: int,
@@ -999,6 +1066,11 @@ def _build_top_down(
     images = _lead_images(session, sampled_ids)
 
     seen_labels: set = set()
+    labels_by_key: Dict[str, str] = {}
+    parent_of = {n["key"]: n["parent"] for n in tree}
+    children_of: Dict[Optional[str], List[str]] = {}
+    for n in tree:
+        children_of.setdefault(n["parent"] or None, []).append(n["key"])
     nodes_by_key: Dict[str, TopicNode] = {}
     created = 0
     # Coarsest first: its labels are the "already used" list for the finer
@@ -1024,7 +1096,9 @@ def _build_top_down(
             },
             seen_labels,
             fallback=f"cluster {created + 1}",
+            avoid=_labels_beside(node["key"], parent_of, children_of, labels_by_key),
         )
+        labels_by_key[node["key"]] = label
         parent = nodes_by_key.get(node["parent"]) if node["parent"] else None
         row = TopicNode(
             topic_set_id=topic_set.id,

@@ -360,3 +360,66 @@ def test_umap_params_default_to_the_legacy_reducer():
     pj = mods.projection
     assert pj.UMAP_DEFAULT_PARAMS == {"metric": "cosine", "n_neighbors": 15, "min_dist": 0.1, "random_state": 42}
     assert math.isclose(pj.UMAP_DEFAULT_PARAMS["min_dist"], 0.1)
+
+
+# ── The prompt's taken-label list stays bounded ──────────────────────
+
+def test_prompt_lists_a_bounded_relevant_subset_of_the_taken_labels():
+    td = mods.td
+    taken = {f"topic number {i:04d}" for i in range(1500)} | {"texas power outage", "cancun photo"}
+    listed = td.prompt_labels(taken, SAMPLES)
+    assert len(listed) == td.MAX_PROMPT_LABELS
+    # The labels that share words with the samples are the ones kept.
+    assert "texas power outage" in listed and "cancun photo" in listed
+    assert listed == sorted(listed) == td.prompt_labels(taken, SAMPLES)
+    # A collided label is always listed, even when it shares no word.
+    assert "zebra migration" in td.prompt_labels(taken | {"zebra migration"}, SAMPLES, must=["zebra migration"])
+    # Under the cap nothing is dropped.
+    assert td.prompt_labels({"b", "a"}, SAMPLES) == ["a", "b"]
+
+
+def test_a_large_build_never_sends_every_label(monkeypatch):
+    td = mods.td
+    calls: list = []
+    monkeypatch.setattr(td, "_llm_label_cluster", _labeller(["brand new subject"], calls))
+    seen = {f"topic number {i:04d}" for i in range(1500)}
+    assert td.label_cluster(SAMPLES, {}, seen, fallback="f") == "brand new subject"
+    assert len(calls[0][1]["existing_labels"]) == td.MAX_PROMPT_LABELS
+    assert len(td._label_prompt(SAMPLES, False, calls[0][1])) < 4000
+
+
+def test_reprompt_names_the_label_the_answer_collided_with(monkeypatch):
+    td = mods.td
+    calls: list = []
+    monkeypatch.setattr(td, "_llm_label_cluster", _labeller(["zebra migration", "storm aftermath"], calls))
+    seen = {f"topic number {i:04d}" for i in range(1500)} | {"zebra migration routes"}
+    assert td.label_cluster(SAMPLES, {}, seen, fallback="f") == "storm aftermath"
+    assert "zebra migration routes" not in calls[0][1]["existing_labels"]
+    assert "zebra migration routes" in calls[1][1]["existing_labels"]
+
+
+def test_avoid_scopes_the_near_duplicate_check_but_not_exact_uniqueness(monkeypatch):
+    td = mods.td
+    calls: list = []
+    monkeypatch.setattr(td, "_llm_label_cluster", _labeller(["delta flight alerts"], calls))
+    seen = {"delta flight offers", "holiday cards"}
+    # The near-duplicate is a distant cousin (not in ``avoid``): accepted, one call.
+    assert td.label_cluster(SAMPLES, {}, seen, fallback="f", avoid={"holiday cards"}) == "delta flight alerts"
+    assert len(calls) == 1
+    # An exact duplicate anywhere in the build is still re-prompted, then suffixed.
+    calls.clear()
+    monkeypatch.setattr(td, "_llm_label_cluster", _labeller(["holiday cards"] * 5, calls))
+    assert td.label_cluster(SAMPLES, {}, seen, fallback="f", avoid=set()) == "holiday cards (2)"
+    assert len(calls) == 1 + td.MAX_RELABEL_ATTEMPTS
+
+
+def test_labels_beside_a_node_are_the_top_layer_its_ancestors_and_its_siblings():
+    td = mods.td
+    parent_of = {"0": None, "1": None, "0_0": "0", "0_1": "0", "1_0": "1", "0_0_0": "0_0", "0_0_1": "0_0"}
+    children_of: dict = {}
+    for key, parent in parent_of.items():
+        children_of.setdefault(parent, []).append(key)
+    labels = {k: f"label {k}" for k in parent_of if k != "0_0_1"}
+    beside = td._labels_beside("0_0_1", parent_of, children_of, labels)
+    assert beside == {"label 0", "label 1", "label 0_0", "label 0_0_0"}  # no cousins (0_1, 1_0)
+    assert td._labels_beside("1", parent_of, children_of, labels) == {"label 0"}
