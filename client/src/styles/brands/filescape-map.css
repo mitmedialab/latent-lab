@@ -4,8 +4,10 @@
  * hashed, so a global sheet cannot target them by name).
  *
  * Per the handoff: glass for the navigation layer (toolbar, top nav, the
- * search pill); grounded edge-to-edge material for the inspector and the
- * legend; never glass on glass; the canvas carries a gradient wash.
+ * search pill); never glass on glass; the canvas carries a gradient wash.
+ * The grounded cards and drawers (inspector, legend, timeline, Settings,
+ * tool drawers) are styled in their own CSS modules, each under a
+ * `:global(html[data-brand='filescape'])` block.
  * Colours already flow from the brand tokens; this file adds only
  * material — blur, highlight, rim, depth.
  */
@@ -65,17 +67,6 @@ html[data-brand='filescape'] [data-fs-surface='search'] input {
     background: transparent;
 }
 
-/* Inspector (selection panel) and legend → grounded material, edge-to-edge */
-html[data-brand='filescape'] [data-selection-panel],
-html[data-brand='filescape'] [data-fs-surface='legend'] {
-    background: linear-gradient(180deg, rgba(247, 248, 250, 0.88) 0%, rgba(241, 243, 247, 0.92) 100%);
-    -webkit-backdrop-filter: blur(34px) saturate(180%);
-    backdrop-filter: blur(34px) saturate(180%);
-    box-shadow:
-        inset 0.5px 0 0 rgba(16, 24, 40, 0.09),
-        inset -0.5px 0 0 rgba(255, 255, 255, 0.6);
-}
-
 /* Map labels: ink with a white halo so they read over dots (handoff) */
 html[data-brand='filescape'] .fs-map-label {
     fill: var(--fs-label-ink);
@@ -83,4 +74,42 @@ html[data-brand='filescape'] .fs-map-label {
     stroke: #fff;
     stroke-width: 4px;
     stroke-linejoin: round;
+}
+
+/* deck.gl's picking tooltip (the item under the cursor). deck sets its look
+   as inline styles (#29323c / #a0a7b4), so this is the one place the brand
+   has to out-rank an inline declaration. */
+html[data-brand='filescape'] .deck-tooltip {
+    max-width: 280px;
+    padding: 7px 11px !important;
+    background-color: rgba(255, 255, 255, 0.94) !important;
+    color: var(--fs-text-primary) !important;
+    border-radius: var(--fs-radius-control);
+    box-shadow:
+        0 1px 2px rgba(16, 24, 40, 0.08),
+        0 8px 24px rgba(16, 24, 40, 0.14),
+        inset 0 0 0 0.5px rgba(16, 24, 40, 0.12);
+    font-family: inherit;
+    font-size: 12px !important;
+    line-height: 1.4;
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+}
+
+/* MUI tooltips (the tool rail's labels): a small light readout. */
+html[data-brand='filescape'] .MuiTooltip-tooltip {
+    padding: 4px 9px;
+    background: rgba(255, 255, 255, 0.96);
+    color: var(--fs-text-secondary);
+    border-radius: 7px;
+    box-shadow:
+        0 1px 2px rgba(16, 24, 40, 0.08),
+        0 6px 18px rgba(16, 24, 40, 0.12),
+        inset 0 0 0 0.5px rgba(16, 24, 40, 0.12);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+}
+html[data-brand='filescape'] .MuiTooltip-arrow {
+    color: rgba(255, 255, 255, 0.96);
 }

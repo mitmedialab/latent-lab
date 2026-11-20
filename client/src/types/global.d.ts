@@ -15,5 +15,9 @@ interface Window {
         }>;
         /** Opens System Settings → Privacy & Security → Full Disk Access. */
         openFullDiskAccessSettings?: () => Promise<{ success: boolean; error?: string }>;
+        /** Opens a mail item's message in Apple Mail (ADR-082); the item's `.emlx` link. */
+        openMailMessage?: (
+            filePath: string
+        ) => Promise<{ success: boolean; via?: 'message-id' | 'file'; error?: string }>;
     };
 }

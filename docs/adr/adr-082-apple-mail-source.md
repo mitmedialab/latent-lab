@@ -196,3 +196,29 @@ map should hold all of it and keep up with what arrives.
 Not changed: a wiped state directory still reads as a first sync (the
 newest tranche as a snapshot), which retracts older items until the
 backfill re-admits them.
+
+## Addendum: a mail item opens in Mail
+
+A mail item's link is its `.emlx` file, and the selection panel offered
+"Reveal in Finder" for it like for any file — which lands on a numbered
+file in a `Messages` directory, not on anything a reader can use. On an
+`apple_mail` dataset the panel's title and an **Open in Mail** button now
+open the message in Apple Mail instead (`electronAPI.openMailMessage` →
+`electron-app/native/mail-open.js`).
+
+- The message is addressed by its **Message-ID** through Mail's
+  `message://%3C<id>%3E` scheme, which finds it wherever it is filed now.
+  The id is read from the `.emlx` headers at click time, so it is not
+  stored and maps made earlier need no re-sync.
+- With no Message-ID, an unreadable file or a refused scheme, the `.emlx`
+  file is opened with its default application, which is Mail.
+- The path comes from the renderer, so only `.emlx` files under
+  `~/Library/Mail` are accepted; the id must be one printable-ASCII token
+  before it becomes part of a URL.
+- Folder landscapes keep "Reveal in Finder"; a desktop build without the
+  IPC keeps the file behaviour.
+
+Not built: tiles for mail. The v2 tile job renders images and PDF first
+pages; a message is text, so a mail map has no atlas and Show Thumbnails
+draws nothing.
+

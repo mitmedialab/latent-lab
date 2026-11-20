@@ -413,7 +413,16 @@ behavior:
   `electronAPI.mailAccess`), and the **Map your Mail** card on
   `brand/filescape/NewLandscape.tsx`, which states whether message text
   stays on the Mac or goes to the configured embedding provider before the
-  user confirms. Tests: `tests/test_apple_mail.py`, the mail cases in
+  user confirms. **A mail item opens in Apple Mail, not Finder**: on a
+  dataset whose `source_type` is `apple_mail` the selection panel's title
+  and an **Open in Mail** button (in place of "Reveal in Finder") call
+  `electronAPI.openMailMessage(link)` → `native/mail-open.js`, which
+  accepts only `.emlx` paths under `~/Library/Mail`, reads the Message-ID
+  from the file's headers at click time (so maps made before this need no
+  re-sync) and opens `message://%3C<id>%3E`, falling back to opening the
+  `.emlx` file with Mail; a desktop build without the IPC keeps the file
+  behaviour (`electron-app/test/mail-open.test.js`,
+  `SelectionPanel/__tests__/SelectionPanel.mail.test.tsx`). Tests: `tests/test_apple_mail.py`, the mail cases in
   `tests/test_redesign_p2_doors.py` and `tests/test_default_engine_doors.py`,
   `electron-app/test/mail-access.test.js`,
   `brand/filescape/__tests__/NewLandscape.mail.test.tsx`.
@@ -1733,8 +1742,21 @@ home screen reads its labels from `HOME_COPY` in `HomeApp/index.tsx` (the
 tile is "New landscape", the labels are sentence case; the platform's
 strings are verbatim), and the home tiles' seeded glow
 (`HomeApp/tileGradient.ts`, pure) uses the brand's moss / teal / ocean
-tones instead of the platform's violets. The map chrome is
-`styles/brands/filescape-map.css` over the brand tokens. The launcher's
+tones instead of the platform's violets. The map chrome: the glass
+navigation layer (tool rail, title chip, search pill), the canvas ground
+and the deck.gl / MUI tooltips are in `styles/brands/filescape-map.css`
+(global, keyed on `data-fs-surface`); every grounded surface — the
+inspector (a light card: title in ink, no black media block, the group as
+a tinted dot), Nearby, the legend and size key, the timeline bar, the
+Settings drawer, the tool drawers, the summary box — carries its own
+`:global(html[data-brand='filescape'])` block in its CSS module, and the
+tool rail's buttons are frameless glyphs with the pressed tool
+accent-filled. Item titles on the map are white pills with ink text and a
+cluster-coloured rim (`Visualization/utils/filescapeTitles.ts`, derived
+point by point from the platform's accessors behind `IS_FILESCAPE`, so
+every dim / hide rule carries over; `utils/__tests__/filescapeTitles.test.ts`).
+`PERF_BRAND=filescape PERF_SURFACE=electron` builds the perf harness in
+this look for a visual check. The launcher's
 splash and setup windows are branded by `electron-app/native/brand.js`.
 Known leftovers, deliberately not reworded: the AI Settings modal and the
 map's Settings panel speak the engine's vocabulary (uploads, datasets,
