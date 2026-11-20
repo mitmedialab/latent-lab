@@ -1131,12 +1131,12 @@ def get_progress(session: Session, dataset) -> dict:
         if not active:
             continue
         done = sum(per_kind.get(k, {}).get("done", 0) for k in kinds)
-        return {
-            **base,
-            "step": step,
-            "progress": percent,
-            "message": f"{label} · {done}/{done + active} {unit}",
-        }
+        message = f"{label} · {done}/{done + active} {unit}"
+        if per_kind.get("topics_top_down", {}).get("running") and "topics_top_down" in kinds:
+            clusters = labelling_progress(session, dataset.id)
+            if clusters:
+                message = f"{label} · {clusters[0]}/{clusters[1]} clusters"
+        return {**base, "step": step, "progress": percent, "message": message}
     if totals["queued"] or totals["running"]:
         return {**base, "step": 1, "progress": percent, "message": "Processing"}
     return {
@@ -1148,6 +1148,46 @@ def get_progress(session: Session, dataset) -> dict:
             "LATENTLAB_JOB_WORKERS > 0 on the processing server?)"
         ),
     }
+
+
+def labelling_progress(session: Session, dataset_id: int) -> Optional[tuple]:
+    """``(labelled, total)`` clusters of the top-down set being built, or None.
+
+    The top-down build is ONE job that labels every node of the tree with a
+    chat call each — hours on a local model — so the job count alone reads
+    "0/1 topic sets" from the first label to the last, which looks hung. The
+    build commits each node and stamps the tree size in ``params["nodes"]``.
+    Never raises: any error reads as "no detail"."""
+    from sqlalchemy import func
+
+    try:
+        topic_set = (
+            session.query(TopicSet)
+            .filter(
+                TopicSet.dataset_id == dataset_id,
+                TopicSet.producer == "top_down",
+                TopicSet.state == "building",
+            )
+            .order_by(TopicSet.id.desc())
+            .first()
+        )
+        if topic_set is None:
+            return None
+        total = int((topic_set.params or {}).get("nodes") or 0)
+        if total <= 0:
+            return None
+        labelled = (
+            session.query(func.count(TopicNode.id))
+            .filter(TopicNode.topic_set_id == topic_set.id)
+            .scalar()
+        )
+        return min(int(labelled or 0), total), total
+    except Exception:
+        try:
+            session.rollback()
+        except Exception:
+            pass
+        return None
 
 
 # ─────────────────────────────────────────────────────────────────────

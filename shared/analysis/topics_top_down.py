@@ -1022,6 +1022,13 @@ def topics_top_down(session: Session, payload: dict) -> dict:
         raise
 
 
+def _commit_keep_loaded(session: Session) -> None:
+    """Seam: commit without expiring the build's loaded rows."""
+    from shared.analysis.topics_bottom_up import _commit_keep_loaded as _commit
+
+    _commit(session)
+
+
 def _labels_beside(key: str, parent_of: dict, children_of: dict, labels_by_key: dict) -> set:
     """The labels a node's own must not resemble: the coarsest layer (the
     legend and the colours), its ancestors, and its siblings — what a viewer
@@ -1127,6 +1134,13 @@ def _build_top_down(
             f"dataset {dataset_id}: cluster {node['key']} ({len(members)} items, level "
             f"{levels - 1 - node['depth']}) → {label!r}"
         )
+        # Commit per node: the next label is a provider call (seconds to
+        # minutes on a local model), and a transaction held across the whole
+        # tree both risks Postgres' idle-in-transaction timeout and hides the
+        # nodes from /progress, which counts them ("Labelling · 312/1494
+        # clusters"). The set stays 'building' until the end, so no reader
+        # serves it early; a failed build drops its nodes (abandon_topic_set).
+        _commit_keep_loaded(session)
 
     # Rank by raw member count (D22).
     nodes = session.query(TopicNode).filter(TopicNode.topic_set_id == topic_set.id).all()
