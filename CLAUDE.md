@@ -166,7 +166,11 @@ behavior:
   tile counts v2 items and reads progress from the job table
   (`serving_v2.get_progress`; `progress_percent` never answers 100 while a
   job is queued or running, because the home screen reads 100 as
-  "finished" and reloads the list — `tests/test_v2_progress_percent.py`),
+  "finished" and reloads the list — `tests/test_v2_progress_percent.py`;
+  while a top-down build runs the message counts labelled clusters,
+  `Labelling · 312/1494 clusters` (`labelling_progress`: the build commits
+  each node and stamps the tree size in `params["nodes"]`), instead of
+  the one job's `0/1 topic sets` — `tests/test_v2_labelling_progress.py`),
   `/data` rows + the bounds overview carry
   cluster fields from the dataset's cluster topic set
   (`cluster_assignments`, a per-page join) and `/cluster-labels` serves
