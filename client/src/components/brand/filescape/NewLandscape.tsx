@@ -35,8 +35,8 @@ import styles from './NewLandscape.module.css';
 
 type MailStep = 'idle' | 'checking' | 'denied' | 'missing' | 'confirm';
 
-/** Messages a mail landscape keeps by default (the server's adapter default). */
-const MAIL_DEFAULT_MESSAGES = 25000;
+/** Messages a mail landscape maps first (the adapter's FIRST_TRANCHE); older mail follows. */
+const MAIL_FIRST_MESSAGES = 25000;
 
 interface EffectiveSettings {
     embedding_provider?: string;
@@ -342,9 +342,11 @@ export default function NewLandscape() {
                         {mailStep === 'confirm' && (
                             <div className={styles.mailNote}>
                                 <p>
-                                    filescape will read your messages where Mail keeps them and map the{' '}
-                                    {MAIL_DEFAULT_MESSAGES.toLocaleString()} most recent. Trash, Junk and Drafts
-                                    are left out. New and refiled mail appears on the map as it arrives.
+                                    filescape will read your messages where Mail keeps them and map all of
+                                    them: the {MAIL_FIRST_MESSAGES.toLocaleString()} most recent first, then
+                                    older mail in the background until everything is on the map. Trash, Junk
+                                    and Drafts are left out. New and refiled mail appears on the map as it
+                                    arrives.
                                 </p>
                                 <p>
                                     {ai === null || onDevice ? (

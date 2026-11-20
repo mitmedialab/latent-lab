@@ -17,9 +17,16 @@ What differs from a folder:
   header, tagged with the mailbox it is filed in (``group`` — the names of
   the ``.mbox`` directories on its path), with sender, recipients, thread
   and flags as metadata (``materialize_delivery``).
-- **How much.** ``mail_max_messages`` (dataset setting; default
-  ``DEFAULT_MAX_MESSAGES``, 0 = all) keeps the most recently changed N
-  messages, so a first map of a 200,000-message store finishes.
+- **How much.** Every message, newest first. The first sync takes the
+  ``FIRST_TRANCHE`` most recently changed messages, so a map of a
+  200,000-message store exists after hours rather than days; every later
+  sync that finds the dataset idle admits the next ``BACKFILL_TRANCHE``
+  older ones, until the whole store is on the map. What is admitted is
+  everything at or above a persisted mtime cutoff (``backfill.json`` in
+  the state dir) — a cutoff, not a count, so mail that arrives never
+  pushes an older message back out. ``mail_max_messages`` > 0 (dataset
+  setting) is a hard cap instead: the N most recently changed, no
+  backfill.
 - **Permission.** macOS protects ``~/Library/Mail``: the app needs Full
   Disk Access. Without it the listing fails with EPERM — and ``os.walk``
   would silently yield nothing, which a sync would read as "every message
@@ -32,6 +39,8 @@ carries the new mailbox.
 
 from __future__ import annotations
 
+import contextlib
+import json
 import os
 from typing import Callable, Optional
 
@@ -46,7 +55,10 @@ from .folder_adapter import FolderSourceAdapter
 
 logger = get_logger()
 
-DEFAULT_MAX_MESSAGES = 25000
+DEFAULT_MAX_MESSAGES = 0     # 0 = every message (newest first, then backfill)
+FIRST_TRANCHE = 25000        # the first sync: a map after hours, not days
+BACKFILL_TRANCHE = 10000     # admitted per idle sync afterwards
+_BACKFILL_NAME = "backfill.json"
 MAIL_MIME = "message/rfc822"
 
 SKIP_MAIL_UNREADABLE = "message could not be read"
@@ -68,6 +80,12 @@ class AppleMailSourceAdapter(FolderSourceAdapter):
         super().__init__(dataset_id, source_url, is_processable=None)
         self.max_messages = DEFAULT_MAX_MESSAGES if max_messages is None else int(max_messages)
         self.strip_quoted = bool(strip_quoted)
+        # Whether this sync may admit the next tranche of older mail. The
+        # v2 sync sets it from the job table (``set_backfill_ready``): a
+        # tranche is admitted only once the previous one has drained.
+        self._backfill_ready = True
+        self._listing: Optional[list] = None  # one walk per fetch
+        self._hold_listing = False
 
     @classmethod
     def from_dataset(cls, dataset, **overrides) -> "AppleMailSourceAdapter":
@@ -87,6 +105,28 @@ class AppleMailSourceAdapter(FolderSourceAdapter):
         os.makedirs(self._state_dir, exist_ok=True)
         return self.root
 
+    def set_backfill_ready(self, ready: bool) -> None:
+        """Called by the v2 sync before the fetch: False while the dataset
+        is still building or draining an earlier batch."""
+        self._backfill_ready = bool(ready)
+
+    async def fetch_changes(self, last_sync_token):
+        with self._one_listing():
+            self._advance_backfill()
+            return await super().fetch_changes(last_sync_token)
+
+    async def fetch_changes_v2(self, last_sync_token):
+        with self._one_listing():
+            self._advance_backfill()
+            return await super().fetch_changes_v2(last_sync_token)
+
+    def backfill_status(self) -> dict:
+        """``{"admitted", "total", "complete"}`` for the sync result."""
+        found = self._list_messages()
+        cutoff = self._cutoff(found)
+        admitted = len(found) if cutoff is None else sum(1 for m, _r in found if m >= cutoff)
+        return {"admitted": admitted, "total": len(found), "complete": admitted >= len(found)}
+
     def link_for(self, item_id: str) -> Optional[str]:
         # An .emlx file opens in Apple Mail (and can be revealed in Finder).
         return f"file://{item_id}"
@@ -102,7 +142,20 @@ class AppleMailSourceAdapter(FolderSourceAdapter):
         except (FileNotFoundError, NotADirectoryError) as exc:
             raise RuntimeError(str(exc)) from exc
 
-    def _walk_processable(self) -> list[str]:
+    @contextlib.contextmanager
+    def _one_listing(self):
+        """The store is walked once for the calls inside this block (the
+        backfill step, the diff and the full-state listing all need it)."""
+        self._listing, self._hold_listing = None, True
+        try:
+            yield
+        finally:
+            self._listing, self._hold_listing = None, False
+
+    def _list_messages(self) -> list[tuple[int, str]]:
+        """Every message of the store as ``(mtime_ns, rel path)``."""
+        if self._hold_listing and self._listing is not None:
+            return self._listing
         from utils.emlx import MAILBOX_SUFFIX, MESSAGES_DIR, is_excluded_mailbox
 
         store = self._store()
@@ -135,15 +188,95 @@ class AppleMailSourceAdapter(FolderSourceAdapter):
                 except OSError:
                     continue
                 found.append((mtime, os.path.relpath(full, self.root)))
-        if self.max_messages and len(found) > self.max_messages:
-            found.sort(reverse=True)
-            dropped = len(found) - self.max_messages
-            found = found[: self.max_messages]
-            logger.info(
-                f"apple_mail[{self.dataset_id}]: keeping the {self.max_messages} most "
-                f"recently changed messages ({dropped} older left out; mail_max_messages)"
-            )
-        return sorted(rel for _mtime, rel in found)
+        if self._hold_listing:
+            self._listing = found
+        return found
+
+    # ---- Backfill: newest first, then everything ----------------------
+
+    @property
+    def _backfill_path(self) -> str:
+        return os.path.join(self._state_dir, _BACKFILL_NAME)
+
+    def _read_backfill(self) -> Optional[dict]:
+        try:
+            with open(self._backfill_path) as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) and "cutoff_ns" in data else None
+        except (OSError, ValueError):
+            return None
+
+    def _write_backfill(self, cutoff_ns: int) -> None:
+        os.makedirs(self._state_dir, exist_ok=True)
+        tmp = self._backfill_path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"cutoff_ns": int(cutoff_ns)}, f)
+        os.replace(tmp, self._backfill_path)
+
+    @staticmethod
+    def _nth_newest(mtimes: list[int], n: int) -> int:
+        """The cutoff admitting the ``n`` newest of ``mtimes`` (0 = all)."""
+        if len(mtimes) <= n:
+            return 0
+        return sorted(mtimes, reverse=True)[n - 1]
+
+    def _cutoff(self, found: list[tuple[int, str]]) -> Optional[int]:
+        """The persisted mtime cutoff, created on first use. None when a
+        hard cap (``mail_max_messages`` > 0) rules instead."""
+        if self.max_messages:
+            return None
+        state = self._read_backfill()
+        if state is not None:
+            return int(state["cutoff_ns"])
+        known = self._read_manifest()
+        if known:
+            # A map made before the backfill existed: it holds the newest N
+            # of that day. Start from exactly that set, so nothing on the
+            # map is retracted, and widen from there.
+            held = [m for m, rel in found if rel in known]
+            cutoff = min(held) if held else self._nth_newest([m for m, _r in found], FIRST_TRANCHE)
+            if not any(m < cutoff for m, _r in found):
+                cutoff = 0
+        else:
+            cutoff = self._nth_newest([m for m, _r in found], FIRST_TRANCHE)
+        self._write_backfill(cutoff)
+        return cutoff
+
+    def _advance_backfill(self) -> None:
+        """Admit the next tranche of older messages — once per sync, and
+        only when the caller says the dataset is idle."""
+        if self.max_messages:
+            return
+        found = self._list_messages()
+        fresh = self._read_backfill() is None
+        cutoff = self._cutoff(found)
+        if fresh or not cutoff or not self._backfill_ready:
+            return
+        older = [m for m, _r in found if m < cutoff]
+        if not older:
+            self._write_backfill(0)
+            return
+        lowered = self._nth_newest(older, BACKFILL_TRANCHE)
+        self._write_backfill(lowered)
+        admitted = sum(1 for m in older if m >= lowered)
+        logger.info(
+            f"apple_mail[{self.dataset_id}]: backfill admits {admitted} older message(s); "
+            f"{len(older) - admitted} still to come"
+        )
+
+    def _walk_processable(self) -> list[str]:
+        found = self._list_messages()
+        if self.max_messages:
+            if len(found) > self.max_messages:
+                dropped = len(found) - self.max_messages
+                found = sorted(found, reverse=True)[: self.max_messages]
+                logger.info(
+                    f"apple_mail[{self.dataset_id}]: keeping the {self.max_messages} most "
+                    f"recently changed messages ({dropped} older left out; mail_max_messages)"
+                )
+            return sorted(rel for _mtime, rel in found)
+        cutoff = self._cutoff(found)
+        return sorted(rel for mtime, rel in found if mtime >= cutoff)
 
     def materialize_delivery(self, identifier: str, native_id: str, note_skip: Callable[[str], None]):
         """One message as an ``ItemDelivery`` (the hook ``ingest_v2`` calls

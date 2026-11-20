@@ -378,9 +378,18 @@ behavior:
   `processing_server/live_sources/apple_mail_adapter.py` extends the
   folder adapter (manifest diff, token, state dir outside the tree; never
   writes under the store): it walks only `Messages/*.emlx`, skips Trash /
-  Junk / Drafts / Outbox mailboxes and `Attachments` / `MailData`, keeps
-  the `mail_max_messages` most recently changed messages (default 25,000;
-  0 = all), and builds each item itself through the
+  Junk / Drafts / Outbox mailboxes and `Attachments` / `MailData`, maps
+  EVERY message newest first (the first sync admits the `FIRST_TRANCHE`
+  25,000 most recently changed; each later sync that finds the dataset
+  idle — `ingest_v2._dataset_idle` → `set_backfill_ready` — admits the next
+  `BACKFILL_TRANCHE` 10,000 as a plain delta, until the store is on the
+  map; what is admitted is everything at or above an mtime cutoff persisted
+  in `backfill.json`, never "the newest N", which would retract an old
+  message per new one; a pre-backfill dataset starts from the oldest
+  message it holds; `mail_max_messages` > 0 is a hard cap with no
+  backfill; new mail maps get `auto_promote: true` so the layout and labels
+  rebuilt as the map doubles are promoted), and builds each item itself
+  through the
   `materialize_delivery(identifier, native_id, note_skip)` hook that
   `ingest_v2._materialize_delivery` now offers any adapter. One message =
   subject + text (quoted originals dropped unless
@@ -462,6 +471,9 @@ behavior:
   promote — `settings.auto_promote` is the per-dataset opt-in); explicit
   promotion at `POST /v2/dataset/{id}/projection/{pid}/promote` applies
   retention (`LATENTLAB_GENERATION_RETENTION[_DAYS]`, default 2/90).
+  The drift trigger builds a generation ONCE: it returns while the next
+  generation exists `building` / `ready` (it used to force the chained
+  topic rebuild again on every sync of a doubled, unpromoted dataset).
   Legacy `/topics` endpoints serve v2 datasets (producer in
   `extraction_method`, `member_count` now on the wire). **A failed topic
   build stays recoverable** (ADR-072 §Post-review): cluster / group labels

@@ -698,3 +698,37 @@ def test_drift_trigger_builds_but_does_not_promote(
         )
         assert second is not None and second != refit_id
         assert s.get(Job, second).payload["auto_promote"] is True
+
+
+def test_drift_trigger_builds_the_next_generation_once(S, world, fake_embedder):
+    """A generation left unpromoted must not be rebuilt on every sync: the
+    refit short-circuits on its generation, but the forced topic rebuild
+    chained on it used to run again each time — the whole map relabelled
+    every five minutes on a live source that had doubled."""
+    from shared.analysis import maybe_enqueue_drift_refit
+    from shared.database.v2.models import Job, Projection
+
+    _ingest(S, world, DOCS[:2])
+    _fit(S, world)
+    _ingest(S, world, [(f"y{i}", f"another late arrival {i} about topic {i}") for i in range(6)])
+
+    with S() as s:
+        assert maybe_enqueue_drift_refit(s, world["dataset_id"], world["space_id"], {}) is not None
+        # The refit ran and left generation 2 ready, not promoted.
+        s.add(Projection(
+            dataset_id=world["dataset_id"], space_id=world["space_id"], unit_type="item",
+            method="pca", params={"fitted_units": 8}, generation=2, state="ready",
+        ))
+        for job in s.query(Job).filter(Job.dataset_id == world["dataset_id"],
+                                       Job.state.in_(("queued", "running"))):
+            job.state = "done"
+        s.commit()
+
+    with S() as s:
+        assert maybe_enqueue_drift_refit(s, world["dataset_id"], world["space_id"], {}) is None
+        assert (
+            s.query(Job)
+            .filter(Job.dataset_id == world["dataset_id"], Job.state.in_(("queued", "running")))
+            .count()
+            == 0
+        )

@@ -746,6 +746,9 @@ def test_apple_mail_is_a_v2_dataset_whatever_the_default_engine(world, mail_stor
     assert ds.source_url == str(mail_store.resolve()) and ds.settings["engine"] == "v2"
     assert ds.sync_interval_seconds == 300 and ds.webhook_secret is None
     assert v2_live == [(ds.id, "apple_mail", str(mail_store.resolve()))]
+    # A mail map grows from its newest messages to the whole store, so the
+    # layouts rebuilt as it grows are promoted; no cap is stamped.
+    assert ds.settings["auto_promote"] is True and "mail_max_messages" not in ds.settings
 
 
 def test_apple_mail_settings_are_kept_and_an_explicit_legacy_is_refused(world, mail_store, v2_live):
@@ -760,9 +763,16 @@ def test_apple_mail_settings_are_kept_and_an_explicit_legacy_is_refused(world, m
         ds = s.get(Dataset, r.json()["dataset_id"])
     assert ds.settings["mail_max_messages"] == 500 and ds.settings["mail_strip_quoted"] is False
 
+    r = world["client"].post(
+        "/create-live-url-dataset", json=_mail_body(mail_store, {"auto_promote": False})
+    )
+    assert r.status_code == 200, r.text
+    with world["S"]() as s:
+        assert s.get(Dataset, r.json()["dataset_id"]).settings["auto_promote"] is False
+
     r = world["client"].post("/create-live-url-dataset", json=_mail_body(mail_store, {"engine": "legacy"}))
     assert r.status_code == 422 and "v2 engine only" in r.json()["detail"]
-    assert len(v2_live) == 1
+    assert len(v2_live) == 2
 
 
 def test_apple_mail_is_refused_outside_the_filescape_desktop_app(world, mail_store, monkeypatch, v2_live):
