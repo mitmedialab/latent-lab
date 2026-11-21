@@ -218,7 +218,45 @@ open the message in Apple Mail instead (`electronAPI.openMailMessage` →
 - Folder landscapes keep "Reveal in Finder"; a desktop build without the
   IPC keeps the file behaviour.
 
-Not built: tiles for mail. The v2 tile job renders images and PDF first
-pages; a message is text, so a mail map has no atlas and Show Thumbnails
-draws nothing.
+Tiles for mail: see the next addendum.
+
+## Addendum: cards for the messages in view
+
+A message is text, so the v2 tile job (images, PDF first pages) builds no
+atlas for a mail map. Rendering a card per message ahead of time was
+measured and rejected: the client keeps every atlas resident (4096² RGBA,
+64 MB each, 225 tiles at 256 px), so 25,000 messages are about 7.5 GB of
+GPU memory and 180,000 about 54 GB, plus ~4 GB of PNGs and close to an
+hour of rendering, and the tile job holds every tile in RAM before
+packing. Smaller tiles trade that for cards nobody can read.
+
+Instead the map draws a card only for the messages in view, at the moment
+they come into view. On a filescape build, for an `apple_mail` dataset
+(`isMailCardDataset`; nothing else changes on any other dataset or build):
+
+- **When.** The same density gate that reveals tiles: 40 or fewer points
+  on screen (released above 60), or past the dataset-size zoom cutoff.
+- **What is fetched.** `POST /dataset/{id}/item-cards` with the ids not
+  seen yet: title, date, the lead of the text with the subject dropped,
+  and `sender` / `attachments` / `read` / `flagged`. At most 200 ids,
+  only the dataset's own active items, the dataset's read access.
+- **What is drawn.** A white card per message — a disc with the sender's
+  initial in the point's colour, sender, date, the unread dot, the flag
+  and attachment count, the subject and the first lines — painted into one
+  canvas of 448 × 280 slots, at most 63 of them (4032 × 1960, about 32 MB
+  as a texture; smaller when fewer rows are in use). One icon layer shows
+  it with the tile layer's position, stacking, dim / hide and timeline
+  rules; the hovered card is redrawn on top. Title pills are off while
+  cards are drawn.
+- **What is kept.** The card text of the last 2,000 messages, in memory.
+  No tile, no file, no build step: an existing mail map gets cards without
+  a re-sync.
+
+Show Thumbnails ("every tile at once") has nothing to show on such a map,
+so the map ignores the flag there and the Settings panel does not offer
+the switch or the thumbnail size slider. File landscapes keep both.
+
+Not done: the cards do not follow search dimming by text colour (a dimmed
+card fades as a whole, like a dimmed tile), and a message past the 63-card
+limit shows as its dot until the view moves.
 

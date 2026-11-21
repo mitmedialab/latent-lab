@@ -3659,6 +3659,37 @@ class summarizeBody(BaseModel):
     ids: list
 
 
+class itemCardsBody(BaseModel):
+    ids: List[int]
+
+
+# What the map needs to draw a card for each of the items in view (the
+# cards a mail landscape draws on demand, ADR-082 addendum). v2 datasets
+# only; a legacy dataset has no cards and answers an empty list.
+@app.post("/dataset/{id}/item-cards")
+def get_item_cards(
+    id: int,
+    body: itemCardsBody,
+    current_user = Depends(get_current_user),
+    session: Session = Depends(get_database),
+):
+    dataset = DatasetTable().get_record_by_id(session, id)
+    if not dataset:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    require_dataset_read_access(dataset, current_user)
+
+    import serving_v2
+
+    if not serving_v2.is_v2_dataset(dataset):
+        return []
+    if len(body.ids) > serving_v2.ITEM_CARD_MAX_IDS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"At most {serving_v2.ITEM_CARD_MAX_IDS} ids per request",
+        )
+    return serving_v2.item_cards(session, dataset.id, body.ids)
+
+
 # FastAPI endpoint summarizes a set of texts (from objects in a dataset) using the OpenAI API
 @app.post("/dataset/{id}/summarize")
 def summarize_data(

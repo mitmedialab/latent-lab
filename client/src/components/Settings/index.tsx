@@ -22,6 +22,7 @@ import {
 } from '@/utils/colorBy';
 import ToolbarPanel, { toolbarPanelStyles } from '../ToolbarPanel';
 import DatasetDetails from './DatasetDetails';
+import { isMailCardDataset } from '../Visualization/utils/mailCards';
 import styles from './Settings.module.css';
 
 interface SettingsProps {
@@ -81,6 +82,7 @@ const Settings = ({ dataset, data, setData, colorSchemes, metadata, topics }: Se
     const { theme, setTheme } = useThemeStore();
 
     // Live folder settings
+    const mailCards = isMailCardDataset(dataset);
     const isLiveFolder = dataset.data_type === 'live_folder';
     const isFolder = dataset.data_type === 'folder';
     const isUrlSource = isLiveFolder && !!dataset.source_type;
@@ -673,6 +675,9 @@ const Settings = ({ dataset, data, setData, colorSchemes, metadata, topics }: Se
                     </label>
                 </div>
 
+                {/* A filescape Mail landscape draws a card for each message
+                    in view and has no tiles to force (ADR-082 addendum). */}
+                {!mailCards && (
                 <div className={toolbarPanelStyles.checkboxContainer}>
                     <input
                         type="checkbox"
@@ -683,6 +688,7 @@ const Settings = ({ dataset, data, setData, colorSchemes, metadata, topics }: Se
                     />
                     <label htmlFor="enableThumbnails">Show Thumbnails</label>
                 </div>
+                )}
 
                 <div className={toolbarPanelStyles.checkboxContainer}>
                     <input
@@ -721,6 +727,7 @@ const Settings = ({ dataset, data, setData, colorSchemes, metadata, topics }: Se
                     </Tooltip>
                 </div>
 
+                {!mailCards && (
                 <div className={styles.thumbFillContainer}>
                     <div className={styles.thumbFillLabelRow}>
                         <label htmlFor="thumbnailFill" className={styles.thumbFillLabel}>
@@ -755,6 +762,7 @@ const Settings = ({ dataset, data, setData, colorSchemes, metadata, topics }: Se
                         }
                     />
                 </div>
+                )}
             </div>
 
             <div className={toolbarPanelStyles.divisor}></div>

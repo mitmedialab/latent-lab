@@ -934,6 +934,70 @@ def get_item_texts(session: Session, wire_ids: list, max_chars: Optional[int] = 
     return out
 
 
+# Metadata keys a card may show (the Apple Mail source's own, ADR-082).
+ITEM_CARD_METADATA_KEYS = ("sender", "attachments", "read", "flagged")
+ITEM_CARD_MAX_IDS = 200
+ITEM_CARD_SNIPPET_CHARS = 280
+ITEM_CARD_LEAD_CHARS = 2000
+
+
+def card_snippet(title: Optional[str], text: Optional[str], limit: int = ITEM_CARD_SNIPPET_CHARS) -> str:
+    """The lead of an item's text for a card: the title is dropped when the
+    text opens with it (a mail item's text is ``subject + body``), whitespace
+    is collapsed and the result is clipped. Pure."""
+    body = (text or "").strip()
+    head = (title or "").strip()
+    # An item's text may open with its title more than once (a title chunk,
+    # then a mail body that starts with the subject).
+    while head and body.startswith(head):
+        body = body[len(head):].lstrip()
+    body = " ".join(body.split())
+    return body[:limit]
+
+
+def item_cards(session: Session, dataset_id: int, wire_ids: list) -> list:
+    """What the map needs to draw a card for each of a handful of items
+    (ADR-082 addendum, the cards a mail landscape draws for the messages in
+    view): ``[{id, title, date, snippet, sender?, attachments?, read?,
+    flagged?}]`` for the dataset's ACTIVE items among ``wire_ids`` (at most
+    ``ITEM_CARD_MAX_IDS``; ids of another dataset are dropped)."""
+    item_ids = [from_wire_id(w) for w in wire_ids if isinstance(w, int) and is_v2_wire_id(w)]
+    item_ids = list(dict.fromkeys(item_ids))[:ITEM_CARD_MAX_IDS]
+    if not item_ids:
+        return []
+    items = (
+        session.query(Item.id, Item.title, Item.event_date, Item.item_metadata)
+        .filter(
+            Item.id.in_(item_ids),
+            Item.dataset_id == dataset_id,
+            Item.lifecycle == "active",
+        )
+        .all()
+    )
+    # The whole text's head, not the first chunk: chunk 0 can be the title
+    # alone, which would leave every card without its lines.
+    leads = {
+        from_wire_id(wire_id): text
+        for wire_id, text in get_item_texts(
+            session, [to_wire_id(row[0]) for row in items], max_chars=ITEM_CARD_LEAD_CHARS
+        )
+    }
+    by_id = {}
+    for item_id, title, event_date, metadata in items:
+        card = {
+            "id": to_wire_id(item_id),
+            "title": title or "",
+            "date": event_date.isoformat() if event_date is not None else None,
+            "snippet": card_snippet(title, leads.get(item_id)),
+        }
+        for key in ITEM_CARD_METADATA_KEYS:
+            value = (metadata or {}).get(key)
+            if value not in (None, ""):
+                card[key] = value
+        by_id[item_id] = card
+    return [by_id[i] for i in item_ids if i in by_id]
+
+
 def get_item_embeddings(session: Session, dataset_id: int, wire_ids: list) -> list:
     """``[{"object_id": wire_id, "embedding": [...]}]`` from the primary
     space — the list view's /object-embeddings shape."""
