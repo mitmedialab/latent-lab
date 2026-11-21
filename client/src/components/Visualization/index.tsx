@@ -107,6 +107,7 @@ import Dataset from '@/types/Dataset';
 import Polygondata from './types/PolygonData';
 
 import { GeometryMode } from '../SistersViewSelector/utils';
+import { filescapeTitleFill, filescapeTitleRim, filescapeTitleText } from './utils/filescapeTitles';
 // import { useVisualizationSelectionStore } from '@/stores/useVisualizationSelectionStore';
 
 
@@ -132,6 +133,21 @@ const padding = 256;
 // cluster names as DOM pills (MirrorMapLabels). Every branch below that
 // reads this is a no-op on platform and filescape.
 const IS_MIRROR = ACTIVE_BRAND.slug === 'mirror';
+const IS_FILESCAPE = ACTIVE_BRAND.slug === 'filescape';
+type TitleAccessor = (data: FormattedData) => number[];
+/** The title layer's colour accessors: the platform's as given, filescape's
+ *  derived from them point by point (white pill, ink text, cluster rim). */
+function titlePillColors(platform: { text: TitleAccessor; fill: TitleAccessor; border: TitleAccessor }) {
+    if (!IS_FILESCAPE) {
+        return { getColor: platform.text, getBackgroundColor: platform.fill, getBorderColor: platform.border };
+    }
+    return {
+        getColor: (d: FormattedData) => filescapeTitleText(platform.text(d)),
+        getBackgroundColor: (d: FormattedData) => filescapeTitleFill(platform.fill(d)),
+        getBorderColor: (d: FormattedData) => filescapeTitleRim(platform.fill(d)),
+    };
+}
+
 // The mock's dot half-size at the fitted view (W < 500: 1.3) and its
 // alpha; dots grow as zoom^0.4 on screen (R / zoom^0.6 in world space).
 const MIRROR_DOT_RADIUS = 1.7;
@@ -4570,7 +4586,10 @@ const alignedAxesLayers = useMemo(() => {
                 },
                 ...titleSizeProps,
                 getTextAnchor: 'middle',
-                getColor: (data: FormattedData) => {
+                // The platform's three accessors, wrapped below: filescape
+                // redraws the pill (utils/filescapeTitles) from their answers.
+                ...titlePillColors({
+                text: (data: FormattedData) => {
                     // Dim titles of docs outside the active search / keyword /
                     // list set, mirroring the dot and thumbnail layers so the
                     // highlight is consistent across all three zoom levels.
@@ -4600,8 +4619,7 @@ const alignedAxesLayers = useMemo(() => {
                     }
                     return isPointHidden(data) ? [0, 0, 0, 0] : [255, 255, 255, 255];
                 },
-                background: true,
-                getBackgroundColor: (data: FormattedData) => {
+                fill: (data: FormattedData) => {
                     const [cr, cg, cb] = resolveColor(data);
                     if (isDimmedByLegendSearch(data)) {
                         const invisible =
@@ -4629,7 +4647,7 @@ const alignedAxesLayers = useMemo(() => {
                     }
                     return isPointHidden(data) ? [0, 0, 0, 0] : [cr, cg, cb, 255];
                 },
-                getBorderColor: (data: FormattedData) => {
+                border: (data: FormattedData) => {
                     if (isDimmedByLegendSearch(data)) {
                         const invisible =
                             isPointHidden(data) ||
@@ -4656,8 +4674,10 @@ const alignedAxesLayers = useMemo(() => {
                     }
                     return isPointHidden(data) ? [0, 0, 0, 0] : [255, 255, 255, 255];
                 },
+                }),
+                background: true,
                 getBorderWidth: (data: FormattedData) =>
-                    data.id === sidebarObject?.id ? 4 : 0,
+                    data.id === sidebarObject?.id ? 4 : IS_FILESCAPE ? 1 : 0,
                 onClick: (info, _) => {
                     if (
                         !isPointHidden(info.object) &&
@@ -4685,7 +4705,7 @@ const alignedAxesLayers = useMemo(() => {
                     : (thumbnailsShowing ? [4 * zoomGrowth, 1 * zoomGrowth] : [8, 8]),
                 backgroundBorderRadius: 6,
                 maxWidth: thumbnailsShowing ? 100 : 10.0,
-                fontFamily: 'Arial',
+                fontFamily: IS_FILESCAPE ? 'system-ui, -apple-system, Helvetica, Arial' : 'Arial',
                 // Title progressive disclosure. When thumbnails are
                 // force-visible (Show Thumbnails on) at low zoom they're
                 // densely packed/overlapping, and one title per item

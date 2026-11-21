@@ -45,8 +45,22 @@ const SelectionPanel = ({
     const legendBottomOffset = listViewSelected ? tableHeight + 80 : 80;
     const selectionBottom = legendBottomOffset + legendHeight + GAP_BELOW + 12; // +12 for legend margin-bottom
 
+    // An Apple Mail landscape (ADR-082, filescape desktop only): an item's
+    // link is its .emlx file, and the useful destination is the message in
+    // Apple Mail, not the file in Finder. Older desktop builds have no
+    // `openMailMessage`; they keep the file behaviour below.
+    const canOpenInMail =
+        selectedDataset?.source_type === 'apple_mail' &&
+        typeof window !== 'undefined' &&
+        typeof window.electronAPI?.openMailMessage === 'function';
+    const openInMail = (filePath: string) => {
+        window.electronAPI?.openMailMessage?.(filePath);
+    };
+
     const openFile = (filePath: string) => {
-        if (window.electronAPI) {
+        if (canOpenInMail) {
+            openInMail(filePath);
+        } else if (window.electronAPI) {
             window.electronAPI.openFile(filePath.replace('file://', ''));
         } else {
             // Browser fallback: open the file URL in a new tab
@@ -60,6 +74,7 @@ const SelectionPanel = ({
     // browser there is nothing to reveal, so the button is not rendered.
     const canRevealInFinder =
         isLiveFolderDataset &&
+        !canOpenInMail &&
         typeof window !== 'undefined' &&
         typeof window.electronAPI?.revealInFinder === 'function';
     const revealInFinder = (filePath: string) => {
@@ -121,7 +136,7 @@ const SelectionPanel = ({
                                                 openFile(sidebarObject.link);
                                             }}
                                             className={styles.link}
-                                            title="Open file"
+                                            title={canOpenInMail ? 'Open in Mail' : 'Open file'}
                                         >
                                             {sidebarObject.title}
                                         </a>
@@ -156,6 +171,17 @@ const SelectionPanel = ({
                                 )}
                                 <div className={styles.imageCover}></div>
                             </div>
+
+                            {canOpenInMail && sidebarObject.link && (
+                                <button
+                                    type="button"
+                                    className={styles.revealButton}
+                                    onClick={() => openInMail(sidebarObject.link)}
+                                    title="Open this message in Apple Mail"
+                                >
+                                    Open in Mail
+                                </button>
+                            )}
 
                             {canRevealInFinder && sidebarObject.link && (
                                 <button

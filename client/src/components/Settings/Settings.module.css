@@ -626,3 +626,119 @@
   color: var(--am-ink-faint);
   opacity: 1;
 }
+
+/* filescape (ADR-074): the Settings drawer is grounded, edge-to-edge
+   material; sections are caps eyebrows over 13px controls, and buttons
+   are tinted-glass pills. */
+:global(html[data-brand='filescape']) .settingsContainer {
+    background: linear-gradient(180deg, rgba(250, 251, 253, 0.94) 0%, rgba(244, 246, 249, 0.94) 100%);
+    -webkit-backdrop-filter: blur(30px) saturate(180%);
+    backdrop-filter: blur(30px) saturate(180%);
+    border-right: 0;
+    box-shadow: inset -0.5px 0 0 rgba(16, 24, 40, 0.12);
+    font-size: 13px;
+    color: var(--fs-text-primary);
+}
+
+:global(html[data-brand='filescape']) .headingContainer {
+    border-radius: var(--fs-radius-control);
+    background-color: var(--fs-fill-quiet);
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--fs-text-primary);
+}
+
+:global(html[data-brand='filescape']) .divisor {
+    background-color: var(--fs-hairline);
+}
+
+:global(html[data-brand='filescape']) .settingsSectionTitle {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--fs-text-quaternary);
+}
+
+:global(html[data-brand='filescape']) .toggleContainer,
+:global(html[data-brand='filescape']) .checkboxContainer {
+    font-size: 13px;
+    color: var(--fs-text-primary);
+}
+
+:global(html[data-brand='filescape']) .toggleContainer label,
+:global(html[data-brand='filescape']) .checkboxContainer label {
+    font-size: 13px;
+}
+
+:global(html[data-brand='filescape']) .toggleContainer input,
+:global(html[data-brand='filescape']) .checkboxContainer input {
+    accent-color: var(--fs-accent);
+}
+
+:global(html[data-brand='filescape']) .dropdownSelector {
+    border: 0;
+    border-radius: 7px;
+    background: #fff;
+    box-shadow: inset 0 0 0 0.5px rgba(16, 24, 40, 0.16);
+    color: var(--fs-text-primary);
+    font-size: 13px;
+    font-weight: 400;
+}
+
+:global(html[data-brand='filescape']) .applyButton {
+    border-radius: 999px;
+    background: var(--fs-accent);
+    color: #fff;
+}
+
+:global(html[data-brand='filescape']) .applyButton:hover {
+    background: var(--fs-accent-lo);
+}
+
+:global(html[data-brand='filescape']) .intervalLabel,
+:global(html[data-brand='filescape']) .thumbFillLabel {
+    font-size: 12.5px;
+    color: var(--fs-text-secondary);
+}
+
+:global(html[data-brand='filescape']) .intervalInput,
+:global(html[data-brand='filescape']) .sourceField input {
+    border: 0;
+    border-radius: 7px;
+    background: #fff;
+    box-shadow: inset 0 0 0 0.5px rgba(16, 24, 40, 0.16);
+}
+
+:global(html[data-brand='filescape']) .rerunButton {
+    padding: 5px 14px;
+    border: 0;
+    border-radius: 999px;
+    background: rgba(10, 120, 230, 0.1);
+    box-shadow: inset 0 0 0 0.5px rgba(10, 120, 230, 0.22);
+    color: var(--fs-accent-lo);
+    font-size: 12.5px;
+    font-weight: 500;
+}
+
+:global(html[data-brand='filescape']) .rerunButton:hover:not(:disabled) {
+    background: var(--fs-accent);
+    color: #fff;
+}
+
+:global(html[data-brand='filescape']) .detailsBody {
+    border: 0;
+    border-radius: var(--fs-radius-control);
+    background: #fff;
+    box-shadow: inset 0 0 0 0.5px var(--fs-hairline);
+}
+
+:global(html[data-brand='filescape']) .detailsGroupTitle {
+    letter-spacing: 0.04em;
+    color: var(--fs-text-quaternary);
+    border-bottom-color: var(--fs-hairline);
+}
+
+:global(html[data-brand='filescape']) .sourceError {
+    color: #c0392b;
+}

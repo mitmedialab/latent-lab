@@ -15,6 +15,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // and a shortcut to the Full Disk Access pane when it does not.
     mailAccess: () => ipcRenderer.invoke('mail-access'),
     openFullDiskAccessSettings: () => ipcRenderer.invoke('open-full-disk-access-settings'),
+    // Open a mail item's message in Apple Mail (ADR-082): the .emlx path
+    // of an item of an Apple Mail landscape.
+    openMailMessage: (filePath) => ipcRenderer.invoke('open-mail-message', filePath),
     pathForFile: (file) => {
         try {
             return webUtils.getPathForFile(file) || null;

@@ -540,6 +540,26 @@ ipcMain.handle('open-full-disk-access-settings', async () => {
   }
 });
 
+// "Open in Mail" for the items of an Apple Mail landscape (ADR-082): the
+// message opens in Apple Mail (by Message-ID, else the .emlx file) instead
+// of being revealed in Finder. Only .emlx files under ~/Library/Mail.
+ipcMain.handle('open-mail-message', async (event, filePath) => {
+  const { openMailMessage } = require('./native/mail-open');
+  try {
+    const result = await openMailMessage({
+      fs: require('fs'),
+      shell,
+      home: require('os').homedir(),
+      filePath,
+    });
+    log(`[MAIL] open message: ${result.success ? `opened (${result.via})` : `failed: ${result.error}`}`);
+    return result;
+  } catch (error) {
+    logError('[MAIL] could not open the message', error);
+    return { success: false, error: String(error && error.message ? error.message : error) };
+  }
+});
+
 ipcMain.handle('open-file', async (event, filePath) => {
   try {
     log(`[OPEN-FILE] Attempting to open: ${filePath}`);

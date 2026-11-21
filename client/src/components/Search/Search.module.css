@@ -330,3 +330,30 @@
   border-color: var(--am-fog-2);
   color: var(--am-ink);
 }
+
+/* filescape (ADR-074): one pill (drawn on the container by
+   styles/brands/filescape-map.css), so the inner box carries no second
+   border or fill. */
+:global(html[data-brand='filescape']) .searchDiv,
+:global(html[data-brand='filescape']) .centeredSearchDiv {
+    border: 0;
+    border-radius: 999px;
+    background-color: transparent;
+}
+
+:global(html[data-brand='filescape']) .searchTypeSelect {
+    border-radius: 999px;
+}
+
+:global(html[data-brand='filescape']) .searchBar::placeholder {
+    color: var(--fs-text-quaternary);
+}
+
+:global(html[data-brand='filescape']) .searchSubmit,
+:global(html[data-brand='filescape']) .searchSubmit:hover {
+    border-radius: 999px;
+}
+
+:global(html[data-brand='filescape']) .predefinedQuestionButton {
+    border-radius: 999px;
+}

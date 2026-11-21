@@ -85,3 +85,30 @@
     background: rgba(255, 255, 255, 0.05);
     color: var(--am-ink);
 }
+
+/* filescape (ADR-074): quiet caps eyebrow, rows in ink on the light card. */
+:global(html[data-brand='filescape']) .nearby {
+    border-top-color: var(--fs-hairline);
+}
+
+:global(html[data-brand='filescape']) .nearbyTitle {
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--fs-text-quaternary);
+}
+
+:global(html[data-brand='filescape']) .nearbyButton {
+    margin: 0 -8px;
+    width: calc(100% + 16px);
+    border-radius: 7px;
+    color: var(--fs-text-secondary);
+}
+
+:global(html[data-brand='filescape']) .nearbyButton:hover {
+    background: var(--fs-fill-quiet);
+    color: var(--fs-text-primary);
+}
+
+:global(html[data-brand='filescape']) .nearbyDistance {
+    color: var(--fs-text-quaternary);
+}

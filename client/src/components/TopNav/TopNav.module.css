@@ -282,3 +282,41 @@
   text-transform: uppercase;
   color: var(--am-ink-faint);
 }
+
+/* filescape (ADR-074): the title chip is a glass capsule (material in
+   styles/brands/filescape-map.css) in the system type stack. */
+:global(html[data-brand='filescape']) .contentContainer {
+    border: 0;
+    border-radius: var(--fs-radius-card);
+}
+
+:global(html[data-brand='filescape']) .datasetTypeItemText {
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--fs-text-primary);
+}
+
+:global(html[data-brand='filescape']) .pointsCount,
+:global(html[data-brand='filescape']) .progressText,
+:global(html[data-brand='filescape']) .loadingCaption {
+    font-family: inherit;
+    color: var(--fs-text-tertiary);
+}
+
+:global(html[data-brand='filescape']) .pointsCount {
+    font-size: 11.5px;
+}
+
+:global(html[data-brand='filescape']) .divider {
+    background-color: var(--fs-hairline);
+}
+
+:global(html[data-brand='filescape']) .progressBar {
+    background: rgba(16, 24, 40, 0.1);
+}
+
+:global(html[data-brand='filescape']) .progressFill {
+    background: var(--fs-accent);
+}
