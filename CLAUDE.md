@@ -422,7 +422,28 @@ behavior:
   re-sync) and opens `message://%3C<id>%3E`, falling back to opening the
   `.emlx` file with Mail; a desktop build without the IPC keeps the file
   behaviour (`electron-app/test/mail-open.test.js`,
-  `SelectionPanel/__tests__/SelectionPanel.mail.test.tsx`). Tests: `tests/test_apple_mail.py`, the mail cases in
+  `SelectionPanel/__tests__/SelectionPanel.mail.test.tsx`). **A mail map
+  has no tiles; it draws a card for each message in view** (filescape +
+  `apple_mail` only, `Visualization/utils/mailCards.ts`
+  `isMailCardDataset`): a prebuilt 256 px card per message would be
+  ~7.5 GB of GPU memory at 25,000 messages, since the client keeps every
+  atlas resident. When the density gate opens (`progressiveThumbnailsVisible`),
+  `hooks/useMailCards.ts` takes the viewport's points (the
+  `MAIL_CARD_SLOTS` = 63 nearest the view centre), asks
+  `POST /dataset/{id}/item-cards` (`serving_v2.item_cards`: title, date,
+  the text's lead without the subject, sender / attachments / read /
+  flagged; ≤ 200 ids, the dataset's own active items) only for messages
+  it has not seen, paints them into ONE canvas (448 × 280 slots, at most
+  4032 × 1960, sized to the rows in use) and the tile layer's memo returns
+  a `mail-card-layer` over it with the tiles' own position, stacking,
+  dim / hide and timeline rules; title pills are off while cards are
+  drawn. Show Thumbnails cannot apply, so the map ignores the store flag
+  on such a dataset and the Settings panel hides the switch and the size
+  slider there; file landscapes keep both. `mail: true` on the perf mock
+  (`perf/mock-api.mjs`) serves a synthetic mail landscape for a visual
+  check. Tests: `Visualization/utils/__tests__/mailCards.test.ts`,
+  `Settings/__tests__/Settings.mailCards.test.tsx`, the item-card cases in
+  `tests/test_v2_viewer_parity.py`. Tests: `tests/test_apple_mail.py`, the mail cases in
   `tests/test_redesign_p2_doors.py` and `tests/test_default_engine_doors.py`,
   `electron-app/test/mail-access.test.js`,
   `brand/filescape/__tests__/NewLandscape.mail.test.tsx`.

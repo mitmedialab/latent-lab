@@ -57,6 +57,8 @@ import {
     progressiveThumbnailsShowing,
 } from './utils/thumbnailGate';
 import { planAtlasLayers } from './utils/thumbnailLayers';
+import { MAIL_CARD_SCREEN_WIDTH, isMailCardDataset } from './utils/mailCards';
+import { useMailCards } from './hooks/useMailCards';
 import { stackModelMatrix, stackZ, stackZStep, useStackRanks } from './utils/stackOrder';
 import { useAtlas } from './hooks/useAtlas';
 
@@ -475,9 +477,14 @@ const Visualization = ({
     // Visualization Config store
     const displayMode = useVisualizationConfigStore((s) => s.displayMode);
     const selectedPalette = useVisualizationConfigStore((s) => s.selectedPalette);
-    const forceThumbnailsVisible = useVisualizationConfigStore(
+    const forceThumbnailsSetting = useVisualizationConfigStore(
         (s) => s.forceThumbnailsVisible
     );
+    // A filescape Mail landscape has no tiles to force: it draws a card for
+    // each message in view instead (utils/mailCards.ts), so Show Thumbnails
+    // is off here whatever the store says (the Settings panel hides it).
+    const mailCards = isMailCardDataset(dataset);
+    const forceThumbnailsVisible = forceThumbnailsSetting && !mailCards;
     const useClusterTopic = useVisualizationConfigStore((s) => s.useClusterTopic);
     const useClustering = useVisualizationConfigStore((s) => s.useClustering);
     const enableTopicSelection = useVisualizationConfigStore(
@@ -3836,7 +3843,21 @@ const alignedAxesLayers = useMemo(() => {
     const previewsVisible = forceThumbnailsVisible
         ? forcePreviewsVisible
         : thumbnailsShowing || viewState.zoom >= previewCutOff;
-    const previewPoints = previewsVisible ? pointsInView : EMPTY_POINTS;
+    // Mail landscapes: a card per message in view, drawn on demand. null
+    // everywhere else, and until the first cards are painted.
+    const mailCardAtlas = useMailCards({
+        enabled: mailCards && progressiveThumbnailsVisible,
+        datasetId: dataset?.id,
+        baseUrl: BASE_URL,
+        points: pointsInView,
+        centreX: viewTargetX ?? 0,
+        centreY: viewTargetY ?? 0,
+        colorOf: resolveColor,
+    });
+    // While cards are drawn there are no title pills: a card carries its
+    // subject, and a pill for a message past the card limit would sit on
+    // top of its neighbours' cards (that message keeps its dot).
+    const previewPoints = previewsVisible && !mailCardAtlas ? pointsInView : EMPTY_POINTS;
     // Primitive getText trigger: deck.gl forwards it NESTED inside the
     // background sub-layer's getBoundingRect trigger, where an array is
     // compared by identity — a fresh array on every render re-laid-out every
@@ -3871,7 +3892,8 @@ const alignedAxesLayers = useMemo(() => {
     }, [atlases.length, iconMappingsPerAtlas, formattedData]);
 
     const thumbnailLayer = useMemo(() => {
-        if (!iconMappingsPerAtlas || !atlases || atlases.length === 0) {
+        const hasTiles = !!iconMappingsPerAtlas && !!atlases && atlases.length > 0;
+        if (!hasTiles && !mailCardAtlas) {
             return null; // Skip rendering the layer
         }
 
@@ -4053,6 +4075,73 @@ const alignedAxesLayers = useMemo(() => {
         // re-downloaded, decoded and uploaded every atlas on every zoom-in:
         // the seconds-long gap between the title band switching and the
         // tiles appearing. See utils/thumbnailLayers.ts.
+        // Mail landscapes: one layer over the on-demand card texture, with
+        // the tile layer's own position, stacking, dim / hide and timeline
+        // rules. A card is wider than tall and the layer sizes an icon by
+        // its longer side, so the scale is the card's on-screen width.
+        if (mailCardAtlas) {
+            const growth = Math.pow(2, Math.max(0, viewState.zoom - thumbnailCutOff) * 0.6);
+            return [
+                new RoundedIconLayer({
+                    id: 'mail-card-layer',
+                    data: mailCardAtlas.points,
+                    pickable: true,
+                    onHover: handleHover,
+                    iconAtlas: mailCardAtlas.image as any,
+                    iconMapping: mailCardAtlas.mapping,
+                    getIcon: (d: any) => String(d.id),
+                    getPosition: getPosition as any,
+                    modelMatrix: stackMatrix as any,
+                    sizeScale: MAIL_CARD_SCREEN_WIDTH * growth,
+                    borderWidth: 0.008,
+                    cornerRadius: 0.05,
+                    visible: thumbnailsShowing,
+                    getColor: getColor as any,
+                    getBorderColor: getBorderColor as any,
+                    extensions: [new DataFilterExtension({ filterSize: 1 })] as any,
+                    getFilterValue: (d: FormattedData) => d.date,
+                    filterRange: [
+                        scatterFilterRange?.min ?? -Infinity,
+                        scatterFilterRange?.max ?? Infinity,
+                    ],
+                    parameters: { depthTest: true },
+                    onClick: (info: any) => {
+                        handleThumbnailClick(info);
+                    },
+                    updateTriggers: {
+                        getPosition: [clickedItemIds, snapResult, stackRanks, stackStep],
+                        getIcon: mailCardAtlas,
+                        getFilterValue: mailCardAtlas,
+                        filterRange: scatterFilterRange,
+                        getColor: [
+                            selectedObjectIds,
+                            selectedGroups,
+                            isTopicSelected,
+                            objectsInListIds,
+                            qaSearchResults,
+                            qaHighlightSig,
+                            keywordMatchSet,
+                            isDimmedByLegendSearch,
+                        ],
+                        getBorderColor: [
+                            selectedObjectIds,
+                            selectedGroups,
+                            isTopicSelected,
+                            objectsInListIds,
+                            qaSearchResults,
+                            qaHighlightSig,
+                            keywordMatchSet,
+                            isDimmedByLegendSearch,
+                            activeHierarchyLevel,
+                            clusteringViewMethod,
+                            subClusterColorMap,
+                        ],
+                    },
+                }),
+            ];
+        }
+        if (!hasTiles) return null;
+
         const atlasPlans = planAtlasLayers(
             dataPerAtlas,
             thumbnailPointsPerAtlas,
@@ -4146,6 +4235,8 @@ const alignedAxesLayers = useMemo(() => {
             });
         }).filter(Boolean);
     }, [
+        mailCardAtlas,
+        scatterFilterRange,
         dataPerAtlas,
         thumbnailPointsPerAtlas,
         stackRanks,
@@ -4299,6 +4390,33 @@ const alignedAxesLayers = useMemo(() => {
     const hoveredThumbnailLayer = useMemo(() => {
         const hoveredId = hoveredObject?.object?.id;
         if (hoveredId == null) return null;
+        if (mailCardAtlas) {
+            // The hovered card, redrawn over its neighbours.
+            if (!mailCardAtlas.ids.has(hoveredId)) return null;
+            const card = mailCardAtlas.points.find((d) => d.id === hoveredId);
+            if (!card) return null;
+            const growth = Math.pow(2, Math.max(0, viewState.zoom - thumbnailCutOff) * 0.6);
+            return new RoundedIconLayer({
+                id: 'hovered-mail-card',
+                data: [card],
+                pickable: false,
+                iconAtlas: mailCardAtlas.image as any,
+                iconMapping: mailCardAtlas.mapping,
+                getIcon: (d: any) => String(d.id),
+                getPosition: ((d: any) => [d.x, d.y, 0]) as any,
+                sizeScale: MAIL_CARD_SCREEN_WIDTH * growth,
+                borderWidth: 0.014,
+                cornerRadius: 0.05,
+                visible: thumbnailsShowing,
+                getColor: (() => [255, 255, 255, 255]) as any,
+                getBorderColor: ((d: any) => {
+                    const [r, g, b] = resolveColor(d);
+                    return [r, g, b, 255];
+                }) as any,
+                parameters: { depthTest: false },
+                updateTriggers: { getIcon: mailCardAtlas },
+            });
+        }
         if (!atlases.length || !iconMappingsPerAtlas) return null;
         const hoveredItem = formattedData.find((d) => d.id === hoveredId);
         if (!hoveredItem) return null;
@@ -4366,6 +4484,8 @@ const alignedAxesLayers = useMemo(() => {
             parameters: { depthTest: false },
         });
     }, [
+        mailCardAtlas,
+        resolveColor,
         hoveredObject?.object?.id,
         formattedData,
         atlases,

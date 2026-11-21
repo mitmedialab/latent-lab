@@ -541,6 +541,45 @@ def test_summarize_reads_chunk_text_by_wire_id(world, ds):
         main.get_chat_completion_response = original
 
 
+def test_card_snippet_drops_the_leading_title_and_clips(world):
+    import serving_v2
+
+    assert serving_v2.card_snippet("Lunch", "Lunch\n\nShall we  meet\nat noon?") == "Shall we meet at noon?"
+    assert serving_v2.card_snippet("Lunch", "Running late") == "Running late"
+    assert serving_v2.card_snippet(None, None) == ""
+    assert len(serving_v2.card_snippet("", "word " * 500)) == serving_v2.ITEM_CARD_SNIPPET_CHARS
+
+
+def test_item_cards_serve_what_a_card_draws(world, ds):
+    """ADR-082 addendum: the map draws a card for the items in view from
+    this one small request — title, date, the text's lead and the mail
+    metadata a card shows, for the dataset's own active items only."""
+    import serving_v2
+    from shared.database.v2.models import Item
+
+    rows = _rows(world, ds)
+    by_title = {row["title"]: row["id"] for row in rows}
+    orbit, bread = by_title["Orbit"], by_title["Bread"]
+    with world["S"]() as s:
+        item = s.get(Item, serving_v2.from_wire_id(orbit))
+        item.item_metadata = {**(item.item_metadata or {}), "sender": "Ada", "attachments": 2, "read": "no"}
+        s.commit()
+
+    url = f"/dataset/{ds['id']}/item-cards"
+    r = world["client"].post(url, json={"ids": [bread, orbit, 10**12 + 999999, 7]}, headers=_h(world, "u1"))
+    assert r.status_code == 200, r.text
+    cards = r.json()
+    assert [c["id"] for c in cards] == [bread, orbit]  # request order, strangers dropped
+    assert cards[0]["title"] == "Bread" and "sourdough" in cards[0]["snippet"]
+    assert "sender" not in cards[0]
+    assert cards[1]["sender"] == "Ada" and cards[1]["attachments"] == 2 and cards[1]["read"] == "no"
+    assert set(cards[1]) <= {"id", "title", "date", "snippet", "sender", "attachments", "read", "flagged"}
+
+    too_many = {"ids": list(range(serving_v2.ITEM_CARD_MAX_IDS + 1))}
+    assert world["client"].post(url, json=too_many, headers=_h(world, "u1")).status_code == 422
+    assert world["client"].post(url, json={"ids": [orbit]}).status_code == 401
+
+
 def test_object_embeddings_serve_primary_space_vectors(world, ds):
     rows = _rows(world, ds)
     ids = [row["id"] for row in rows[:3]]

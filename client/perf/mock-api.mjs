@@ -9,9 +9,14 @@ import { buildSyntheticAtlas } from './atlas.mjs';
 // way the app server does — the PNG `no-cache`, like
 // `serve_atlas_image` — so the thumbnail layers load a real texture;
 // `stats.atlasFetches` counts the PNG downloads (perf/thumbnails.mjs).
-export function startMockApi(ds, port, { log = () => {}, atlas = false } = {}) {
+// `mail: true` makes the dataset an Apple Mail landscape and serves
+// `item-cards` (the cards a filescape mail map draws for the messages in
+// view) with synthetic senders — for a visual check of that lane.
+export function startMockApi(ds, port, { log = () => {}, atlas = false, mail = false } = {}) {
     const slug = ds.dataset.slug;
     const id = ds.dataset.id;
+    if (mail) ds.dataset = { ...ds.dataset, source_type: 'apple_mail', data_type: 'live_folder' };
+    const SENDERS = ['Ada Example', 'billing@example.com', 'Grace Sample', 'The Example Team', 'Lin Placeholder', ''];
     const atlasData = atlas ? buildSyntheticAtlas(ds.rows.map((r) => r.object_id)) : null;
     const CHUNK = 500; // default page size when the client sends no limit
     const byId = new Map(ds.rows.map((r) => [r.object_id, r]));
@@ -153,6 +158,31 @@ export function startMockApi(ds, port, { log = () => {}, atlas = false } = {}) {
             return send(Array.from({ length: n }, (_, i) => i));
         }
         if (p === '/__stats') return send(stats);
+        if (mail && p === `/dataset/${id}/item-cards`) {
+            let ids = [];
+            try {
+                ids = JSON.parse(bodyText).ids;
+            } catch {}
+            stats.itemCards = (stats.itemCards || 0) + 1;
+            return send(
+                ids
+                    .filter((oid) => byId.has(oid))
+                    .map((oid) => {
+                        const row = byId.get(oid);
+                        return {
+                            id: oid,
+                            title: row.title ?? '',
+                            date: new Date(Date.UTC(2026, oid % 12, 1 + (oid % 27), 9 + (oid % 9), 12)).toISOString(),
+                            snippet:
+                                'Synthetic message text for the harness: a few sentences that wrap over the lines a card has room for, then stop.',
+                            ...(SENDERS[oid % SENDERS.length] ? { sender: SENDERS[oid % SENDERS.length] } : {}),
+                            ...(oid % 4 === 0 ? { attachments: 1 + (oid % 3) } : {}),
+                            read: oid % 3 === 0 ? 'no' : 'yes',
+                            flagged: oid % 7 === 0 ? 'yes' : 'no',
+                        };
+                    })
+            );
+        }
         if (p === `/dataset/${id}/settings`) return send(ds.dataset.settings ?? {});
         if (p === `/dataset/${id}/concepts`) return send([]);
         if (p === `/dataset/${id}/data`) return send([]);
