@@ -938,6 +938,7 @@ def get_item_texts(session: Session, wire_ids: list, max_chars: Optional[int] = 
 ITEM_CARD_METADATA_KEYS = ("sender", "attachments", "read", "flagged")
 ITEM_CARD_MAX_IDS = 200
 ITEM_CARD_SNIPPET_CHARS = 280
+ITEM_CARD_LEAD_CHARS = 2000
 
 
 def card_snippet(title: Optional[str], text: Optional[str], limit: int = ITEM_CARD_SNIPPET_CHARS) -> str:
@@ -946,8 +947,10 @@ def card_snippet(title: Optional[str], text: Optional[str], limit: int = ITEM_CA
     is collapsed and the result is clipped. Pure."""
     body = (text or "").strip()
     head = (title or "").strip()
-    if head and body.startswith(head):
-        body = body[len(head):]
+    # An item's text may open with its title more than once (a title chunk,
+    # then a mail body that starts with the subject).
+    while head and body.startswith(head):
+        body = body[len(head):].lstrip()
     body = " ".join(body.split())
     return body[:limit]
 
@@ -971,7 +974,14 @@ def item_cards(session: Session, dataset_id: int, wire_ids: list) -> list:
         )
         .all()
     )
-    leads = get_first_chunk_texts(session, [row[0] for row in items])
+    # The whole text's head, not the first chunk: chunk 0 can be the title
+    # alone, which would leave every card without its lines.
+    leads = {
+        from_wire_id(wire_id): text
+        for wire_id, text in get_item_texts(
+            session, [to_wire_id(row[0]) for row in items], max_chars=ITEM_CARD_LEAD_CHARS
+        )
+    }
     by_id = {}
     for item_id, title, event_date, metadata in items:
         card = {
