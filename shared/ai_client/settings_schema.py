@@ -220,6 +220,9 @@ class PipelineSettings(BaseModel):
     # Drop the earlier messages a reply quotes below itself ("On … wrote:"
     # and ">" lines) before embedding. None = True.
     mail_strip_quoted: Optional[bool] = None
+    # Conversation threads as trajectories (shared/analysis/threads.py):
+    # null/true = on, false = every message stays where its own text puts it.
+    mail_threads: Optional[bool] = None
 
     # When True, Google-Drive-sourced datasets export native Google
     # Docs/Sheets/Slides (which have no downloadable bytes) to

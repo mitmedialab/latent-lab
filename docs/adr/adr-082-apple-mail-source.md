@@ -260,3 +260,61 @@ Not done: the cards do not follow search dimming by text colour (a dimmed
 card fades as a whole, like a dimmed tile), and a message past the 63-card
 limit shows as its dot until the view moves.
 
+## Addendum: conversations as trajectories
+
+A reply read alone ("Sounds good, see you then") says little about its
+conversation, and a map of single messages scatters a thread across
+unrelated regions. A mail landscape now treats a conversation as a path
+(`shared/analysis/threads.py`):
+
+- **Grouping.** Each message carries `thread_ref`, the conversation's root
+  Message-ID (first id of `References`, else `In-Reply-To`, else its own).
+  Messages with the same ref are one thread. Messages mapped before that
+  field existed are joined by subject: a message whose subject has a reply
+  / forward prefix joins the message before it with the same base subject,
+  at most 45 days earlier. Requiring the prefix keeps a newsletter with a
+  repeated subject from becoming one thread. A full re-read (Reprocess)
+  adds `thread_ref` to existing messages as a metadata refresh, with no
+  re-embedding.
+- **Position.** The k-th message of a thread is placed by the conversation
+  up to and including it: `c_k = 0.5 * v_k + 0.5 * c_{k-1}` over the item
+  vectors the dataset already holds, rescaled to `v_k`'s length, then put
+  through the promoted layout's own model (the transform that places new
+  items). A thread's first message keeps its own position. No provider is
+  called. Re-embedding the concatenated thread was rejected: it costs a
+  provider call per message per reply, overflows the context window on
+  long threads, and the backfill admits older messages later, which would
+  re-embed every thread it touches.
+- **Storage.** No new table. Two `projection` rows per dataset in state
+  `variant` (as concept variants are): `thread_index` (x = thread id, the
+  lowest item id; y = the member's step) and `thread_context` (the
+  positions, valid for the layout in `params.base_projection_id`). When
+  another layout is promoted the positions are ignored until recomputed;
+  the grouping still serves.
+- **When.** The `thread_trajectories` job, enqueued by the mail sync
+  before its fetch whenever the dataset is idle and its stamp (promoted
+  layout + active items) differs from the last run's, and after a sync
+  that refreshed metadata. Incremental: only threads whose membership or
+  order changed are placed again. It never fails: a failed job would flip
+  the dataset to `error`, so a run that raises records its stamp with the
+  error and is retried when the dataset changes. An existing landscape
+  gets its threads on the first sync after the update.
+- **Serving.** `/data` rows and the bounds overview of such a dataset
+  carry `sisters` = the thread (a wire id) and `thread_step`, and the
+  thread position as `x` / `y` (`serving_v2.thread_assignments`, a
+  per-page lookup; no query for any other dataset). Embeddings, clusters,
+  search and neighbours are untouched: they read the item vectors.
+- **Drawing.** In the default map view a line joins each thread oldest to
+  newest, under the dots, filtered by the timeline with them; the thread
+  of the hovered or selected message is drawn heavier in the messages'
+  colours, fading in from its first message. Settings has **Show
+  Threads** (on by default) on such a dataset.
+  `settings.mail_threads = false` turns the whole feature off for a
+  dataset.
+
+Not done: cluster membership is still decided by each message's own text,
+so a reply can sit in its thread's region wearing another cluster's
+colour until the next layout generation; the chat highlight's document
+lines order a thread by id, not date; `scripts/transfer_dataset.py`
+copies the two rows as they are and the first sync on the target
+recomputes them.

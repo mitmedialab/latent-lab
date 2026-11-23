@@ -446,6 +446,7 @@ def test_a_message_becomes_a_delivery_tagged_with_its_mailbox(adapter_factory, e
         "recipient_count": 2,
         "subject": "Re: Status update",
         "thread": "Status update",
+        "thread_ref": "abc-123@example.org",
         "attachments": 0,
         "read": "yes", "flagged": "no", "replied": "yes", "forwarded": "no",
     }

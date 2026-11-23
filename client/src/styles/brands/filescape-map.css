@@ -54,14 +54,12 @@ html[data-brand='filescape'] [data-fs-surface='topnav'] {
         inset 0 0 0 0.5px rgba(255, 255, 255, 0.42);
 }
 
-/* Search → a control inside the glass layer: plain translucent fill with an
-   inset hairline, pill radius, no second blur. */
+/* Search: the pill is drawn on the search ROW by Search.module.css. The
+   container holds that row plus the spacing under it, so it has no surface
+   of its own (a pill on it bulged below the input). */
 html[data-brand='filescape'] [data-fs-surface='search'] {
-    background: rgba(255, 255, 255, 0.74);
-    box-shadow:
-        inset 0 0 0 0.5px var(--fs-hairline),
-        0 1px 2px rgba(16, 24, 40, 0.06);
-    border-radius: 999px;
+    background: transparent;
+    box-shadow: none;
 }
 html[data-brand='filescape'] [data-fs-surface='search'] input {
     background: transparent;

@@ -81,6 +81,9 @@ class ParsedMail:
     date: Optional[datetime.datetime] = None
     text: str = ""
     message_id: str = ""
+    # The conversation's root Message-ID: the first id of ``References``,
+    # else ``In-Reply-To``, else the message's own id (it starts a thread).
+    thread_ref: str = ""
     attachments: int = 0
     flags: int = 0
     #: Set when the message could not be read; every other field is empty.
@@ -262,6 +265,21 @@ def thread_subject(subject: str) -> str:
     return _SUBJECT_PREFIX.sub("", subject or "").strip()
 
 
+_MESSAGE_ID = re.compile(r"<([^<>\s]+)>")
+
+
+def thread_root(references: str, in_reply_to: str, message_id: str) -> str:
+    """The Message-ID a conversation starts from, as its headers tell it:
+    ``References`` lists the thread oldest first, ``In-Reply-To`` names the
+    parent when a client sent no ``References``, and a message with neither
+    starts its own thread. Clipped: a header is whatever the sender wrote."""
+    for header in (references, in_reply_to):
+        found = _MESSAGE_ID.search(header or "")
+        if found:
+            return found.group(1)[:200]
+    return (message_id or "").strip("<> ")[:200]
+
+
 def _body_text(msg) -> str:
     try:
         part = msg.get_body(preferencelist=("plain", "html"))
@@ -348,6 +366,7 @@ def parse_emlx_bytes(
     except Exception:  # noqa: BLE001 — not multipart / malformed
         attachments = 0
     flags = plist.get("flags")
+    message_id = _header("Message-ID").strip("<> ")
     return ParsedMail(
         subject=_header("Subject")[:MAX_SUBJECT_CHARS].rstrip(),
         sender_name=sender_name.strip(),
@@ -355,7 +374,8 @@ def parse_emlx_bytes(
         recipients=recipients,
         date=_date(msg, plist),
         text=text,
-        message_id=_header("Message-ID").strip("<> "),
+        message_id=message_id,
+        thread_ref=thread_root(_header("References"), _header("In-Reply-To"), message_id),
         attachments=attachments,
         flags=int(flags) if isinstance(flags, int) else 0,
     )

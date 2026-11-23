@@ -109,6 +109,15 @@ import Dataset from '@/types/Dataset';
 import Polygondata from './types/PolygonData';
 
 import { GeometryMode } from '../SistersViewSelector/utils';
+import {
+    THREAD_FOCUS_WIDTH,
+    THREAD_LINE_ALPHA,
+    THREAD_LINE_WIDTH,
+    ThreadSegment,
+    buildThreadSegments,
+    focusAlpha,
+    isThreadDataset,
+} from './utils/threadLines';
 import { filescapeTitleFill, filescapeTitleRim, filescapeTitleText } from './utils/filescapeTitles';
 // import { useVisualizationSelectionStore } from '@/stores/useVisualizationSelectionStore';
 
@@ -136,6 +145,13 @@ const padding = 256;
 // reads this is a no-op on platform and filescape.
 const IS_MIRROR = ACTIVE_BRAND.slug === 'mirror';
 const IS_FILESCAPE = ACTIVE_BRAND.slug === 'filescape';
+// Resting conversation lines: ink on a light map, white on a dark one.
+const THREAD_INK_LIGHT: [number, number, number, number] = [28, 48, 78, THREAD_LINE_ALPHA];
+const THREAD_INK_DARK: [number, number, number, number] = [255, 255, 255, THREAD_LINE_ALPHA];
+const EMPTY_THREAD_LINES = {
+    segments: [] as ThreadSegment<FormattedData>[],
+    byThread: new Map<number, ThreadSegment<FormattedData>[]>(),
+};
 type TitleAccessor = (data: FormattedData) => number[];
 /** The title layer's colour accessors: the platform's as given, filescape's
  *  derived from them point by point (white pill, ink text, cluster rim). */
@@ -485,6 +501,7 @@ const Visualization = ({
     // is off here whatever the store says (the Settings panel hides it).
     const mailCards = isMailCardDataset(dataset);
     const forceThumbnailsVisible = forceThumbnailsSetting && !mailCards;
+    const showThreads = useVisualizationConfigStore((s) => s.showThreads);
     const useClusterTopic = useVisualizationConfigStore((s) => s.useClusterTopic);
     const useClustering = useVisualizationConfigStore((s) => s.useClustering);
     const enableTopicSelection = useVisualizationConfigStore(
@@ -3128,6 +3145,83 @@ const qaDocLineLayer = useMemo(() => {
         },
     });
 }, [qaDocLineMode, qaDocGroups, qaHoveredDocGroup?.sisters]);
+// ----------------------------------------------------------------------------
+
+// ---- Conversation lines (mail landscapes; ADR-082 addendum) ----------------
+// Every message of a conversation carries the same `sisters` id and is placed
+// by the conversation so far, so joining them oldest → newest traces the
+// thread across the map. Built ~1/s while the stream runs (throttled inputs)
+// and only for a dataset whose sisters ARE conversations; drawn under the
+// dots, never pickable, and filtered by the timeline like the dots (a
+// segment shows while both of its messages do).
+const threadsOn =
+    showThreads &&
+    isThreadDataset(dataset) &&
+    displayMode === DisplayModeOptions.TOPOLOGICAL_MAP;
+const threadOfObject = useMemo(() => {
+    const m = new Map<number, number>();
+    if (!threadsOn) return m;
+    for (const item of throttledData) {
+        if (item.sisters != null) m.set(item.object_id ?? item.id, item.sisters);
+    }
+    return m;
+}, [threadsOn, throttledData]);
+const threadLines = useMemo(
+    () =>
+        threadsOn && threadOfObject.size > 0
+            ? buildThreadSegments(throttledFormattedData, threadOfObject, (p) => {
+                  const snapped = snapResult?.dataPositions.get(p.id);
+                  return snapped ? [snapped[0], snapped[1]] : undefined;
+              })
+            : EMPTY_THREAD_LINES,
+    [threadsOn, threadOfObject, throttledFormattedData, snapResult]
+);
+const threadFilterRange = useMemo(() => {
+    const range = [scatterFilterRange?.min ?? -Infinity, scatterFilterRange?.max ?? Infinity];
+    return [range, range];
+}, [scatterFilterRange]);
+const threadLinesLayer = useMemo(() => {
+    if (threadLines.segments.length === 0) return null;
+    return new LineLayer({
+        id: 'thread-lines-layer',
+        data: threadLines.segments,
+        pickable: false,
+        widthUnits: 'pixels',
+        getWidth: THREAD_LINE_WIDTH,
+        getSourcePosition: (d: ThreadSegment) => d.source,
+        getTargetPosition: (d: ThreadSegment) => d.target,
+        getColor: IS_FILESCAPE || theme !== 'dark' ? THREAD_INK_LIGHT : THREAD_INK_DARK,
+        extensions: [new DataFilterExtension({ filterSize: 2 })] as any,
+        getFilterValue: (d: ThreadSegment) => d.dates,
+        filterRange: threadFilterRange,
+    } as any);
+}, [threadLines, threadFilterRange, theme]);
+// The thread of the message under the cursor, else of the selected one:
+// heavier, in each message's own colour, fading in from the first message so
+// the direction reads.
+const focusThreadId = threadsOn
+    ? threadOfObject.get(hoveredObject?.object?.id) ?? threadOfObject.get(sidebarObject?.id as number)
+    : undefined;
+const threadFocusLayer = useMemo(() => {
+    const segments = focusThreadId != null ? threadLines.byThread.get(focusThreadId) : undefined;
+    if (!segments || segments.length === 0) return null;
+    return new LineLayer({
+        id: 'thread-focus-layer',
+        data: segments,
+        pickable: false,
+        widthUnits: 'pixels',
+        getWidth: THREAD_FOCUS_WIDTH,
+        getSourcePosition: (d: ThreadSegment<FormattedData>) => d.source,
+        getTargetPosition: (d: ThreadSegment<FormattedData>) => d.target,
+        getColor: (d: ThreadSegment<FormattedData>) => {
+            const c = resolveColor(d.to);
+            return [c[0], c[1], c[2], focusAlpha(d)];
+        },
+        extensions: [new DataFilterExtension({ filterSize: 2 })] as any,
+        getFilterValue: (d: ThreadSegment<FormattedData>) => d.dates,
+        filterRange: threadFilterRange,
+    } as any);
+}, [focusThreadId, threadLines, threadFilterRange, resolveColor]);
 // ----------------------------------------------------------------------------
 
 const sisterLinesAllLayer = useMemo(() => {
@@ -6102,6 +6196,9 @@ const selectedSisterPointsLayer = useMemo(() => {
             // highlight is active and multi-chunk documents exist). Drawn
             // first so the dots/thumbnails render on top.
             qaDocLineLayer,
+            // Conversation lines of a mail landscape, under the dots.
+            threadLinesLayer,
+            threadFocusLayer,
             topologicalDataLayer,
             searchLayer,
             contourLayer,
