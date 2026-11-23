@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 
 import Settings from '@/components/Settings';
@@ -85,5 +85,18 @@ describe('Settings on a mail landscape', () => {
         brandRef.slug = 'platform';
         mount(datasetOf('apple_mail'));
         expect(screen.getByLabelText('Show Thumbnails')).toBeTruthy();
+    });
+
+    it('offers Show Threads on a mail landscape only, on by default', () => {
+        mount(datasetOf('apple_mail'));
+        const toggle = screen.getByLabelText('Show Threads') as HTMLInputElement;
+        expect(toggle.checked).toBe(true);
+        fireEvent.click(toggle);
+        expect(useVisualizationConfigStore.getState().showThreads).toBe(false);
+    });
+
+    it('has no Show Threads switch for a file landscape', () => {
+        mount(datasetOf('folder'));
+        expect(screen.queryByLabelText('Show Threads')).toBeNull();
     });
 });

@@ -856,10 +856,39 @@ def source_sync(session, payload: dict) -> dict:
         # DELETE /dataset/{id} marks 'deleting' before it purges; syncing now
         # would race the purge and re-create orphan v2 rows.
         return {"skipped": "dataset deleting"}
+    # Conversation threads (shared/analysis/threads.py) are recomputed from
+    # what the dataset already holds, so they are scheduled BEFORE the fetch
+    # — while the dataset is idle, ahead of a backfill tranche that would
+    # keep it busy for hours — and for a paused dataset too.
+    _schedule_threads(session, dataset)
     if dataset.sync_paused and not payload.get("manual"):
         # ADR-059: pause stops AUTOMATIC syncs only. /reprocess enqueues
         # with manual=True — the documented owner override.
         return {"skipped": "sync paused"}
-    return sync_dataset_to_v2(
+    result = sync_dataset_to_v2(
         session, dataset, full_state=bool(payload.get("full_state"))
     )
+    if isinstance(result, dict) and result.get("refreshed"):
+        # Refreshed metadata (a full re-read that added ``thread_ref``)
+        # changes the grouping without changing the items' stamp.
+        _schedule_threads(session, dataset, refreshed=True)
+    return result
+
+
+def _schedule_threads(session, dataset, refreshed: bool = False) -> None:
+    """Enqueue ``thread_trajectories`` when due. Never fails the sync."""
+    try:
+        from shared.analysis.threads import (
+            maybe_enqueue_thread_trajectories, threads_enabled,
+        )
+
+        if not threads_enabled(dataset):
+            return
+        session.refresh(dataset)
+        maybe_enqueue_thread_trajectories(
+            session, dataset, idle=_dataset_idle(session, dataset), refreshed=refreshed
+        )
+        session.commit()
+    except Exception as exc:  # noqa: BLE001
+        session.rollback()
+        logger.warning(f"threads[{dataset.id}]: could not schedule ({exc})")

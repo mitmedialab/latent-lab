@@ -320,6 +320,9 @@ class AppleMailSourceAdapter(FolderSourceAdapter):
             "recipient_count": len(mail.recipients),
             "subject": subject,
             "thread": thread_subject(subject),
+            # The conversation's root Message-ID (shared/analysis/threads.py
+            # groups by it; older items without it fall back to the subject).
+            "thread_ref": mail.thread_ref,
             "attachments": mail.attachments,
             "read": _yes(FLAG_READ),
             "flagged": _yes(FLAG_FLAGGED),

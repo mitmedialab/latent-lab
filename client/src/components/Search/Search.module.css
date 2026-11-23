@@ -331,27 +331,84 @@
   color: var(--am-ink);
 }
 
-/* filescape (ADR-074): one pill (drawn on the container by
-   styles/brands/filescape-map.css), so the inner box carries no second
-   border or fill. */
+/* filescape (ADR-074): the search row is one glass-layer pill, the same
+   material and height as the tool rail's controls, in the system face: no
+   italics, the mode switch a tinted capsule inside the pill. The container
+   (styles/brands/filescape-map.css) carries no surface of its own — it is
+   taller than the row, and a pill drawn on it bulged below the input. */
+:global(html[data-brand='filescape']) .searchContainer {
+    width: 360px;
+    max-width: calc(100vw - 24px);
+}
+
 :global(html[data-brand='filescape']) .searchDiv,
 :global(html[data-brand='filescape']) .centeredSearchDiv {
+    box-sizing: border-box;
+    height: 44px;
+    margin-bottom: 8px;
+    padding: 5px 6px 5px 5px;
     border: 0;
     border-radius: 999px;
-    background-color: transparent;
+    background: rgba(255, 255, 255, 0.82);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4);
+    backdrop-filter: blur(18px) saturate(1.4);
+    box-shadow:
+        inset 0 0 0 0.5px var(--fs-hairline),
+        0 1px 2px rgba(16, 24, 40, 0.06),
+        0 6px 18px rgba(16, 24, 40, 0.08);
+    transform: translateZ(0);
+}
+
+:global(html[data-brand='filescape']) .searchDiv:focus-within {
+    box-shadow:
+        inset 0 0 0 1px var(--fs-accent),
+        0 0 0 3px rgba(10, 120, 230, 0.16),
+        0 6px 18px rgba(16, 24, 40, 0.08);
 }
 
 :global(html[data-brand='filescape']) .searchTypeSelect {
+    height: 34px;
+    margin-right: 4px;
+    padding: 0 10px;
     border-radius: 999px;
+    background-color: rgba(16, 24, 40, 0.055);
+    color: var(--fs-text-secondary);
+    font-size: 13px;
+    font-style: normal;
+    font-weight: 500;
+}
+
+:global(html[data-brand='filescape']) .searchTypeSelect:hover:not(:disabled) {
+    background-color: rgba(16, 24, 40, 0.09);
+    color: var(--fs-text-primary);
+}
+
+:global(html[data-brand='filescape']) .searchBar {
+    min-width: 0;
+    padding: 0 8px;
+    font-size: 14px;
+    color: var(--fs-text-primary);
 }
 
 :global(html[data-brand='filescape']) .searchBar::placeholder {
     color: var(--fs-text-quaternary);
+    font-style: normal;
 }
 
 :global(html[data-brand='filescape']) .searchSubmit,
 :global(html[data-brand='filescape']) .searchSubmit:hover {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    margin-left: 0;
+    padding-top: 0;
     border-radius: 999px;
+    color: var(--fs-text-secondary);
+}
+
+:global(html[data-brand='filescape']) .searchSubmit:hover:not(:disabled) {
+    background-color: rgba(16, 24, 40, 0.07);
+    color: var(--fs-text-primary);
 }
 
 :global(html[data-brand='filescape']) .predefinedQuestionButton {

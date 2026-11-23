@@ -80,18 +80,38 @@ def _group_column(session: Session, dataset_id: int) -> Optional[str]:
     return None
 
 
+def thread_assignments(session: Session, dataset, item_ids: list) -> dict:
+    """``{item_id: (thread_id, step, x, y)}`` for a mail landscape's thread
+    members (``shared/analysis/threads.py``); empty, without a query, for
+    every other dataset."""
+    from shared.analysis.threads import thread_assignments as _assignments
+
+    return _assignments(session, dataset, item_ids)
+
+
 def _point_row(
     item: Item,
     x: float,
     y: float,
     group_col: Optional[str],
     cluster: Optional[tuple] = None,
+    thread: Optional[tuple] = None,
 ) -> dict:
     """One legacy /data row. ``cluster`` is ``(index, label)`` from
     ``cluster_assignments`` — the item's topic in the dataset's cluster
     topic set — and feeds every cluster column the client reads, so both
-    the HDBSCAN and the K-Means clustering views colour and list it."""
+    the HDBSCAN and the K-Means clustering views colour and list it.
+
+    ``thread`` is ``(thread_id, step, x, y)`` from ``thread_assignments``
+    (a mail landscape's conversations): the row's ``sisters`` becomes the
+    thread, and a message after the thread's first is drawn where the
+    conversation so far puts it."""
     wire_id = to_wire_id(item.id)
+    sisters = thread_step = None
+    if thread:
+        sisters, thread_step = to_wire_id(thread[0]), thread[1]
+        if thread[2] is not None and thread[3] is not None:
+            x, y = thread[2], thread[3]
     group = None
     if group_col and item.item_metadata:
         group = item.item_metadata.get(group_col)
@@ -108,7 +128,8 @@ def _point_row(
         "hdbscan_cluster": cluster_index,
         "kmeans_cluster_topic": cluster_label,
         "hdbscan_cluster_topic": cluster_label,
-        "sisters": None,
+        "sisters": sisters,
+        "thread_step": thread_step,
         "sister_points": [],
         "centroid_point": None,
         "dataset_id": item.dataset_id,
@@ -143,8 +164,13 @@ def get_data(
     if limit is not None:
         q = q.limit(limit)
     rows = q.all()
-    clusters = cluster_assignments(session, dataset.id, [item.id for item, _, _ in rows])
-    return [_point_row(item, x, y, group_col, clusters.get(item.id)) for item, x, y in rows]
+    ids = [item.id for item, _, _ in rows]
+    clusters = cluster_assignments(session, dataset.id, ids)
+    threads = thread_assignments(session, dataset, ids)
+    return [
+        _point_row(item, x, y, group_col, clusters.get(item.id), threads.get(item.id))
+        for item, x, y in rows
+    ]
 
 
 def get_bounds(session: Session, dataset) -> dict:
@@ -200,7 +226,7 @@ def get_bounds(session: Session, dataset) -> dict:
         )
         if med[0] is not None and med[1] is not None:
             median_x, median_y = float(med[0]), float(med[1])
-    overview, overview_clusters = _overview(session, dataset.id, projection.id)
+    overview, overview_clusters = _overview(session, dataset, projection.id)
     return {
         "x_min": x_min, "x_max": x_max, "y_min": y_min, "y_max": y_max,
         "centroid_x": avg_x, "centroid_y": avg_y,
@@ -216,7 +242,7 @@ OVERVIEW_LIMIT = 1000
 OVERVIEW_CLUSTER_CAP = 2000
 
 
-def _overview(session: Session, dataset_id: int, projection_id: int) -> tuple:
+def _overview(session: Session, dataset, projection_id: int) -> tuple:
     """The first-paint overview: the first ``OVERVIEW_LIMIT`` points in the
     /data stream order (unit id) as ``[wire_id, x, y, c]``, ``c`` indexing a
     list of distinct cluster records with the keys a streamed row carries —
@@ -230,9 +256,15 @@ def _overview(session: Session, dataset_id: int, projection_id: int) -> tuple:
         .limit(OVERVIEW_LIMIT)
         .all()
     )
+    dataset_id = dataset.id
     clusters = cluster_assignments(session, dataset_id, [r[0] for r in rows])
+    # A thread member is previewed where its streamed row will draw it.
+    threads = thread_assignments(session, dataset, [r[0] for r in rows])
     records, index_of, points = [], {}, []
     for unit_id, x, y in rows:
+        placed = threads.get(unit_id)
+        if placed and placed[2] is not None and placed[3] is not None:
+            x, y = placed[2], placed[3]
         sig = clusters.get(unit_id)
         c = index_of.get(sig)
         if c is None:

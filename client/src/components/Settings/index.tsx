@@ -23,6 +23,7 @@ import {
 import ToolbarPanel, { toolbarPanelStyles } from '../ToolbarPanel';
 import DatasetDetails from './DatasetDetails';
 import { isMailCardDataset } from '../Visualization/utils/mailCards';
+import { isThreadDataset } from '../Visualization/utils/threadLines';
 import styles from './Settings.module.css';
 
 interface SettingsProps {
@@ -83,6 +84,9 @@ const Settings = ({ dataset, data, setData, colorSchemes, metadata, topics }: Se
 
     // Live folder settings
     const mailCards = isMailCardDataset(dataset);
+    const threadDataset = isThreadDataset(dataset);
+    const showThreads = useVisualizationConfigStore((s) => s.showThreads);
+    const setShowThreads = useVisualizationConfigStore((s) => s.setShowThreads);
     const isLiveFolder = dataset.data_type === 'live_folder';
     const isFolder = dataset.data_type === 'folder';
     const isUrlSource = isLiveFolder && !!dataset.source_type;
@@ -674,6 +678,20 @@ const Settings = ({ dataset, data, setData, colorSchemes, metadata, topics }: Se
                         Enable Label Selection
                     </label>
                 </div>
+
+                {/* Conversation lines: only a mail landscape has threads. */}
+                {threadDataset && (
+                <div className={toolbarPanelStyles.checkboxContainer}>
+                    <input
+                        type="checkbox"
+                        id="showThreads"
+                        name="showThreads"
+                        checked={showThreads}
+                        onChange={() => setShowThreads(!showThreads)}
+                    />
+                    <label htmlFor="showThreads">Show Threads</label>
+                </div>
+                )}
 
                 {/* A filescape Mail landscape draws a card for each message
                     in view and has no tiles to force (ADR-082 addendum). */}

@@ -11,11 +11,31 @@ import { buildSyntheticAtlas } from './atlas.mjs';
 // `stats.atlasFetches` counts the PNG downloads (perf/thumbnails.mjs).
 // `mail: true` makes the dataset an Apple Mail landscape and serves
 // `item-cards` (the cards a filescape mail map draws for the messages in
-// view) with synthetic senders — for a visual check of that lane.
+// view) with synthetic senders, and turns the synthetic `sisters` groups
+// into conversation threads — for a visual check of that lane.
 export function startMockApi(ds, port, { log = () => {}, atlas = false, mail = false } = {}) {
     const slug = ds.dataset.slug;
     const id = ds.dataset.id;
-    if (mail) ds.dataset = { ...ds.dataset, source_type: 'apple_mail', data_type: 'live_folder' };
+    if (mail) {
+        ds.dataset = { ...ds.dataset, source_type: 'apple_mail', data_type: 'live_folder' };
+        // Conversations: the synthetic `sisters` groups become threads, each
+        // message placed halfway between its own spot and the thread so far
+        // (what shared/analysis/threads.py does in embedding space), so the
+        // thread lines trace short paths instead of crossing the whole map.
+        const threads = new Map();
+        for (const r of ds.rows) {
+            if (r.sisters == null) continue;
+            if (!threads.has(r.sisters)) threads.set(r.sisters, []);
+            threads.get(r.sisters).push(r);
+        }
+        for (const members of threads.values()) {
+            members.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.object_id - b.object_id));
+            for (let k = 1; k < members.length; k++) {
+                members[k].x = Number(((members[k].x + members[k - 1].x) / 2).toFixed(5));
+                members[k].y = Number(((members[k].y + members[k - 1].y) / 2).toFixed(5));
+            }
+        }
+    }
     const SENDERS = ['Ada Example', 'billing@example.com', 'Grace Sample', 'The Example Team', 'Lin Placeholder', ''];
     const atlasData = atlas ? buildSyntheticAtlas(ds.rows.map((r) => r.object_id)) : null;
     const CHUNK = 500; // default page size when the client sends no limit

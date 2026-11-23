@@ -443,7 +443,36 @@ behavior:
   (`perf/mock-api.mjs`) serves a synthetic mail landscape for a visual
   check. Tests: `Visualization/utils/__tests__/mailCards.test.ts`,
   `Settings/__tests__/Settings.mailCards.test.tsx`, the item-card cases in
-  `tests/test_v2_viewer_parity.py`. Tests: `tests/test_apple_mail.py`, the mail cases in
+  `tests/test_v2_viewer_parity.py`. **A conversation is a trajectory**
+  (`shared/analysis/threads.py`, `THREAD_SOURCE_TYPES`): messages are
+  grouped by `thread_ref` (the root Message-ID from `References` /
+  `In-Reply-To`, new metadata) and, for messages mapped before it existed,
+  by subject (a reply / forward prefix joins the previous message with the
+  same base subject within `SUBJECT_GAP_DAYS`; a repeated subject with no
+  prefix is not a thread). The k-th message is placed by the conversation
+  so far — its item vector blended with the thread's (`context_vectors`,
+  `THREAD_CONTEXT_WEIGHT` 0.5) and put through the PROMOTED layout's model;
+  nothing is embedded again, and the first message keeps its own position.
+  No table: two `projection` rows in state `variant`, `thread_index` (x =
+  thread id, y = step) and `thread_context` (positions, valid only for
+  `params.base_projection_id`). The `thread_trajectories` job is enqueued
+  by `ingest_v2._schedule_threads` BEFORE the fetch when the dataset is
+  idle and `threads_stamp` differs from the recorded one (so an existing
+  map gets threads on its first sync after an update, and ahead of a
+  backfill tranche), and after a metadata refresh; it recomputes only the
+  threads that changed and NEVER fails (a failed job flips the dataset to
+  `error`; it records the stamp with the error instead).
+  `serving_v2.thread_assignments` puts `sisters` (thread wire id),
+  `thread_step` and the thread position on `/data` rows and the overview,
+  with no query for any other dataset; embeddings, clusters and search are
+  untouched. The map (`Visualization/utils/threadLines.ts`,
+  `isThreadDataset`) draws `thread-lines-layer` under the dots in the
+  default view, filtered by the timeline (`DataFilterExtension` size 2:
+  both ends), and `thread-focus-layer` for the hovered / selected
+  message's thread; Settings has **Show Threads** (`showThreads`, default
+  on) there. `settings.mail_threads = false` turns it off per dataset.
+  Tests: `tests/test_mail_threads.py`,
+  `Visualization/utils/__tests__/threadLines.test.ts`. Tests: `tests/test_apple_mail.py`, the mail cases in
   `tests/test_redesign_p2_doors.py` and `tests/test_default_engine_doors.py`,
   `electron-app/test/mail-access.test.js`,
   `brand/filescape/__tests__/NewLandscape.mail.test.tsx`.
@@ -1779,7 +1808,10 @@ every dim / hide rule carries over; `utils/__tests__/filescapeTitles.test.ts`).
 `PERF_BRAND=filescape PERF_SURFACE=electron` builds the perf harness in
 this look for a visual check. The launcher's
 splash and setup windows are branded by `electron-app/native/brand.js`.
-Known leftovers, deliberately not reworded: the AI Settings modal and the
+The map's search is one pill drawn on the search ROW
+(`Search.module.css`; the container, taller than the row, has no surface)
+with the summary card under it on the same edges, both in the system face
+with no italics. Known leftovers, deliberately not reworded: the AI Settings modal and the
 map's Settings panel speak the engine's vocabulary (uploads, datasets,
 deployment). Tests: `brand/filescape/__tests__/{SignIn,Progress}.test.tsx`,
 `LoginModal/__tests__/LoginModal.brand.test.tsx`,

@@ -45,6 +45,9 @@ interface VisualizationConfigState {
     displayMode: DisplayModeOptions;
     selectedPalette: string;
     forceThumbnailsVisible: boolean;
+    // Conversation lines on a mail landscape (ADR-082 addendum). On by
+    // default; other datasets have no threads and ignore it.
+    showThreads: boolean;
 
     // Clustering configuration (new unified)
     clusteringViewMethod: ClusteringViewMethod;
@@ -116,6 +119,7 @@ interface VisualizationConfigStore extends VisualizationConfigState {
     setDisplayMode: (mode: DisplayModeOptions) => void;
     setSelectedPalette: (palette: string) => void;
     setForceThumbnailsVisible: (visible: boolean) => void;
+    setShowThreads: (visible: boolean) => void;
 
     // Clustering actions (new unified)
     setClusteringViewMethod: (method: ClusteringViewMethod) => void;
@@ -191,6 +195,7 @@ export const useVisualizationConfigStore = create<VisualizationConfigStore>(
         displayMode: DisplayModeOptions.TOPOLOGICAL_MAP,
         selectedPalette: 'Rainbow',
         forceThumbnailsVisible: false,
+        showThreads: true,
         clusteringViewMethod: 'hdbscan',
         useClusterTopic: true,
         useClustering: false,
@@ -224,6 +229,7 @@ export const useVisualizationConfigStore = create<VisualizationConfigStore>(
         setSelectedPalette: (palette) => set({ selectedPalette: palette }),
         setForceThumbnailsVisible: (visible) =>
             set({ forceThumbnailsVisible: visible }),
+        setShowThreads: (visible) => set({ showThreads: visible }),
 
         // Clustering actions (new unified)
         setClusteringViewMethod: (method) => {
@@ -362,6 +368,7 @@ export const useVisualizationConfigStore = create<VisualizationConfigStore>(
                 displayMode: DisplayModeOptions.TOPOLOGICAL_MAP,
                 selectedPalette: 'Rainbow',
                 forceThumbnailsVisible: false,
+                showThreads: true,
                 clusteringViewMethod: 'hdbscan',
                 useClusterTopic: true,
                 useClustering: false,
