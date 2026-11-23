@@ -466,11 +466,16 @@ behavior:
   `thread_step` and the thread position on `/data` rows and the overview,
   with no query for any other dataset; embeddings, clusters and search are
   untouched. The map (`Visualization/utils/threadLines.ts`,
-  `isThreadDataset`) draws `thread-lines-layer` under the dots in the
+  `isThreadDataset`) draws ONE thread at a time, that of the hovered (else
+  the selected) message: `thread-focus-layer`, under the dots in the
   default view, filtered by the timeline (`DataFilterExtension` size 2:
-  both ends), and `thread-focus-layer` for the hovered / selected
-  message's thread; Settings has **Show Threads** (`showThreads`, default
-  on) there. `settings.mail_threads = false` turns it off per dataset.
+  both ends). Every thread at once was a web over the map. Settings has
+  **Show Threads** (`showThreads`, default on) there. The job hangs off
+  the sync, and the watcher loop must give a tokenless source a watcher:
+  `utils/live_dispatch.decrypt_suppressed` (membership, never
+  `failed.get(id) == ciphertext` — `None == None` once skipped every
+  source without a token, so Mail, v2 folders and public repositories
+  never synced after their first sync; `tests/test_live_dispatch.py`). `settings.mail_threads = false` turns it off per dataset.
   Tests: `tests/test_mail_threads.py`,
   `Visualization/utils/__tests__/threadLines.test.ts`. Tests: `tests/test_apple_mail.py`, the mail cases in
   `tests/test_redesign_p2_doors.py` and `tests/test_default_engine_doors.py`,

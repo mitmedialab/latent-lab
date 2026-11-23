@@ -56,7 +56,7 @@ from shared.live_sources import build_adapter, working_tree_path
 from parallel_processor import initialize_parallel_processor, get_parallel_processor
 from process_exit import arm_exit_watchdog, exit_for_restart, supervisor_restarts
 from dataset_processor import file_deletion, process_reducer
-from utils.live_dispatch import files_to_ingest
+from utils.live_dispatch import decrypt_suppressed, files_to_ingest
 from utils.clustering import run_kmeans_clustering, run_all_clustering
 from utils.data import is_supported_extension
 from utils.database import update_object_title_in_database, update_cluster_topic_for_reduced_objects, update_kmeans_cluster_assignments
@@ -1129,7 +1129,12 @@ async def main():
                             # ciphertext changes (re-auth) or the process
                             # restarts. Already logged once below — not per tick.
                             ciphertext = live_dataset.auth_secret_ciphertext
-                            if decrypt_failed_ciphertext.get(live_dataset.id) == ciphertext:
+                            # (Membership, not .get(): a source without a
+                            # token has ciphertext None, and None == None
+                            # skipped every such dataset forever.)
+                            if decrypt_suppressed(
+                                decrypt_failed_ciphertext, live_dataset.id, ciphertext
+                            ):
                                 continue
                             try:
                                 adapter = build_adapter(live_dataset)

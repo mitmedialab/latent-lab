@@ -3,8 +3,9 @@
  * gives every message of a conversation the same `sisters` id and places it
  * by the conversation so far (shared/analysis/threads.py), so joining a
  * thread's messages in date order traces how the conversation moved across
- * the map. This is the pure half: which datasets draw lines, the segments,
- * and the look of the one thread in focus.
+ * the map. Only the thread of the hovered (else the selected) message is
+ * drawn. This is the pure half: which datasets have threads, the segments,
+ * and the look of the thread in focus.
  */
 
 /** Datasets whose `sisters` are conversations. Legacy `sisters` (the chunks
@@ -94,9 +95,6 @@ export function buildThreadSegments<T extends ThreadPoint>(
     return { segments, byThread };
 }
 
-/** Resting lines: quiet enough that thousands of threads read as texture. */
-export const THREAD_LINE_ALPHA = 48;
-export const THREAD_LINE_WIDTH = 1;
 /** The thread under the cursor or of the selected message. */
 export const THREAD_FOCUS_WIDTH = 2.5;
 const FOCUS_ALPHA_FROM = 90;
