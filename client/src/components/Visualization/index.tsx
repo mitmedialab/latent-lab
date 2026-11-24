@@ -111,8 +111,6 @@ import Polygondata from './types/PolygonData';
 import { GeometryMode } from '../SistersViewSelector/utils';
 import {
     THREAD_FOCUS_WIDTH,
-    THREAD_LINE_ALPHA,
-    THREAD_LINE_WIDTH,
     ThreadSegment,
     buildThreadSegments,
     focusAlpha,
@@ -145,9 +143,6 @@ const padding = 256;
 // reads this is a no-op on platform and filescape.
 const IS_MIRROR = ACTIVE_BRAND.slug === 'mirror';
 const IS_FILESCAPE = ACTIVE_BRAND.slug === 'filescape';
-// Resting conversation lines: ink on a light map, white on a dark one.
-const THREAD_INK_LIGHT: [number, number, number, number] = [28, 48, 78, THREAD_LINE_ALPHA];
-const THREAD_INK_DARK: [number, number, number, number] = [255, 255, 255, THREAD_LINE_ALPHA];
 const EMPTY_THREAD_LINES = {
     segments: [] as ThreadSegment<FormattedData>[],
     byThread: new Map<number, ThreadSegment<FormattedData>[]>(),
@@ -3150,10 +3145,12 @@ const qaDocLineLayer = useMemo(() => {
 // ---- Conversation lines (mail landscapes; ADR-082 addendum) ----------------
 // Every message of a conversation carries the same `sisters` id and is placed
 // by the conversation so far, so joining them oldest → newest traces the
-// thread across the map. Built ~1/s while the stream runs (throttled inputs)
-// and only for a dataset whose sisters ARE conversations; drawn under the
-// dots, never pickable, and filtered by the timeline like the dots (a
-// segment shows while both of its messages do).
+// thread across the map. ONE thread is drawn at a time — that of the message
+// under the cursor, else of the selected one: every thread at once was a web
+// over the whole map. The segments are built ~1/s while the stream runs
+// (throttled inputs) and only for a dataset whose sisters ARE conversations;
+// the line is drawn under the dots, never pickable, and filtered by the
+// timeline like the dots (a segment shows while both of its messages do).
 const threadsOn =
     showThreads &&
     isThreadDataset(dataset) &&
@@ -3180,25 +3177,8 @@ const threadFilterRange = useMemo(() => {
     const range = [scatterFilterRange?.min ?? -Infinity, scatterFilterRange?.max ?? Infinity];
     return [range, range];
 }, [scatterFilterRange]);
-const threadLinesLayer = useMemo(() => {
-    if (threadLines.segments.length === 0) return null;
-    return new LineLayer({
-        id: 'thread-lines-layer',
-        data: threadLines.segments,
-        pickable: false,
-        widthUnits: 'pixels',
-        getWidth: THREAD_LINE_WIDTH,
-        getSourcePosition: (d: ThreadSegment) => d.source,
-        getTargetPosition: (d: ThreadSegment) => d.target,
-        getColor: IS_FILESCAPE || theme !== 'dark' ? THREAD_INK_LIGHT : THREAD_INK_DARK,
-        extensions: [new DataFilterExtension({ filterSize: 2 })] as any,
-        getFilterValue: (d: ThreadSegment) => d.dates,
-        filterRange: threadFilterRange,
-    } as any);
-}, [threadLines, threadFilterRange, theme]);
-// The thread of the message under the cursor, else of the selected one:
-// heavier, in each message's own colour, fading in from the first message so
-// the direction reads.
+// In each message's own colour, fading in from the first message so the
+// direction reads.
 const focusThreadId = threadsOn
     ? threadOfObject.get(hoveredObject?.object?.id) ?? threadOfObject.get(sidebarObject?.id as number)
     : undefined;
@@ -6196,8 +6176,7 @@ const selectedSisterPointsLayer = useMemo(() => {
             // highlight is active and multi-chunk documents exist). Drawn
             // first so the dots/thumbnails render on top.
             qaDocLineLayer,
-            // Conversation lines of a mail landscape, under the dots.
-            threadLinesLayer,
+            // The hovered / selected message's conversation, under the dots.
             threadFocusLayer,
             topologicalDataLayer,
             searchLayer,

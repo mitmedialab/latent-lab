@@ -304,10 +304,11 @@ unrelated regions. A mail landscape now treats a conversation as a path
   thread position as `x` / `y` (`serving_v2.thread_assignments`, a
   per-page lookup; no query for any other dataset). Embeddings, clusters,
   search and neighbours are untouched: they read the item vectors.
-- **Drawing.** In the default map view a line joins each thread oldest to
-  newest, under the dots, filtered by the timeline with them; the thread
-  of the hovered or selected message is drawn heavier in the messages'
-  colours, fading in from its first message. Settings has **Show
+- **Drawing.** In the default map view, the thread of the hovered (else
+  the selected) message is drawn as a line oldest to newest, under the
+  dots, in the messages' colours, fading in from its first message, and
+  filtered by the timeline with the dots. Drawing every thread at once was
+  tried first and was a web over the whole map. Settings has **Show
   Threads** (on by default) on such a dataset.
   `settings.mail_threads = false` turns the whole feature off for a
   dataset.
@@ -318,3 +319,13 @@ colour until the next layout generation; the chat highlight's document
 lines order a thread by id, not date; `scripts/transfer_dataset.py`
 copies the two rows as they are and the first sync on the target
 recomputes them.
+
+**The sync that never ran.** The watcher loop skipped a dataset whose auth
+ciphertext equalled the one recorded as failing to decrypt, written as
+`failed.get(id) == ciphertext`. A source without a token has ciphertext
+`None` and no record, so `None == None` skipped it on every pass: no
+watcher, no sync after the first one. That covered Apple Mail (no backfill
+tranche was ever admitted, no new mail arrived, and the thread job, which
+the sync schedules, never ran), the v2 `folder` source and public
+repositories. `utils/live_dispatch.decrypt_suppressed` checks membership
+first.

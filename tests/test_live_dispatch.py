@@ -42,3 +42,18 @@ def test_nothing_staged_dispatches_nothing():
     assert ld.files_to_ingest(_changes([], []), "git") == []
     assert ld.files_to_ingest({}, "git") == []
     assert ld.files_to_ingest(_changes([], ["/w/edited.md"]), "git") == ["/w/edited.md"]
+
+
+def test_a_source_without_a_token_is_never_suppressed():
+    # None == None used to skip every tokenless source on every pass.
+    assert ld.decrypt_suppressed({}, 4, None) is False
+    assert ld.decrypt_suppressed({9: "enc::x"}, 4, None) is False
+
+
+def test_only_the_ciphertext_that_failed_is_suppressed():
+    failed = {4: "enc::old"}
+    assert ld.decrypt_suppressed(failed, 4, "enc::old") is True
+    assert ld.decrypt_suppressed(failed, 4, "enc::new") is False  # re-authorised
+    # A token that failed and was then removed is a different state too.
+    assert ld.decrypt_suppressed(failed, 4, None) is False
+    assert ld.decrypt_suppressed({4: None}, 4, None) is True

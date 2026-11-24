@@ -31,3 +31,16 @@ def files_to_ingest(changes: dict, source_type: Optional[str]) -> list[str]:
             seen.add(path)
             new.append(path)
     return new
+
+
+def decrypt_suppressed(failed: dict, dataset_id: int, ciphertext: Optional[str]) -> bool:
+    """Whether the watcher loop should skip building this dataset's adapter
+    because the SAME auth ciphertext already failed to decrypt.
+
+    ``failed`` maps dataset id → the ciphertext that failed. A dataset with
+    no entry is never suppressed. The loop used to compare
+    ``failed.get(dataset_id) == ciphertext``: for a source with no token
+    (a local folder, Apple Mail, a public repository) both sides are
+    ``None``, so every such dataset was skipped on every pass, got no
+    watcher and never synced again after its first sync."""
+    return dataset_id in failed and failed[dataset_id] == ciphertext
