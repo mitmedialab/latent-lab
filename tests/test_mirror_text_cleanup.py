@@ -27,7 +27,7 @@ def test_brackets_bars_and_platform_words():
 
 
 def test_emoji_and_handles():
-    assert clean_text("Tokyo café 🍰✨ with @miki.chan") == "Tokyo café with"
+    assert clean_text("Tokyo café 🍰✨ with @fixture.friend") == "Tokyo café with"
     assert strip_handles("hi @a.b and @c") == "hi and"
     assert clean_text("support@example.com") == "support@example.com"
 

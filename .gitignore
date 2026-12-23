@@ -50,7 +50,6 @@ error_logs
 *.bak
 app_server/reducers/*
 app_server/thumbnails/*
-!app_server/thumbnails/default_thumbnail.png
 processing_server/tmp/*
 scripts/.cache/
 scripts/.test-logs/

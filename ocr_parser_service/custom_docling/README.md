@@ -1,3 +1,12 @@
+> **Modified copy.** This directory is Latent Lab's fork of
+> [docling](https://github.com/docling-project/docling) (MIT, Copyright (c) 2024
+> International Business Machines), taken from upstream between the 2.63.0 and
+> 2.64.0 releases and changed for the OCR parser service. Upstream's tests,
+> docs, CI and packaging files are not included; the package version carries
+> the `+latentlab` local label. Report problems with this copy to the Latent
+> Lab repository, not to the docling project. The notice below is upstream's
+> README.
+
 <p align="center">
   <a href="https://github.com/docling-project/docling">
     <img loading="lazy" alt="Docling" src="https://github.com/docling-project/docling/raw/main/docs/assets/docling_processing.png" width="100%"/>

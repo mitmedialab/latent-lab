@@ -41,5 +41,8 @@ Source = "https://github.com/mitmedialab/latent-lab/tree/main/python"
 [project.scripts]
 latentlab-mcp = "latentlab.mcp.__main__:main"
 
+[tool.setuptools]
+license-files = ["LICENSE"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
