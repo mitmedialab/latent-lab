@@ -202,8 +202,9 @@ def decrypt_secret_fields(settings: dict) -> dict:
 
 def assert_key_configured() -> None:
     """Boot-time check: refuse to start if the env var is missing
-    in a non-dev environment. Dev (``DB_LOCAL=true``) falls back
-    to the dev key with the warning above.
+    in a non-dev environment. Dev (``DB_LOCAL=true`` without
+    ``LATENTLAB_ENV=production``) falls back to the dev key with the
+    warning above.
 
     Call this from app-server / processing-server startup so an
     operator deploying to production without setting the key gets
@@ -216,14 +217,20 @@ def assert_key_configured() -> None:
         return
 
     db_local = (os.environ.get("DB_LOCAL") or "").lower() in ("true", "1", "yes")
-    if db_local:
+    production = (os.environ.get("LATENTLAB_ENV") or "").strip().lower() in (
+        "production", "prod",
+    )
+    if db_local and not production:
         # Dev: tolerate, warn loudly on first use (see
-        # _build_multi_fernet).
+        # _build_multi_fernet). DB_LOCAL=true is also what the self-hosted
+        # production stacks set (a Postgres container is "local"), so those
+        # stacks pass LATENTLAB_ENV=production to opt back into the refusal.
         return
 
     raise RuntimeError(
         "LATENTLAB_ENCRYPTION_KEYS env var is required in non-dev "
-        "environments (DB_LOCAL is not 'true'). Generate a key with:\n"
+        "environments (DB_LOCAL is not 'true', or LATENTLAB_ENV=production). "
+        "Generate a key with:\n"
         "  python -c 'from cryptography.fernet import Fernet; "
         "print(Fernet.generate_key().decode())'\n"
         "Then add it to your .env. See ADR-057 for the full "

@@ -203,8 +203,7 @@ dependencies = [
     "xlrd==2.0.1",
     "xlsxwriter==3.2.0",
     "yarl>=1.15.0",
-    "shared",
-    "psycopg2-binary"
+    "shared"
 ]
 
 [tool.uv.sources]

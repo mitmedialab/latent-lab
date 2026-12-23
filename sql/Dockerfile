@@ -6,9 +6,9 @@ RUN echo "Acquire::http::Pipeline-Depth 0;" > /etc/apt/apt.conf.d/99custom && \
     echo "Acquire::http::No-Cache true;" >> /etc/apt/apt.conf.d/99custom && \
     echo "Acquire::BrokenProxy    true;" >> /etc/apt/apt.conf.d/99custom
 
-# No system build dependencies needed: psycopg2-binary ships as a prebuilt
-# manylinux wheel (bundled libpq) and pg8000 is pure Python, so
-# build-essential/libpq-dev (~350MB) were dead weight in this image.
+# No system build dependencies needed: pg8000 (the only PostgreSQL driver
+# the code uses, see alembic.ini and shared/database/connector.py) is pure
+# Python, so build-essential/libpq-dev (~350MB) were dead weight in this image.
 
 # Install uv
 COPY --from=ghcr.io/astral-sh/uv:0.6.13 /uv /uvx /bin/
@@ -50,7 +50,6 @@ RUN uv pip install -e /shared
 RUN uv pip install \
     sqlalchemy==2.0.15 \
     alembic==1.13.1 \
-    psycopg2-binary==2.9.10 \
     pg8000==1.29.6 \
     python-dotenv==1.0.0 \
     cloud-sql-python-connector==1.2.3 \

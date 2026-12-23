@@ -192,7 +192,8 @@ services:
       - telemetry_events_data:/var/lib/latentlab/telemetry-events
 
   processing-server:
-    # Playwright launches chromium per TikTok video; its helper processes
+    # When Playwright launches chromium (the Generate worker's web fetch;
+    # TikTok captions come from oEmbed, not a browser) its helper processes
     # get reparented to PID 1 when the browser exits, and a bare python
     # PID 1 never reaps them — hundreds of zombies per Mirror build.
     # tini as PID 1 reaps them and forwards signals.
@@ -357,7 +358,8 @@ services:
   # object storage only — no shared volumes, no ports. Set
   # LATENTLAB_GENERATE_WORKERS=0 to disable.
   generate-worker:
-    # Playwright launches chromium per TikTok video; its helper processes
+    # When Playwright launches chromium (the Generate worker's web fetch;
+    # TikTok captions come from oEmbed, not a browser) its helper processes
     # get reparented to PID 1 when the browser exits, and a bare python
     # PID 1 never reaps them — hundreds of zombies per Mirror build.
     # tini as PID 1 reaps them and forwards signals.

@@ -27,7 +27,7 @@ services:
       POSTGRES_DB: ${DB_NAME:-latentlab}
     # Port exposure handled in specific override files if needed for direct access
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
@@ -78,6 +78,7 @@ services:
     environment:
       # Database configuration using new DB_* variables
       - DB_LOCAL=true
+      - LATENTLAB_ENV=${LATENTLAB_ENV:-production}
       - DB_HOST=${DB_HOST:-postgres}
       - DB_PORT=${DB_PORT:-5432}
       - DB_USER=${DB_USER:-postgres}
@@ -126,6 +127,7 @@ services:
       
       # Database configuration using new DB_* variables
       - DB_LOCAL=true
+      - LATENTLAB_ENV=${LATENTLAB_ENV:-production}
       - DB_HOST=${DB_HOST:-postgres}
       - DB_PORT=${DB_PORT:-5432}
       - DB_USER=${DB_USER:-postgres}
@@ -225,7 +227,8 @@ services:
 
   # Processing server for background tasks
   processing-server:
-    # Playwright launches chromium per TikTok video; its helper processes
+    # When Playwright launches chromium (the Generate worker's web fetch;
+    # TikTok captions come from oEmbed, not a browser) its helper processes
     # get reparented to PID 1 when the browser exits, and a bare python
     # PID 1 never reaps them — hundreds of zombies per Mirror build.
     # tini as PID 1 reaps them and forwards signals.
@@ -270,6 +273,7 @@ services:
 
       # Database configuration using new DB_* variables
       - DB_LOCAL=true
+      - LATENTLAB_ENV=${LATENTLAB_ENV:-production}
       - DB_HOST=${DB_HOST:-postgres}
       - DB_PORT=${DB_PORT:-5432}
       - DB_USER=${DB_USER:-postgres}
@@ -368,7 +372,8 @@ services:
   # the generate_* job kinds (agentic dataset collection). No Ollama, no
   # parser, no torch. Set LATENTLAB_GENERATE_WORKERS=0 to disable.
   generate-worker:
-    # Playwright launches chromium per TikTok video; its helper processes
+    # When Playwright launches chromium (the Generate worker's web fetch;
+    # TikTok captions come from oEmbed, not a browser) its helper processes
     # get reparented to PID 1 when the browser exits, and a bare python
     # PID 1 never reaps them — hundreds of zombies per Mirror build.
     # tini as PID 1 reaps them and forwards signals.
@@ -412,6 +417,7 @@ services:
 
       # Database configuration using new DB_* variables
       - DB_LOCAL=true
+      - LATENTLAB_ENV=${LATENTLAB_ENV:-production}
       - DB_HOST=${DB_HOST:-postgres}
       - DB_PORT=${DB_PORT:-5432}
       - DB_USER=${DB_USER:-postgres}

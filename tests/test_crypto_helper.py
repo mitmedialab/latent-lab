@@ -239,3 +239,41 @@ def test_assert_key_configured_refuses_prod_without_key(crypto, monkeypatch):
     with pytest.raises(RuntimeError) as exc:
         crypto.assert_key_configured()
     assert "LATENTLAB_ENCRYPTION_KEYS" in str(exc.value)
+
+
+# ---------------------------------------------------------------------------
+# assert_key_configured: the boot-time gate
+# ---------------------------------------------------------------------------
+
+
+def test_gate_allows_dev_fallback_when_db_local(crypto, monkeypatch):
+    monkeypatch.delenv("LATENTLAB_ENCRYPTION_KEYS", raising=False)
+    monkeypatch.delenv("LATENTLAB_ENV", raising=False)
+    monkeypatch.setenv("DB_LOCAL", "true")
+    crypto.assert_key_configured()  # tolerated: a laptop running `make run dev`
+
+
+def test_gate_refuses_production_even_with_local_db(crypto, monkeypatch):
+    """The self-hosted production stacks run a 'local' Postgres container, so
+    DB_LOCAL=true alone must not count as development once LATENTLAB_ENV
+    says production."""
+    monkeypatch.delenv("LATENTLAB_ENCRYPTION_KEYS", raising=False)
+    monkeypatch.setenv("DB_LOCAL", "true")
+    monkeypatch.setenv("LATENTLAB_ENV", "production")
+    with pytest.raises(RuntimeError, match="LATENTLAB_ENCRYPTION_KEYS"):
+        crypto.assert_key_configured()
+
+
+def test_gate_refuses_without_local_db(crypto, monkeypatch):
+    monkeypatch.delenv("LATENTLAB_ENCRYPTION_KEYS", raising=False)
+    monkeypatch.delenv("LATENTLAB_ENV", raising=False)
+    monkeypatch.setenv("DB_LOCAL", "false")
+    with pytest.raises(RuntimeError, match="LATENTLAB_ENCRYPTION_KEYS"):
+        crypto.assert_key_configured()
+
+
+def test_gate_passes_with_a_key_in_production(crypto, monkeypatch):
+    _set_test_key(monkeypatch, crypto)
+    monkeypatch.setenv("DB_LOCAL", "true")
+    monkeypatch.setenv("LATENTLAB_ENV", "production")
+    crypto.assert_key_configured()
