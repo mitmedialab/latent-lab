@@ -1,0 +1,23 @@
+# Review is required from these owners for the paths that decide what runs
+# where, who may do what, and how the project is licensed. Pair this file
+# with a ruleset on `main` that requires code-owner review.
+#
+# Everything not listed here is reviewed by whoever the pull request asks.
+
+# CI/CD: workflows run on the Lab's self-hosted runners and hold the deploy
+# and release secrets.
+/.github/                     @kevinfd
+
+# Authentication, authorization, secrets at rest, service-to-service tokens.
+/shared/auth/                 @kevinfd
+/app_server/api/v1/auth/      @kevinfd
+/app_server/app_gating.py     @kevinfd
+
+# Schema migrations run against every deployment's database.
+/sql/migrations/              @kevinfd
+
+# Licensing and the public security policy.
+/LICENSE                      @kevinfd
+/NOTICE                       @kevinfd
+/SECURITY.md                  @kevinfd
+/docs/third-party-terms.md    @kevinfd

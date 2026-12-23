@@ -1,0 +1,6 @@
+# Canonical author identities for `git shortlog` / `git log --use-mailmap`.
+# Commits made with a misconfigured or personal address map to the author's
+# GitHub no-reply address.
+Yui Kondo <65479010+yuikondo-ui@users.noreply.github.com> yuikondo-ui <your-email@example.com>
+Kevin Dunnell <17857556+kevinfd@users.noreply.github.com> <kevinfd@umich.edu>
+Kevin Dunnell <17857556+kevinfd@users.noreply.github.com> dunnell <dunnell@media.mit.edu>

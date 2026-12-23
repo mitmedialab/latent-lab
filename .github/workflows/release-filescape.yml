@@ -112,9 +112,9 @@
 #   each run exactly as on a hosted runner (electron-builder imports the
 #   certificate into a temporary keychain it deletes afterwards); the Mac
 #   must be awake and online when a run starts, or the job queues and fails
-#   after 24 hours. Hosted macOS minutes bill at 10× against a private
-#   repository's included Actions minutes, which is what stopped these jobs
-#   from being assigned a machine in the first place.
+#   after 24 hours. On a private repository hosted macOS minutes bill at 10×
+#   the Linux rate; on a public repository GitHub-hosted standard runners
+#   are free, so the hosted default is the simpler choice there.
 #
 # COST
 #   The build takes roughly 20–30 minutes on a macOS runner, plus a few more
@@ -175,7 +175,7 @@ jobs:
     runs-on: ${{ vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # -----------------------------------------------------------------
       # Where this build is going, resolved BEFORE the 20-minute build so a
@@ -294,7 +294,7 @@ jobs:
       # cache (absolute paths, keyed on the lockfile) restores where every
       # runner's pnpm looks for it, and concurrent installs share it as
       # pnpm's content-addressable store is designed to.
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
         with:
           package_json_file: client/package.json
           dest: ${{ runner.temp }}/setup-pnpm
@@ -302,7 +302,7 @@ jobs:
         shell: bash
         run: echo "npm_config_store_dir=$HOME/.local/share/pnpm/store" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: pnpm
@@ -374,20 +374,20 @@ jobs:
       # -----------------------------------------------------------------
       - name: Authenticate to Google Cloud (service-account key)
         if: steps.publish.outputs.enabled == 'true' && steps.publish.outputs.mode == 'key'
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           credentials_json: ${{ secrets.FILESCAPE_RELEASE_GCP_SA_KEY }}
 
       - name: Authenticate to Google Cloud (Workload Identity Federation)
         if: steps.publish.outputs.enabled == 'true' && steps.publish.outputs.mode == 'wif'
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ vars.FILESCAPE_RELEASE_WIF_PROVIDER }}
           service_account: ${{ vars.FILESCAPE_RELEASE_GCP_SA }}
 
       - name: Install the gcloud CLI
         if: steps.publish.outputs.enabled == 'true'
-        uses: google-github-actions/setup-gcloud@v2
+        uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2.2.1
 
       - name: Upload
         if: steps.publish.outputs.enabled == 'true'

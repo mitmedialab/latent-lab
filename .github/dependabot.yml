@@ -1,0 +1,83 @@
+# Dependabot keeps the pinned GitHub Actions, the two Node trees and the
+# Python services current. Version updates arrive as weekly, grouped pull
+# requests so a week's bumps are one review, not thirty; security updates
+# still open their own PR as soon as an advisory lands.
+#
+# Security updates (Dependabot alerts) are a repository setting:
+# Settings → Code security → Dependabot alerts / security updates.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /client
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      client-minor-and-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # Majors are deliberate migrations (Next 15, React 19): open them by hand.
+      - dependency-name: "next"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "react-dom"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: npm
+    directory: /electron-app
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      electron-minor-and-patch:
+        update-types: ["minor", "patch"]
+    ignore:
+      # An Electron major changes the bundled Node the client runs on
+      # (electron-app/native/client-manager.js); bump it deliberately.
+      - dependency-name: "electron"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: pip
+    directory: /app_server
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      app-server:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /processing_server
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      processing-server:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /generate_worker
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      generate-worker:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /python
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      latentlab-package:
+        patterns: ["*"]
