@@ -6,6 +6,20 @@ Accepted
 ## Date
 2026-02-19
 
+> **Status note (December 2026).** This ADR is a point-in-time snapshot of
+> 2026-02-19 and is kept as written; the layout it describes no longer exists.
+> There is no `tests/layer1_infrastructure/`, `tests/layer2_api/`,
+> `tests/layer3_e2e/` or `tests/helpers/`, and no `make test-infra` /
+> `test-api` / `test-e2e`. The suite today is the flat `tests/` pytest tree
+> (hermetic unit tests, plus suites that gate on `TEST_DATABASE_URL` and run
+> one process per file against a pgvector Postgres), the client's vitest suite
+> and the desktop app's `node:test` suite, run with
+> `make test [unit|database|mirror|client|all]` and in CI by
+> `.github/workflows/tests.yml`, `mirror-upload.yml` and `build-surfaces.yml`
+> (see the ADR-038 status note and `tests/README.md`). The Playwright E2E layer
+> was never recreated; `client/perf/` drives headless Chromium for performance
+> measurement, not for tests.
+
 ## Context
 The application spans multiple services, a database, object storage, and a browser-based frontend. Different types of bugs manifest at different levels — infrastructure misconfigurations, API logic errors, and UI workflow issues require different testing approaches with different speed/fidelity tradeoffs.
 

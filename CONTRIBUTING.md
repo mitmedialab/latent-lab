@@ -26,7 +26,10 @@ Docker several gigabytes of free space.
 
 `README.md` has the other deployment modes; `CLAUDE.md` is the map of the
 codebase — architecture, each subsystem's contract, and where its tests live.
-Read the section for the area you are changing before you change it.
+Read the section for the area you are changing before you change it. If a
+stack you run is reachable from anywhere but your own machine, go through the
+"Hardening checklist" in `docs/deployment-runbook.md` first (admin bootstrap,
+self-registration, upload caps, the processing server's control API).
 
 Two things about `make run dev` that surprise people:
 

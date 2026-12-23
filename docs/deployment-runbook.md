@@ -25,7 +25,7 @@ Electron processes).
 |---|---|---|
 | client | Next.js 14 frontend | 3000 |
 | app-server | FastAPI REST API, uploads, auth | 8000 |
-| processing-server | WebSocket pipeline + live-source watcher | 8765 (WS), 8766 (HTTP control — only published in `dev` and `slim`) |
+| processing-server | WebSocket pipeline + live-source watcher | 8765 (WS), 8766 (HTTP control — published on `127.0.0.1` only, and only in `dev` and `slim`) |
 | postgres | `pgvector/pgvector:pg15` | 5432 (5433 in Electron) |
 | object-store | Versity Gateway, S3-compatible object storage (local profiles); `minio` is kept as a hostname alias | 9000 |
 | ollama | Local LLM server (local profiles) | 11434 |
@@ -135,8 +135,9 @@ make env client-dev          # copies env.client-dev.template -> client/.env
 
 `client/.env` must contain **the same `AUTH_SECRET` as the backend
 `.env`** — NextAuth JWTs are minted by the client and verified by the
-app-server. Verify with `python check_auth_secret.py` from the repo root
-(it also catches the unchanged template placeholder).
+app-server. Check with `grep '^AUTH_SECRET=' .env client/.env`: the two
+values must match, and neither may still be the template placeholder. The
+processing server needs the same value too (section 6.9).
 
 **Run:**
 
@@ -218,7 +219,8 @@ curl -s localhost:8000/health && curl -s -o /dev/null -w '%{http_code}\n' localh
 
 There is also a clean-room validation script for this exact path:
 `./test-setup.sh` (tears down volumes, regenerates `.env`, boots, asserts
-`db-init`/`createbuckets` succeeded, tears down again).
+that `db-init` succeeded and that the app server bootstrapped the bucket
+(`shared/storage/bootstrap.py`), tears down again).
 
 **Stop / logs:** `make down local-prod` · `make logs local-prod`
 
@@ -228,9 +230,9 @@ There is also a clean-room validation script for this exact path:
 <summary><strong>3.5 prod — production behind a host-level reverse proxy (TLS)</strong></summary>
 
 This is the path for an on-prem server that terminates TLS in its own
-NGINX. **The proxy is not containerized** — compose only publishes
-localhost ports (3000, 8000, 8765, 5432, 9000, 9001) for a host NGINX to
-reach.
+NGINX. **The proxy is not containerized** — compose publishes the client
+(3000), app server (8000), WebSocket (8765) and object store (9000) ports
+for a host NGINX to reach, and PostgreSQL on `127.0.0.1:5432` only.
 
 **Prerequisites:** Docker; NGINX on the host; a DNS name pointing at the
 host; certbot/Let's Encrypt (or your own certificates).
@@ -549,7 +551,7 @@ Full procedure: [docs/releasing-latentlab.md](releasing-latentlab.md).
 Summary:
 
 1. Bump `version` in `python/pyproject.toml` (single source of truth) and
-   land it on `dev`.
+   land it on `main`.
 2. Tag and push — the tag must equal the version, the workflow hard-fails
    on mismatch:
 
@@ -575,7 +577,7 @@ deployment, and the env vars each account feeds.
 
 | Account / secret | Needed for | Env vars | Notes |
 |---|---|---|---|
-| `AUTH_SECRET` | **all paths** | `AUTH_SECRET` (backend `.env` **and** `client/.env`) | `openssl rand -hex 32`; must match on both sides (`python check_auth_secret.py`) |
+| `AUTH_SECRET` | **all paths** | `AUTH_SECRET` (backend `.env` **and** `client/.env`) | `openssl rand -hex 32`; must be identical on the app server, the processing server and the client (section 6.9) |
 | `LATENTLAB_ENCRYPTION_KEYS` | cloud / any `DB_LOCAL != true` | `LATENTLAB_ENCRYPTION_KEYS` | Fernet key; servers refuse to boot without it; comma-separated `new,old` during rotation; **back it up with DB backups** |
 | AI chat provider | all (pick one) | `OPENAI_API_KEY` / `AZURE_OPENAI_API_KEY`+`AZURE_OPENAI_BASE_URL` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` / Ollama (no account) | Per-role split supported: `CHAT_PROVIDER` / `EMBEDDING_PROVIDER` (Anthropic cannot embed) |
 | Embedding provider | all | `EMBEDDING_MODEL` + the matching key (`OPENAI_API_KEY`, `COHERE_API_KEY`, `GEMINI_API_KEY`, `HUGGINGFACE_API_TOKEN`…) | The embedding model is frozen per dataset — changing providers strands existing datasets' search |
@@ -612,7 +614,10 @@ docker compose logs -f <service>     # per-service; names are fixed: latentlab_p
 
 Useful processing-server control endpoints (port 8766):
 `GET /progress/{dataset_id}`, `POST /sync-now/{dataset_id}`,
-`POST /stop-watching/{dataset_id}`.
+`POST /stop-watching/{dataset_id}`. The two POSTs require the
+`X-Latentlab-Internal` header derived from `AUTH_SECRET` (section 6.9); the
+app server sends it for you, so prefer `POST /dataset/{id}/sync-now` on the
+app server over calling the processing server directly.
 
 ### 6.2 Restart / rebuild a deployment
 
@@ -679,12 +684,17 @@ be copied through the S3 API while a MinIO process can still be started:
 3. **Copy every object:**
    ```bash
    pip install minio
+   read -rs OLD_STORAGE_PASSWORD     # typed, so it stays out of the shell history
    python scripts/migrate-object-store.py \
-       --source localhost:9900 --source-key <user> --source-secret <password> \
-       --target localhost:9000 --target-key $STORAGE_USER --target-secret $STORAGE_PASSWORD \
-       --bucket $STORAGE_NAME
+       --source localhost:9900 --source-key <user> --source-secret "$OLD_STORAGE_PASSWORD" \
+       --target localhost:9000 --target-key "$STORAGE_USER" --target-secret "$STORAGE_PASSWORD" \
+       --bucket "$STORAGE_NAME"
    ```
-   The script streams each object (content type preserved), skips objects the
+   The script takes its credentials as command-line arguments only, so pass
+   them from variables (exported from the stack's `.env`, or read as above)
+   rather than typing the values into the command, and run it on a host you
+   control — arguments are visible to other users of the machine while the
+   copy runs. The script streams each object (content type preserved), skips objects the
    target already holds with the same size, and prints a count. Re-running it
    is safe.
 4. Stop and remove the old container (`docker rm -f old-minio`); delete the
@@ -868,17 +878,97 @@ make user promote|demote email="a@b.com" [cloud=1]
 ```
 
 `BOOTSTRAP_ADMIN_EMAIL=<email>` in the environment auto-promotes that
-account to admin on sign-in — the fastest way to get an admin on a fresh
-deployment.
+account to admin on registration or next sign-in — the fastest way to get an
+admin on a fresh deployment. Register that account **before** the deployment
+is reachable by anyone else: whoever first claims the address becomes the
+administrator (section 6.9).
 
 ### 6.8 Verification harnesses
 
 ```bash
-make test infra|api|e2e|all       # pytest layers; test-all writes tests/report.html
+make test [unit|database|mirror|client|all]   # pytest (plain / pgvector-backed), Mirror suites, client checks
 ./test-setup.sh                   # clean-room local-prod boot validation
 ./scripts/test-deployments.sh     # sequential smoke of dev/local-prod/prod-proxy/cloud
-python docs/smoke/url_live_folder_smoke.py --api-url ... --api-key lk_live_...   # live E2E
+python docs/smoke/url_live_folder_smoke.py --api-url ... --api-key "$LATENTLAB_API_KEY"   # live E2E
 ```
+
+### 6.9 Hardening checklist (before exposing a deployment)
+
+Each item is an environment variable in the stack's `.env` unless noted;
+`SECURITY.md` carries the same list in brief.
+
+- **Register the administrator first.** `BOOTSTRAP_ADMIN_EMAIL=<email>`
+  promotes whoever registers (or next signs in) with that address, so create
+  that account before anyone else can reach the deployment. Afterwards
+  `make user promote|demote email=…` manages roles; only admins can publish
+  datasets (ADR-077).
+- **Close self-registration** when the deployment is not meant for the
+  public: `LATENTLAB_ALLOW_REGISTRATION=false` (default `true`).
+  `POST /v1/auth/register` then answers 403 and the sign-in screens hide
+  "create account" (`allow_registration` on `GET /v1/app`); existing accounts
+  keep signing in, and new ones are provisioned by an admin (`make user …`)
+  or arrive through tenant SSO (ADR-053).
+- **Cap folder uploads** with `LATENTLAB_MAX_UPLOAD_BYTES`, the per-file
+  byte cap on `POST /upload/folder` (default 200 MB; an oversized file is
+  refused with 413 before anything is stored). `MAX_FILE_BYTES_FOR_PROCESSING`
+  (ADR-050) is a separate, processing-side guard that skips oversized files
+  once they are stored.
+- **Keep the processing server's control API private.**
+  `PROCESSING_SERVER_HTTP_HOST` is the bind address of the control API on
+  port 8766 (`/progress`, `/sync-now`, `/stop-watching`): `0.0.0.0` in the
+  Docker stacks, where the app server reaches it over the compose network,
+  and `127.0.0.1` in the desktop app. Only `dev` and `slim` publish 8766 on
+  the host, and only on `127.0.0.1`; do not widen that.
+- **`/sync-now/{id}` and `/stop-watching/{id}` are authenticated** with the
+  `X-Latentlab-Internal` header, an HMAC derived from `AUTH_SECRET`
+  (`shared/auth/internal_token.py`). The app server sends it automatically,
+  which is why `AUTH_SECRET` must be set to the same value on the app server,
+  the processing server **and** the client (`client/.env`): with a mismatch,
+  manual syncs and the stop-before-delete call are refused. Rotating
+  `AUTH_SECRET` rotates the token.
+- **`LATENTLAB_ENV=production`** makes the encryption-key check refuse to
+  start even when `DB_LOCAL=true` (a Postgres container counts as "local"), so
+  a self-hosted production stack cannot silently run on the development key
+  that is public in this repository. The `local-prod`, `prod` and `slim`
+  stacks set it (`docker-compose.base.yaml`); generate
+  `LATENTLAB_ENCRYPTION_KEYS` (section 3.7) before starting them.
+- **Rate limits** on `/v1/auth/login`, `/token`, `/register`, `/device/start`,
+  `/password/reset-request` and `POST /telemetry-events` are per client IP
+  (first `X-Forwarded-For` hop behind a proxy, so set
+  `proxy_set_header X-Forwarded-For $remote_addr` in nginx rather than
+  `$proxy_add_x_forwarded_for` if clients could spoof it) and per app-server
+  process. `LATENTLAB_RATE_LIMITS=off` disables them for load tests.
+- **Outbound fetch guards.** Image URLs from datasets are fetched through
+  `shared/safe_http.py`, which refuses private, loopback, link-local and
+  cloud-metadata addresses and caps the body (`THUMBNAIL_FETCH_TIMEOUT`,
+  default 30 s; `THUMBNAIL_FETCH_MAX_BYTES`, default 50 MiB;
+  `IMAGE_FETCH_TIMEOUT` / `IMAGE_FETCH_MAX_BYTES` for the v2 media lane).
+  Google Drive files above `GDRIVE_MAX_FILE_BYTES` (default 256 MiB) are
+  skipped. `file://` links and local paths are honoured only for folder,
+  git, Drive and Mail sources and only inside that dataset's own tree.
+- **Google Drive OAuth needs `PUBLIC_BASE_URL`** (or `NEXTAUTH_URL`) on the
+  app server: the consent popup's result is posted only to that origin, and
+  the callback answers 503 instead of broadcasting the refresh token when
+  it cannot be derived.
+- **`scripts/transfer_dataset.py`** no longer copies a missing owner's
+  password hash or admin role to the target deployment unless
+  `--copy-password` is passed explicitly.
+- **Change the object-store keys** (`STORAGE_USER` / `STORAGE_PASSWORD`) from
+  the `minioadmin` defaults and set `DB_PASSWORD`. Every object in the bucket
+  is anonymously readable by design — browsers fetch thumbnails by URL
+  (`shared/storage/bootstrap.py`) — so nothing access-controlled belongs in
+  it. Every stack that publishes PostgreSQL (`dev`, `local-prod`, `prod`,
+  `slim`) binds it to `127.0.0.1`, as `dev` does Ollama's 11434; the object
+  store's 9000 is the one backend port published on every interface.
+- **What the application does on its own:** the client sets a CSP
+  `frame-ancestors` header on every response (`EMBED_FRAME_ANCESTORS` for
+  iframe SSO, ADR-053) plus `X-Content-Type-Options: nosniff` and a
+  `Referrer-Policy`, and `app_server/rate_limit.py` throttles registration,
+  login, password-reset requests, device-code start and the telemetry sink
+  per client IP (429 + `Retry-After`; `LATENTLAB_RATE_LIMITS=off` disables it
+  for load tests). Nothing else is rate-limited at the HTTP layer (ADR-035);
+  for a public deployment add `limit_req` zones for the upload and chat
+  endpoints in the host proxy.
 
 ---
 
@@ -893,7 +983,7 @@ python docs/smoke/url_live_folder_smoke.py --api-url ... --api-key lk_live_...  
 4. `make run prod|local-prod|cloud` always rebuild with `--no-cache` —
    long cold starts are normal. `slim` does not.
 5. Port **8766** (processing control API) is only published in `dev` and
-   `slim`.
+   `slim`, and there only on `127.0.0.1`.
 6. The object store's root keys default to `minioadmin`/`minioadmin` and the
    bucket's objects are anonymously readable — change the keys on any
    exposed deployment.
@@ -904,3 +994,7 @@ python docs/smoke/url_live_folder_smoke.py --api-url ... --api-key lk_live_...  
    warning in section 6.2 before using it.
 10. Only the **arm64** DMG build is supported; the pgsql bottle digests
     are pinned to Apple Silicon.
+11. `AUTH_SECRET` must be identical on the app server, the processing
+    server **and** the client: it also derives the internal token the app
+    server presents to the processing server's `/sync-now` and
+    `/stop-watching` (section 6.9).

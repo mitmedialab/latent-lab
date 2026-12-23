@@ -6,6 +6,28 @@ Accepted
 ## Date
 2026-02-19
 
+> **Status note (December 2026).** This ADR is a point-in-time audit snapshot
+> of 2026-02-19 and is kept as written. Since then: secrets at rest — provider
+> keys in settings, tenant HMAC secrets, per-dataset source tokens — are
+> Fernet-encrypted under `LATENTLAB_ENCRYPTION_KEYS` (ADR-057), and the servers
+> refuse to start without the key when `DB_LOCAL` is not `true` or
+> `LATENTLAB_ENV=production` is set (the self-hosted production stacks set it);
+> the `dataset.api_key` column still exists but is deprecated — never read, no
+> longer written. MinIO was replaced by Versity Gateway (ADR-076): there is no
+> admin console or port 9001, and the bucket's anonymous `GetObject` policy
+> (`shared/storage/bootstrap.py`) is deliberate — browsers fetch thumbnails by
+> plain URL — so nothing access-controlled belongs in that bucket.
+> `processing-server` and `generate-worker` now carry `mem_limit` /
+> `memswap_limit` / `oom_score_adj`, and the compose files publish PostgreSQL,
+> the processing server's control port 8766 and Ollama on `127.0.0.1` only
+> (the object store's port stays published: browsers fetch from it). Still as
+> described: the Python images run as root, no service sets `security_opt`,
+> `cap_drop` or `read_only`, the
+> compose files fall back to `postgres` / `minioadmin` when `.env` leaves the
+> passwords unset, and the OAuth `access_token` / `refresh_token` columns are
+> plaintext (ADR-043). The git-history item is resolved — see "Secrets
+> Management" below.
+
 ## Context
 The application handles sensitive credentials (API keys, database passwords, auth secrets) and runs multiple Docker containers. Production-grade systems need secure credential storage, rotation capabilities, and container hardening to limit the blast radius of a compromise.
 
@@ -18,7 +40,7 @@ Current state:
 - No secrets manager (HashiCorp Vault, AWS Secrets Manager, GCP Secret Manager)
 - No secret rotation mechanism
 - API keys stored unencrypted in `dataset.api_key` database column (filtered from API responses via `public_mapping_to_dict`)
-- Historical API keys exist in git history (committed in early development)
+- Pre-release history: the private repository this project was developed in had API keys committed in early development. That history is archived privately and is not part of this public repository, whose history begins at the public-release squash; rotating those keys was an action item of this ADR
 - Docker Compose defaults: `DB_PASSWORD=${DB_PASSWORD:-postgres}`, `MINIO_ROOT_PASSWORD=${STORAGE_PASSWORD:-minioadmin}` — well-known defaults if `.env` missing
 - OAuth `access_token` and `refresh_token` stored in plaintext database columns
 
@@ -52,7 +74,7 @@ Current state:
 - Well-known default credentials as fallbacks
 
 ### Risks
-- Git history contains real API keys — must be rotated
+- The pre-release history (archived privately, not in this repository) contained real API keys; rotating them was an action item of this ADR
 - Default credentials active if `.env` is missing or incomplete
 - Root container compromise gives full host filesystem access
 - Public MinIO allows unauthenticated data access

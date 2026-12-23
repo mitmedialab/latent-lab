@@ -6,6 +6,17 @@ Proposed
 ## Date
 2026-02-19
 
+
+> **Status note (December 2026).** This ADR is a point-in-time audit snapshot
+> of 2026-02-19 and is kept as written. Since then: `DELETE /dataset/{id}` also
+> purges the v2 tables (`purge_v2_dataset`) and, best-effort, the retained v2
+> raw batches in object storage; a legacy dataset's uploaded files, thumbnails
+> and atlases are still left behind, `remove_dataset.py` still removes database
+> rows only, and there is still no backup automation. There is still no export
+> API; the map's list view exports the loaded rows to CSV in the browser. The
+> export branch mentioned below belonged to the pre-release repository and is
+> not part of this one.
+
 ## Context
 Users invest significant time uploading and processing datasets. Data loss from database corruption, accidental deletion, or infrastructure failure would be unrecoverable without backups. Users also need the ability to export their processed data. Storage costs grow if orphaned objects accumulate.
 
@@ -20,7 +31,7 @@ Users invest significant time uploading and processing datasets. Data loss from 
 
 ### Export
 - No data export API endpoint exists in the codebase
-- A CSV export feature was developed on branch `origin/vp/export-csv` but was never merged
+- A CSV export feature was prototyped on a pre-release branch (not part of this repository) and never merged
 - No bulk download capability for uploaded files
 
 ### Storage Lifecycle

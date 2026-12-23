@@ -6,6 +6,16 @@ Accepted
 ## Date
 2026-02-19
 
+
+> **Status note (December 2026).** This ADR is a point-in-time audit snapshot
+> of 2026-02-19 and is kept as written. Since then: the atlas endpoint answers
+> `Cache-Control: no-cache` (atlases change on incremental updates; individual
+> thumbnails keep `public, max-age=3600`), every JSON response of 1 KB or more
+> is gzipped (`app_server/gzip_json.py`), `/metadata` serves a lazy summary and
+> `/data` is keyset-paged (see "Map loading pipeline" in `CLAUDE.md`), and the
+> parser caches below follow ADR-050. Still absent: Redis or any shared cache,
+> ETags, a CDN.
+
 ## Context
 The application serves visualization data, thumbnails, and search results that benefit from caching. Repeated requests for the same dataset's visualization data, atlas images, or UMAP projections can be expensive without caching.
 

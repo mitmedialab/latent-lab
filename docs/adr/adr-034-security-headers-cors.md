@@ -6,6 +6,24 @@ Accepted
 ## Date
 2026-02-19
 
+
+> **Status note (December 2026).** This ADR is a point-in-time audit snapshot
+> of 2026-02-19 and is kept as written. Since then: `client/src/middleware.ts`
+> sets a `Content-Security-Policy: frame-ancestors` header on every response
+> (`'none'` by default; the `EMBED_FRAME_ANCESTORS` allowlist on `/app` and
+> `/embed` for iframe SSO, ADR-053), and `client/next.config.js` sets
+> `X-Content-Type-Options: nosniff` and
+> `Referrer-Policy: strict-origin-when-cross-origin` on every route and drops
+> the `X-Powered-By` header (open-source hardening change). Still as
+> described: CORS `allow_methods` / `allow_headers` are `["*"]`, the OCR
+> parser answers `allow_origins=["*"]` (an internal service), the nginx
+> examples set no security headers, and the
+> processing server's WebSocket is plaintext inside the stack — a deployment
+> terminates TLS, and so WSS, at the host proxy's `/ws` location
+> (`nginx/example.host.conf` still ships its `ssl_*` lines commented;
+> `nginx/example.mirror.conf` ships them active). MinIO is gone (Versity
+> Gateway, ADR-076); `STORAGE_SSL_MODE=false` is still the local default.
+
 ## Context
 Web applications need security headers to protect against common attacks (clickjacking, MIME sniffing, XSS, protocol downgrade). CORS must be configured to allow legitimate cross-origin requests while blocking unauthorized origins.
 

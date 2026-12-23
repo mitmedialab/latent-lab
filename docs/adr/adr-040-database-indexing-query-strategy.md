@@ -6,6 +6,20 @@ Accepted
 ## Date
 2026-02-19
 
+
+> **Status note (December 2026).** This ADR is a point-in-time audit snapshot
+> of 2026-02-19 of the LEGACY schema and is kept as written. Since then the v2
+> engine (ADR-068–072) stores vectors in pgvector columns
+> (`shared/database/v2/`), searches them with the `<=>` cosine operator
+> (`/v2/dataset/{id}/search` — an exact scan; no ivfflat / hnsw index is
+> declared) and carries its own indexes, including the job-queue indexes
+> `ix_job_queue_order` / `ix_job_key`; the legacy pipeline reads whole datasets
+> in keyset pages (`_iter_object_pages`), and the map streams points through
+> keyset-paged `/data` requests (see "Map loading pipeline" in `CLAUDE.md`).
+> The legacy `object` table still stores embeddings as JSON and searches them
+> with scikit-learn in Python, and the composite indexes and eager loading
+> listed as missing below are still missing.
+
 ## Context
 Database query performance directly impacts API response times and processing pipeline throughput. The application queries the database frequently for dataset listing, object retrieval by dataset, topic lookups, and embedding search.
 

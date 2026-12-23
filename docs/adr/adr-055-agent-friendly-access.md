@@ -66,7 +66,7 @@ The agent persists the API key locally and uses it as a normal
 One-time setup, then ergonomic forever. **No more "five-step paste
 dance."**
 
-### 2. MCP server (`mcp/` package)
+### 2. MCP server (`latentlab.mcp`, in the `python/` package)
 
 A first-class [Model Context Protocol](https://modelcontextprotocol.io/)
 server bundled with the repo. Any MCP-aware agent installs it once
@@ -203,7 +203,7 @@ python/
       __main__.py                 # `python -m latentlab.mcp` entry
       server.py                   # MCP stdio server bootstrap + tool registry
       client.py                   # thin REST client used by tools
-      storage.py                  # local key persistence (~/.latentlab/credentials.json)
+      storage.py                  # local key persistence (~/.config/latentlab/credentials.json)
       settings_schema.py          # per-call pipeline-settings overrides (ADR-056)
 ```
 

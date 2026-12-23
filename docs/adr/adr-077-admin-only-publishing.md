@@ -15,8 +15,7 @@ switch, or `public` in the API body) and later with
 `PATCH /dataset/{id}/visibility`, which was owner-only.
 
 On the hosted deployment that left the shared homescreen dominated by
-test uploads (19 copies of `metadata_test`, chunking tests, personal
-Algorithmic Mirror watch histories, user-study files). Nobody could
+test uploads and users' private datasets. Nobody could
 clean it up: only a dataset's owner could unpublish it, and admins had
 no override. Separately, ownerless legacy rows (`owner_id` empty, from
 manual uploads predating ownership) were listed for **every** signed-in
@@ -32,7 +31,7 @@ Publishing is an admin action.
   `shared.auth.roles.can_set_dataset_visibility(user, dataset, public)`.
 - **Every create path stores `public` only when an admin asked for it**
   (`shared.auth.roles.effective_public(requested, user)`): `/upload/sheet`
-  (legacy and v2), `/upload/folder`, `/upload/folder_path`,
+  (legacy and v2), `/upload/folder`,
   `/create-live-dataset`, `/create-live-url-dataset`. A non-admin's
   `public: true` is not an error — the dataset is simply created private,
   so existing clients, the SDK and the MCP tools keep working. The Mirror

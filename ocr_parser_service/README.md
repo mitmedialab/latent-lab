@@ -70,7 +70,7 @@ Environment variables:
 | `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` | Ollama model for embeddings |
 | `OLLAMA_TIMEOUT` | `120` | Timeout for Ollama requests (seconds) |
 | `PDF_BATCH_WORKERS` | `4` | Number of parallel file processing workers |
-| `PORT` | `8080` | Service port |
+| `PORT` | `8080` in `main.py`; **`8085` wherever the service is deployed** — the compose file sets `PORT=8085`, `run_native.sh` defaults to it, and `OCR_PARSER_URL` points at 8085 | Service port |
 | `IMAGE_CAPTIONING` | `true` | Enable MLX VLM image captioning |
 | `IMAGE_VLM_REPO` | `HuggingFaceTB/SmolVLM-256M-Instruct` | VLM model for image captioning |
 | `IMAGE_CAPTION_PROMPT` | (see below) | Custom prompt for image captioning |
@@ -158,8 +158,10 @@ When `PARSER_EMBEDS=true`:
 # Install dependencies
 pip install -r requirements.txt
 
-# Start the server
-uvicorn main:app --host 0.0.0.0 --port 8080 --reload
+# Start the server (the port the rest of the stack expects)
+PORT=8085 uvicorn main:app --host 0.0.0.0 --port 8085 --reload
+# or, from the repository root, the native macOS launcher (venv + custom docling + MLX):
+make run-parser
 ```
 
 ## Docker
@@ -167,11 +169,12 @@ uvicorn main:app --host 0.0.0.0 --port 8080 --reload
 The service is included in the Latent Lab docker-compose configuration:
 
 ```bash
-# Start with local storage profile
-docker-compose --profile local-storage up -d
+# The parser sits behind its own profile; add it to the dev stack with:
+docker compose --profile local-storage --profile docker-parser up -d
 ```
 
-The service will be available at `http://localhost:8080`.
+The service will be available at `http://localhost:8085` (the processing
+server reaches it as `http://ocr-parser:8085`, the default `OCR_PARSER_URL`).
 
 ## Response Format
 

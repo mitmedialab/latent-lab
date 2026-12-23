@@ -87,7 +87,7 @@ file staging.
    modelled on `test_mcp_upload_folder.py`.
 6. **If the endpoint translates between schemas:** add a body-shape
    test modelled on `test_mcp_field_map.py`.
-7. **Bump `version` in `mcp/pyproject.toml`** so users know to
+7. **Bump `version` in `python/pyproject.toml`** so users know to
    reinstall after pulling.
 8. **Note in the commit message that this is client-side only**
    (no server redeploy needed) unless you also changed the server,
@@ -113,7 +113,7 @@ docker logs --since 5m latentlab_processing_server | grep -E "Failed to process 
 ```
 
 The MCP host (Claude Code / Claude Desktop) caches the Python module
-between sessions. After `pip install -e ./mcp --upgrade`, the MCP
+between sessions. After `pip install -e ./python --upgrade`, the MCP
 process is still holding the old bytecode until the host restarts.
 **Quit the MCP host fully** (cmd-Q on macOS), don't just close the
 conversation. Use the `latentlab_version` tool to confirm which build
@@ -121,6 +121,6 @@ is actually loaded.
 
 ## Versioning
 
-Pre-1.0, follow the rolling 0.1.x pattern: every user-visible change
-to client behavior bumps the patch number. Once we reach 1.0 (after
-this `Ph15` branch lands on `dev`), revert to standard semver.
+Pre-1.0, follow the rolling 0.x pattern: every user-visible change
+to client behavior bumps the patch number. At 1.0, revert to standard
+semver.
