@@ -48,9 +48,11 @@ ids. When both deployments use the SAME bucket and the slug is kept,
 The copy is stamped in ``dataset.settings.copied_from`` so a re-run is a
 no-op for the rows and merely finishes the bucket sync and re-verifies.
 Owners are matched by email on the target; a missing owner is created from
-the source's user row (password hash included — the deployments share
-their auth secret — unless ``--no-copy-password``). Live sources land
-paused.
+the source's user row with its identity fields only (email, username, full
+name, image, active flag), the default role and empty settings — no
+password hash unless ``--copy-password`` is passed explicitly (the two
+deployments are separate accounts systems; a copied hash would let the
+source password sign in on the target). Live sources land paused.
 
 Refuses: non-complete datasets (``--allow-incomplete`` overrides) and
 differing Alembic heads.
@@ -569,6 +571,10 @@ def as_json(value: Any) -> Any:
 # --------------------------------------------------------------------------
 
 
+# What a missing owner is created with from the source's user row.
+_OWNER_IDENTITY_COLUMNS = ("email", "username", "full_name", "image", "is_active")
+
+
 @dataclass
 class Options:
     dataset: str
@@ -577,7 +583,7 @@ class Options:
     owner_email: Optional[str] = None
     slug: Optional[str] = None
     allow_incomplete: bool = False
-    copy_password: bool = True
+    copy_password: bool = False
     batch_size: int = 2000
     workers: int = 16
     verify_base_url: Optional[str] = None
@@ -724,9 +730,13 @@ class Transfer:
                 ).mappings().first()
         row: dict[str, Any]
         if source_user is not None:
-            row = project_row(dict(source_user), users_dst, drop=("id", "tenant_id", "tenant_external_id"))
-            if not self.opts.copy_password:
-                row["hashed_password"] = None
+            # Identity fields only: never the role, tenant pin, settings or
+            # verification state of the source account, and the password
+            # hash only on explicit request (``--copy-password``).
+            source = dict(source_user)
+            row = {k: source.get(k) for k in _OWNER_IDENTITY_COLUMNS if k in users_dst.c}
+            if self.opts.copy_password and "hashed_password" in users_dst.c:
+                row["hashed_password"] = source.get("hashed_password")
             if row.get("username"):
                 with self.dst.engine.connect() as c:
                     clash = c.execute(sa.select(users_dst.c.id).where(users_dst.c.username == row["username"])).first()
@@ -1795,7 +1805,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--owner-email", help="owner on the target (default: the source owner's email)")
     ap.add_argument("--slug", help="slug on the target (default: keep, suffix -2/-3… on collision)")
     ap.add_argument("--allow-incomplete", action="store_true", help="copy a dataset whose status is not 'complete'")
-    ap.add_argument("--no-copy-password", action="store_true", help="create a missing owner without the source password hash")
+    ap.add_argument("--copy-password", action="store_true", help="create a missing owner WITH the source password hash (default: identity fields only, no password)")
+    # The old default; kept so existing invocations still parse.
+    ap.add_argument("--no-copy-password", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--batch-size", type=int, default=2000)
     ap.add_argument("--workers", type=int, default=16, help="parallel object-store copies")
     ap.add_argument("--source-label", help="name recorded in settings.copied_from (default: from the env file name)")
@@ -1812,7 +1824,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     log = Log(names=args.log_names)
     opts = Options(
         dataset=args.dataset, mode=args.mode, dry_run=args.dry_run, owner_email=args.owner_email, slug=args.slug,
-        allow_incomplete=args.allow_incomplete, copy_password=not args.no_copy_password, batch_size=args.batch_size,
+        allow_incomplete=args.allow_incomplete, copy_password=bool(args.copy_password) and not args.no_copy_password,
+        batch_size=args.batch_size,
         workers=args.workers, verify_base_url=args.verify_base_url, verify_api_key=args.verify_api_key,
         confirm_move=args.confirm_move,
     )

@@ -1,8 +1,10 @@
 """The v2 media embedding lane without a database (ADR-080):
 
-- ``fetch_media`` — data URLs, ``storage://`` keys, http(s) with the timeout
-  and the byte cap (declared and streamed), content-type / suffix mime,
-  textual bodies refused, local paths refused unless allowed; never raises;
+- ``fetch_media`` — data URLs (the encoded length bounded before decoding),
+  ``storage://`` keys (only under the dataset's own prefixes), http(s)
+  through the SSRF guard (``shared.safe_http.safe_get``, stubbed here) with
+  the timeout and the byte cap, content-type / suffix mime, textual bodies
+  refused, local paths refused unless allowed; never raises;
 - ``space_capabilities`` — the registry / provider / chat-model matrix and
   the ``image_embedding_method`` preference order;
 - ``aggregate_item_vector`` — the ``blend`` / ``image_only`` item policy;
@@ -66,35 +68,39 @@ class _Space:
 
 
 class _Resp:
+    """What the guarded fetch answers: a status, case-insensitive headers
+    and a body. ``chunk`` is kept for the streamed-cap case (the guard cuts
+    a stream once it passes the cap)."""
+
     def __init__(self, status=200, headers=None, body=b"", chunk=64 * 1024):
         self.status_code = status
-        self.headers = headers or {}
+        self.headers = {k.lower(): v for k, v in (headers or {}).items()}
         self._body = body
         self._chunk = chunk
 
-    def iter_content(self, chunk_size=None):
-        size = chunk_size or self._chunk
-        for i in range(0, len(self._body), size):
-            yield self._body[i : i + size]
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
+    def get(self, name, default=None):
+        return self.headers.get(name.lower(), default)
 
 
 def _fake_requests(monkeypatch, resp=None, raise_exc=None):
+    """Stand in for ``shared.safe_http.safe_get`` (the only way the lane
+    reaches the network): records the call, raises what the guard would,
+    applies the byte cap the way the guard does."""
     calls = []
+    safe_http = importlib.import_module("shared.safe_http")
 
-    def _get(url, stream=False, timeout=None):
-        calls.append({"url": url, "stream": stream, "timeout": timeout})
+    def _get(url, *, timeout=None, max_bytes=None, headers=None, max_redirects=None):
+        calls.append({"url": url, "stream": True, "timeout": timeout, "max_bytes": max_bytes})
         if raise_exc is not None:
             raise raise_exc
-        return resp
+        declared = resp.get("Content-Length")
+        if declared and str(declared).isdigit() and int(declared) > max_bytes:
+            raise safe_http.ResponseTooLarge(f"declared {declared} bytes > {max_bytes}")
+        if len(resp._body) > max_bytes:
+            raise safe_http.ResponseTooLarge(f"body exceeds {max_bytes} bytes")
+        return resp.status_code, resp, resp._body
 
-    fake = types.SimpleNamespace(get=_get)
-    monkeypatch.setitem(importlib.import_module("sys").modules, "requests", fake)
+    monkeypatch.setattr(safe_http, "safe_get", _get)
     return calls
 
 
@@ -110,16 +116,47 @@ def test_fetch_data_url_base64_and_percent_encoded():
     assert media.fetch_media("data:nonsense")[0] is None
 
 
+def test_fetch_data_url_is_bounded_before_decoding(monkeypatch):
+    media = mods.media
+    decoded = []
+    real = media.base64.b64decode
+    monkeypatch.setattr(media.base64, "b64decode", lambda *a, **k: decoded.append(1) or real(*a, **k))
+    huge = "A" * (100 * 4 // 3 + 400)
+    data, reason = media.fetch_media(f"data:image/png;base64,{huge}", max_bytes=100)
+    assert data is None and "too large" in reason and decoded == []
+    data, reason = media.fetch_media("data:image/png," + "%41" * 400, max_bytes=100)
+    assert data is None and "too large" in reason
+    # Within the bound the payload is decoded and the decoded size still checked.
+    b64 = base64.b64encode(b"x" * 90).decode()
+    assert media.fetch_media(f"data:image/png;base64,{b64}", max_bytes=100) == (b"x" * 90, "image/png")
+    b64 = base64.b64encode(b"x" * 101).decode()
+    assert media.fetch_media(f"data:image/png;base64,{b64}", max_bytes=100)[0] is None
+
+
 def test_fetch_storage_key_through_get_file(monkeypatch):
     media = mods.media
     import sys
 
     fake_ops = types.ModuleType("shared.storage.operations")
-    fake_ops.get_file = lambda key: PNG if key == "v2/raw/9/pic.webp" else None
+    reads = []
+    fake_ops.get_file = lambda key: reads.append(key) or (PNG if key == "v2/raw/9/pic.webp" else None)
     monkeypatch.setitem(sys.modules, "shared.storage.operations", fake_ops)
-    assert media.fetch_media("storage://v2/raw/9/pic.webp") == (PNG, "image/webp")
-    data, reason = media.fetch_media("storage://missing.png")
+    prefixes = media.storage_prefixes_for(9, "demo")
+    assert prefixes == ["v2/raw/9/", "data/demo/"]
+    assert media.fetch_media("storage://v2/raw/9/pic.webp", storage_prefixes=prefixes) == (PNG, "image/webp")
+    data, reason = media.fetch_media("storage://v2/raw/9/missing.png", storage_prefixes=prefixes)
     assert data is None and "not in storage" in reason
+    # Only the dataset's own prefixes; nothing is read for a key outside them,
+    # a traversal, or when the caller named no prefixes at all.
+    for ref, kw in (
+        ("storage://v2/raw/10/pic.webp", {"storage_prefixes": prefixes}),
+        ("storage://data/other/pic.webp", {"storage_prefixes": prefixes}),
+        ("storage://v2/raw/9/../10/pic.webp", {"storage_prefixes": prefixes}),
+        ("storage://v2/raw/9/pic.webp", {}),
+    ):
+        data, reason = media.fetch_media(ref, **kw)
+        assert data is None, ref
+    assert reads == ["v2/raw/9/pic.webp", "v2/raw/9/missing.png"]
 
 
 def test_fetch_http_mime_from_header_then_suffix(monkeypatch):
@@ -165,6 +202,11 @@ def test_fetch_http_timeout_and_errors_never_raise(monkeypatch):
     _fake_requests(monkeypatch, raise_exc=TimeoutError("read timed out"))
     data, reason = media.fetch_media("https://img.example/slow.png", timeout=3)
     assert data is None and reason.startswith("TimeoutError")
+    # What the SSRF guard refuses is a reason, never an exception.
+    safe_http = importlib.import_module("shared.safe_http")
+    _fake_requests(monkeypatch, raise_exc=safe_http.UnsafeUrl("'img.example' resolves to non-public address 10.0.0.1"))
+    data, reason = media.fetch_media("https://img.example/a.png")
+    assert data is None and reason.startswith("refused:") and "10.0.0.1" in reason
     monkeypatch.setenv(media.IMAGE_FETCH_TIMEOUT_ENV, "12.5")
     calls = _fake_requests(monkeypatch, _Resp(headers={"Content-Type": "image/png"}, body=PNG))
     media.fetch_media("https://img.example/a.png")
@@ -463,9 +505,21 @@ def test_legacy_labeller_helpers_delegate_to_shared(monkeypatch, tmp_path):
     assert legacy._chat_supports_vision() is False
     p = tmp_path / "x.png"
     p.write_bytes(PNG)
-    assert legacy._image_to_b64(str(p)) == (base64.b64encode(PNG).decode(), "image/png")
-    assert legacy._image_to_b64(str(tmp_path / "missing.png")) is None
-    assert legacy._image_to_b64("") is None
+    roots = [str(tmp_path)]
+    assert legacy._image_to_b64(str(p), roots) == (base64.b64encode(PNG).decode(), "image/png")
+    assert legacy._image_to_b64(f"file://{p}", roots) == (base64.b64encode(PNG).decode(), "image/png")
+    assert legacy._image_to_b64(str(tmp_path / "missing.png"), roots) is None
+    assert legacy._image_to_b64("", roots) is None
+    # A local ref is never read for a dataset without local roots (a CSV's
+    # image column), nor outside the roots it has.
+    assert legacy._image_to_b64(str(p)) is None
+    assert legacy._image_to_b64(f"file://{p}", None) is None
+    outside = tmp_path.parent / "elsewhere.png"
+    outside.write_bytes(PNG)
+    assert legacy._image_to_b64(str(outside), [str(tmp_path)]) is None
+    # The shared helper's default is "no local reads" as well.
+    assert mods.vision_chat.image_to_b64(str(p)) is None
+    assert mods.vision_chat.image_to_b64(str(p), allow_local=True) is not None
 
 
 # ─────────────────────────────────────────────────────────────────────

@@ -166,11 +166,13 @@ class AppleMailSourceAdapter(FolderSourceAdapter):
                 raise RuntimeError(APPLE_MAIL_ACCESS_HELP) from err
 
         found: list[tuple[int, str]] = []
-        for dirpath, dirnames, filenames in os.walk(store, onerror=_fail):
+        for dirpath, dirnames, filenames in os.walk(store, onerror=_fail, followlinks=False):
             keep = []
             for d in dirnames:
                 if d.startswith(".") or d in ("Attachments", "MailData"):
                     continue
+                if os.path.islink(os.path.join(dirpath, d)):
+                    continue  # never leave the store through a link
                 if d.lower().endswith(MAILBOX_SUFFIX) and is_excluded_mailbox(
                     (d[: -len(MAILBOX_SUFFIX)],)
                 ):
@@ -183,6 +185,8 @@ class AppleMailSourceAdapter(FolderSourceAdapter):
                 if fname.startswith(".") or not fname.lower().endswith(".emlx"):
                     continue
                 full = os.path.join(dirpath, fname)
+                if os.path.islink(full):
+                    continue
                 try:
                     mtime = os.stat(full).st_mtime_ns
                 except OSError:

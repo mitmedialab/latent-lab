@@ -351,3 +351,77 @@ def test_sync_logs_progress_summary(tmp_path, monkeypatch):
     _mock_drive(a, [_entry("a", "one.pdf", "v1"), _entry("b", "two.pdf", "v1")])
     a._sync_to_disk_blocking()
     assert any("sync complete" in m and "2 new" in m for m in msgs)
+
+
+# ---------------------------------------------------------------------------
+# Per-file byte cap (listing + download)
+# ---------------------------------------------------------------------------
+
+
+class _ListResp:
+    def __init__(self, files):
+        self._files = files
+
+    def json(self):
+        return {"files": self._files}
+
+
+def test_listing_leaves_out_files_over_the_byte_cap(tmp_path, monkeypatch):
+    monkeypatch.setenv("GDRIVE_MAX_FILE_BYTES", "1000")
+    mod = _load_adapter(monkeypatch, str(tmp_path))
+    a = _make_adapter(mod)
+    assert a.max_file_bytes == 1000
+    seen_params = []
+
+    def _get(url, params=None, **kw):
+        seen_params.append(params)
+        return _ListResp([
+            {"id": "small", "name": "small.pdf", "mimeType": "application/pdf", "modifiedTime": "t1", "size": "999"},
+            {"id": "big", "name": "big.pdf", "mimeType": "application/pdf", "modifiedTime": "t2", "size": "1001"},
+            {"id": "nosize", "name": "notes.txt", "mimeType": "text/plain", "modifiedTime": "t3"},
+        ])
+
+    a._drive_get_with_retry = _get
+    entries = a._list_folder_blocking()
+    assert [e["id"] for e in entries] == ["small", "nosize"]
+    # ``size`` is requested so the skip happens before any download.
+    assert "size" in seen_params[0]["fields"]
+
+
+def test_default_cap_is_the_processing_read_cap(tmp_path, monkeypatch):
+    monkeypatch.delenv("GDRIVE_MAX_FILE_BYTES", raising=False)
+    mod = _load_adapter(monkeypatch, str(tmp_path))
+    assert _make_adapter(mod).max_file_bytes == 256 * 1024 * 1024
+
+
+def test_a_download_that_passes_the_cap_is_abandoned_and_left_out(tmp_path, monkeypatch):
+    monkeypatch.setenv("GDRIVE_MAX_FILE_BYTES", "10")
+    mod = _load_adapter(monkeypatch, str(tmp_path))
+    a = _make_adapter(mod)
+    a._valid_access_token = lambda *args, **kw: "tok"
+
+    class _Stream:
+        def __init__(self, body):
+            self._body = body
+
+        def iter_content(self, chunk_size=None):
+            for i in range(0, len(self._body), 4):
+                yield self._body[i:i + 4]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    bodies = {"ok": b"tiny", "export": b"x" * 40}
+    a._drive_get_with_retry = lambda url, params=None, stream=False, **kw: _Stream(bodies["export" if "export" in url else "ok"])
+    a._list_folder_blocking = lambda: [
+        _entry("ok", "ok.pdf", "v1"),
+        _entry("export", "doc.txt", "v2", export_mime="text/plain"),
+    ]
+    new, modified, deleted, token, old_hash, all_current = a._sync_to_disk_blocking()
+    assert [os.path.basename(p) for p in new] == ["ok.pdf"]
+    assert all_current == [os.path.join(a.work_tree, "ok", "ok.pdf")]
+    assert not os.path.exists(os.path.join(a.work_tree, "export", "doc.txt"))
+    assert not os.path.exists(os.path.join(a.work_tree, "export", "doc.txt.tmp"))

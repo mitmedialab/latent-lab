@@ -259,7 +259,9 @@ def test_v2_copy_rewrites_every_plane(world):
         assert ds.slug == "v2demo" and ds.settings["engine"] == "v2"
         assert ds.settings["copied_from"] == {"deployment": "src", "dataset_id": seed["id"], "slug": "v2demo", "at": ds.settings["copied_from"]["at"]}
         owner = s.query(User).filter(User.email == OWNER).one()
-        assert ds.owner_id == str(owner.id) and owner.hashed_password == "argon2$v2"
+        # Identity fields only by default: the password hash is not copied
+        # unless --copy-password is passed.
+        assert ds.owner_id == str(owner.id) and owner.hashed_password is None
 
         items = s.query(Item).filter(Item.dataset_id == new_id).order_by(Item.id).all()
         assert [i.native_id for i in items] == ["row-0", "row-1", "row-2"]

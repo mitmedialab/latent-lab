@@ -133,27 +133,28 @@ def _mime_for(ref: str, header: Optional[str]) -> Tuple[Optional[str], Optional[
 
 
 def _fetch_http(url: str, timeout: float, max_bytes: int) -> Tuple[Optional[bytes], str]:
-    import requests
+    """An http(s) ref through ``shared.safe_http``: public addresses only,
+    the connection pinned to the checked address, every redirect
+    re-checked, the body capped (declared and streamed). A ref in a CSV
+    cell can name anything, including this deployment's own network."""
+    from shared import safe_http
 
-    with requests.get(url, stream=True, timeout=timeout) as resp:
-        if resp.status_code != 200:
-            return None, f"HTTP {resp.status_code}"
-        mime, reason = _mime_for(url, resp.headers.get("Content-Type"))
-        if reason:
-            return None, reason
-        declared = resp.headers.get("Content-Length")
-        if declared and declared.isdigit() and int(declared) > max_bytes:
-            return None, f"too large ({declared} bytes > {max_bytes})"
-        buf = bytearray()
-        for piece in resp.iter_content(chunk_size=64 * 1024):
-            if not piece:
-                continue
-            buf.extend(piece)
-            if len(buf) > max_bytes:
-                return None, f"too large (> {max_bytes} bytes)"
-    if not buf:
+    try:
+        status, headers, body = safe_http.safe_get(
+            url, timeout=timeout, max_bytes=max_bytes, headers={"Accept": "image/*,*/*;q=0.8"}
+        )
+    except safe_http.ResponseTooLarge:
+        return None, f"too large (> {max_bytes} bytes)"
+    except safe_http.SafeHttpError as exc:
+        return None, f"refused: {exc}"
+    if status != 200:
+        return None, f"HTTP {status}"
+    mime, reason = _mime_for(url, headers.get("Content-Type") if headers is not None else None)
+    if reason:
+        return None, reason
+    if not body:
         return None, "empty response"
-    return bytes(buf), mime or DEFAULT_MIME
+    return bytes(body), mime or DEFAULT_MIME
 
 
 def _fetch_data_url(ref: str, max_bytes: int) -> Tuple[Optional[bytes], str]:
@@ -164,10 +165,16 @@ def _fetch_data_url(ref: str, max_bytes: int) -> Tuple[Optional[bytes], str]:
     mime = params[0] if params and "/" in params[0] else DEFAULT_MIME
     if not mime.startswith("image/"):
         return None, f"not an image (data URL {mime})"
+    is_base64 = "base64" in params[1:]
+    # Bound the decode by the encoded length before touching the payload:
+    # base64 inflates by 4/3; percent-encoding is at most 3 chars per byte.
+    encoded_limit = max_bytes * 4 // 3 + 4 if is_base64 else max_bytes * 3
+    if len(payload) > encoded_limit:
+        return None, f"too large (data URL payload is {len(payload)} chars; cap {max_bytes} bytes)"
     try:
         data = (
             base64.b64decode(payload, validate=False)
-            if "base64" in params[1:]
+            if is_base64
             else unquote_to_bytes(payload)
         )
     except Exception as exc:  # noqa: BLE001 — any decode failure is a reason
@@ -179,7 +186,29 @@ def _fetch_data_url(ref: str, max_bytes: int) -> Tuple[Optional[bytes], str]:
     return data, mime
 
 
-def _fetch_storage(key: str, max_bytes: int) -> Tuple[Optional[bytes], str]:
+def storage_prefixes_for(dataset_id, slug: Optional[str] = None) -> List[str]:
+    """The object-store prefixes a dataset's own ``storage://`` refs may
+    name: its v2 raw batches (``v2/raw/<id>/``) and, when the slug is
+    known, its legacy data folder (``data/<slug>/``)."""
+    prefixes: List[str] = []
+    if dataset_id is not None:
+        prefixes.append(f"v2/raw/{int(dataset_id)}/")
+    if slug:
+        prefixes.append(f"data/{slug}/")
+    return prefixes
+
+
+def _fetch_storage(key: str, max_bytes: int, prefixes: Optional[Sequence[str]]) -> Tuple[Optional[bytes], str]:
+    """An object of this deployment's bucket — only under one of the
+    dataset's own ``prefixes``: a ``storage://`` ref is a string in an
+    item's row, and the bucket holds every dataset's files."""
+    key = (key or "").lstrip("/")
+    if not prefixes:
+        return None, "storage refs need the dataset's storage prefixes"
+    if not key or any(part in ("", ".", "..") for part in key.split("/")):
+        return None, "malformed storage key"
+    if not any(key.startswith(p) for p in prefixes if p):
+        return None, "storage key outside the dataset's prefixes"
     from shared.storage.operations import get_file
 
     data = get_file(key)
@@ -208,13 +237,19 @@ def fetch_media(
     timeout: Optional[float] = None,
     max_bytes: Optional[int] = None,
     allow_local: bool = False,
+    storage_prefixes: Optional[Sequence[str]] = None,
 ) -> Tuple[Optional[bytes], str]:
     """``(bytes, mime)`` for an image ref, or ``(None, reason)``. Never
     raises. Understands ``http(s)://`` (``IMAGE_FETCH_TIMEOUT`` s, streamed
-    up to ``IMAGE_FETCH_MAX_BYTES``), ``data:`` URLs and ``storage://<key>``
-    objects. Local paths / ``file://`` are read only with ``allow_local``
-    (the labeller on folder items): a ref that arrived in a CSV cell must
-    not read the worker's filesystem."""
+    up to ``IMAGE_FETCH_MAX_BYTES``, through the SSRF guard in
+    ``shared.safe_http``), ``data:`` URLs (the encoded length is bounded
+    before decoding) and ``storage://<key>`` objects — the last only under
+    one of ``storage_prefixes`` (``storage_prefixes_for``: the dataset's
+    own ``v2/raw/<id>/`` and ``data/<slug>/``); without prefixes a storage
+    ref is refused. Local paths / ``file://`` are read only with
+    ``allow_local`` (callers pass it after checking the path against the
+    dataset's roots): a ref that arrived in a CSV cell must not read the
+    worker's filesystem."""
     if not ref or not str(ref).strip():
         return None, "empty ref"
     ref = str(ref).strip()
@@ -224,7 +259,7 @@ def fetch_media(
         if ref.startswith("data:"):
             return _fetch_data_url(ref, max_bytes)
         if ref.startswith(STORAGE_SCHEME):
-            return _fetch_storage(ref[len(STORAGE_SCHEME):], max_bytes)
+            return _fetch_storage(ref[len(STORAGE_SCHEME):], max_bytes, storage_prefixes)
         if ref.startswith(("http://", "https://")):
             return _fetch_http(ref, timeout, max_bytes)
         if ref.startswith("file://") or allow_local:

@@ -89,16 +89,20 @@ def build_image_content(provider: str, text: str, images: Sequence[Image]) -> Op
     return [{"type": "text", "text": text}] + blocks
 
 
-def image_to_b64(image_ref: str) -> Optional[Tuple[str, str]]:
-    """Read an image ref (http(s) / data: / storage:// / local path) →
-    ``(base64, mime)``, or None on any failure. The legacy labeller's
-    helper, now backed by the media fetcher so both engines read refs the
-    same way (timeouts, size cap)."""
+def image_to_b64(image_ref: str, *, allow_local: bool = False) -> Optional[Tuple[str, str]]:
+    """Read an image ref (http(s) / data: / storage://, and a local path
+    or ``file://`` only with ``allow_local``) → ``(base64, mime)``, or None
+    on any failure. The legacy labeller's helper, backed by the media
+    fetcher so both engines read refs the same way (SSRF guard, timeouts,
+    size cap). ``allow_local`` is the caller's assertion that the path was
+    already checked against the dataset's own local roots
+    (``shared.live_sources.contained_local_file``); an ``Object.image`` /
+    ``link`` value is a string in a row, so the default is off."""
     if not image_ref:
         return None
     from shared.ingest.media import fetch_media
 
-    data, mime = fetch_media(image_ref, allow_local=True)
+    data, mime = fetch_media(image_ref, allow_local=allow_local)
     if data is None:
         logger.warning(f"could not read image {image_ref}: {mime}")
         return None

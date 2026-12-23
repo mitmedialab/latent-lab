@@ -38,6 +38,18 @@ _STRUCTURAL_ROLES = {"date", "link", "group"}
 _LONG_TEXT_THRESHOLD = 140
 
 
+def _http_link(value) -> Optional[str]:
+    """The row's link when it is an ``http://`` / ``https://`` URL, else
+    None. A CSV cell can hold any string; a ``file://`` or other scheme
+    must never become an ``Item.link`` the viewer opens or a worker is
+    asked to read (file sources build their own ``file://`` links from
+    paths they walked). The row itself is kept."""
+    text = str(value or "").strip()
+    if text.lower().startswith(("http://", "https://")):
+        return text
+    return None
+
+
 def _avg_len(rows: List[dict], col: str, sample: int = 50) -> float:
     vals = [str(r.get(col, "") or "") for r in rows[:sample]]
     return (sum(len(v) for v in vals) / len(vals)) if vals else 0.0
@@ -151,9 +163,7 @@ def build_deliveries(
                 title=str(row.get(title_col, "") or "").strip() or None
                 if title_col
                 else None,
-                link=str(row.get(link_col, "") or "").strip() or None
-                if link_col
-                else None,
+                link=_http_link(row.get(link_col)) if link_col else None,
                 event_date=_parse_date(row.get(date_col)) if date_col else None,
                 metadata=metadata or None,
             )

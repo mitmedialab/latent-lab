@@ -14,6 +14,7 @@ logged.
 from __future__ import annotations
 
 import asyncio
+import base64
 import fnmatch
 import os
 import re
@@ -41,6 +42,8 @@ __all__ = [
     "repos_root",
     "working_tree_path",
     "matches_any",
+    "symlink_in_path",
+    "validate_source_ref",
 ]
 
 logger = get_logger()
@@ -90,6 +93,60 @@ DEFAULT_MAX_FILE_BYTES = 1 * 1024 * 1024  # 1 MB per ADR-048
 # commit to recover (a full or abbreviated hex object id; SHA-256 repos go
 # to 64).
 _COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
+
+# What a branch / tag name must look like before it reaches argv: git's
+# own check-ref-format grammar, loosely — it starts with a letter or digit
+# (never ``-``, which argv would read as an option) and uses only these
+# characters; ``validate_source_ref`` adds the ``..`` / ``@{`` / ``.lock``
+# rules.
+_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+
+# Every git the sync runs gets these: no symbolic link is ever materialised
+# in a tree the ingest reads (``core.symlinks=false`` checks a link out as
+# a plain file holding the link text), and no credential prompt to hang
+# on.
+_GIT_GLOBAL_ARGS: tuple[str, ...] = ("-c", "core.symlinks=false")
+_GIT_BASE_ENV = {"GIT_TERMINAL_PROMPT": "0"}
+
+
+def validate_source_ref(ref: Optional[str]) -> str:
+    """The branch / tag name a dataset row names, or ``ValueError`` when
+    git must not see it: empty, a leading ``-`` (an option in argv),
+    characters outside ``[A-Za-z0-9._/-]``, ``..``, ``//``, ``@{``, a
+    component starting with ``.`` or ending in ``.lock``, or a trailing
+    ``.`` / ``/`` — ``git check-ref-format --branch`` would refuse the
+    same names."""
+    text = (ref or "").strip()
+    if not text or not _REF_RE.match(text):
+        raise ValueError(f"invalid git ref {ref!r}")
+    if ".." in text or "//" in text or "@{" in text or text.endswith((".", "/")):
+        raise ValueError(f"invalid git ref {ref!r}")
+    for component in text.split("/"):
+        if component.startswith(".") or component.endswith(".lock"):
+            raise ValueError(f"invalid git ref {ref!r}")
+    return text
+
+
+def symlink_in_path(root: str, path: str) -> bool:
+    """True when ``path`` is a symbolic link, or any directory between
+    ``root`` and it is one, or ``path`` is not under ``root`` at all. A
+    link inside a synced tree can point anywhere on the worker's disk, so
+    every walker refuses it (``os.walk`` never follows links, but it still
+    lists them)."""
+    root_abs = os.path.abspath(root)
+    path_abs = os.path.abspath(path)
+    try:
+        rel = os.path.relpath(path_abs, root_abs)
+    except ValueError:  # different drives (Windows)
+        return True
+    if rel == os.curdir or rel == os.pardir or rel.startswith(os.pardir + os.sep):
+        return True
+    current = root_abs
+    for part in rel.split(os.sep):
+        current = os.path.join(current, part)
+        if os.path.islink(current):
+            return True
+    return False
 
 
 @dataclass
@@ -145,20 +202,28 @@ def _passthrough_token(auth_token: Optional[str]) -> Optional[str]:
     return auth_token or None
 
 
-def _inject_token(url: str, token: Optional[str]) -> str:
-    """Inject a token into an HTTPS git URL using the `x-access-token` user.
-
-    Returns the URL unchanged for non-HTTPS schemes or when token is None.
-    """
+def _auth_env(url: str, token: Optional[str]) -> dict:
+    """Environment that authenticates git's HTTPS requests to ``url``'s
+    origin with ``token`` — the same ``x-access-token:<token>`` Basic
+    credential the sync used to embed in the URL, carried instead as a
+    URL-scoped ``http.<origin>.extraheader`` through ``GIT_CONFIG_*`` (git
+    ≥ 2.31) so the token never appears in argv (``ps``, crash reports, the
+    command line a subprocess error quotes). Empty for a non-HTTPS URL or
+    no token; the URL handed to git is then the plain ``source_url``."""
     if not token:
-        return url
+        return {}
     parsed = urlparse(url)
-    if parsed.scheme != "https":
-        return url
-    netloc = f"x-access-token:{token}@{parsed.hostname}"
+    if parsed.scheme != "https" or not parsed.hostname:
+        return {}
+    origin = f"https://{parsed.hostname}"
     if parsed.port:
-        netloc += f":{parsed.port}"
-    return urlunparse(parsed._replace(netloc=netloc))
+        origin += f":{parsed.port}"
+    basic = base64.b64encode(f"x-access-token:{token}".encode("utf-8")).decode("ascii")
+    return {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": f"http.{origin}/.extraheader",
+        "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}",
+    }
 
 
 def _redact_url(url: str) -> str:
@@ -213,9 +278,10 @@ async def _run_git(
     logger.debug(f"git_sync: running git {' '.join(safe_args)} (cwd={cwd})")
     proc = await asyncio.create_subprocess_exec(
         "git",
+        *_GIT_GLOBAL_ARGS,
         *args,
         cwd=cwd,
-        env={**os.environ, **(env or {})},
+        env={**os.environ, **_GIT_BASE_ENV, **(env or {})},
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -252,7 +318,9 @@ class GitRepoSync:
     ) -> None:
         self.dataset_id = dataset_id
         self.source_url = source_url
-        self.source_ref = source_ref
+        # The ref comes from the dataset row (user input): refuse anything
+        # argv could read as an option or git as a traversal.
+        self.source_ref = validate_source_ref(source_ref)
         self.auth_token = auth_token
         # When True, clone without `--depth=1` so `git blame` has full
         # history to attribute. ADR-058 author chunking sets this from
@@ -346,12 +414,10 @@ class GitRepoSync:
                     f"depth-1 clone (need_full_history=True)"
                 )
                 token = _passthrough_token(self.auth_token)
-                url_with_token = _inject_token(self.source_url, token)
-                safe_url = _redact_url(self.source_url)
                 await _run_git(
-                    ["fetch", "--unshallow", url_with_token],
+                    ["fetch", "--unshallow", "--", self.source_url],
                     cwd=self.work_tree,
-                    log_args=["fetch", "--unshallow", safe_url],
+                    env=_auth_env(self.source_url, token),
                     timeout=600.0,
                 )
             return self.work_tree
@@ -362,7 +428,6 @@ class GitRepoSync:
             shutil.rmtree(self.work_tree, ignore_errors=True)
 
         token = _passthrough_token(self.auth_token)
-        url_with_token = _inject_token(self.source_url, token)
         safe_url = _redact_url(self.source_url)
 
         depth_flags = [] if self.need_full_history else ["--depth=1"]
@@ -371,6 +436,8 @@ class GitRepoSync:
             f"git_sync[{self.dataset_id}]: cloning {safe_url} @ {self.source_ref} "
             f"({depth_label}) -> {self.work_tree}"
         )
+        # The token travels in the environment (``_auth_env``), never in
+        # argv; ``--`` ends the options so the URL and path are positional.
         await _run_git(
             [
                 "clone",
@@ -378,22 +445,15 @@ class GitRepoSync:
                 "--single-branch",
                 "--branch",
                 self.source_ref,
-                url_with_token,
+                "--",
+                self.source_url,
                 self.work_tree,
             ],
-            log_args=[
-                "clone",
-                *depth_flags,
-                "--single-branch",
-                "--branch",
-                self.source_ref,
-                safe_url,
-                self.work_tree,
-            ],
+            env=_auth_env(self.source_url, token),
             timeout=600.0 if self.need_full_history else 300.0,
         )
-        # Strip the embedded token from the stored remote so it doesn't
-        # linger in `.git/config`.
+        # Keep the stored remote free of any credential a user may have
+        # typed into the URL (``.git/config`` lives on disk).
         await _run_git(
             ["remote", "set-url", "origin", self.source_url],
             cwd=self.work_tree,
@@ -402,8 +462,6 @@ class GitRepoSync:
 
     async def _fetch_and_checkout(self) -> None:
         token = _passthrough_token(self.auth_token)
-        url_with_token = _inject_token(self.source_url, token)
-        safe_url = _redact_url(self.source_url)
 
         # Match the clone's depth policy. A --depth=1 fetch re-shallows a
         # repo even if it was previously unshallowed, so for datasets that
@@ -412,11 +470,12 @@ class GitRepoSync:
         # _ensure_cloned_locked just unshallowed, starving git blame and
         # churning the shallow boundary.
         depth_flags = [] if self.need_full_history else ["--depth=1"]
-        # Use the tokenized URL for this fetch only — don't persist.
+        # The token authenticates this fetch through the environment only —
+        # nothing is persisted; ``--`` keeps the URL and refspec positional.
         await _run_git(
-            ["fetch", *depth_flags, url_with_token, self.source_ref],
+            ["fetch", *depth_flags, "--", self.source_url, self.source_ref],
             cwd=self.work_tree,
-            log_args=["fetch", *depth_flags, safe_url, self.source_ref],
+            env=_auth_env(self.source_url, token),
             timeout=600.0 if self.need_full_history else 300.0,
         )
         await _run_git(
@@ -442,14 +501,12 @@ class GitRepoSync:
             )
             return False
         token = _passthrough_token(self.auth_token)
-        url_with_token = _inject_token(self.source_url, token)
-        safe_url = _redact_url(self.source_url)
         depth_flags = [] if self.need_full_history else ["--depth=1"]
         try:
             await _run_git(
-                ["fetch", *depth_flags, url_with_token, sha],
+                ["fetch", *depth_flags, "--", self.source_url, sha],
                 cwd=self.work_tree,
-                log_args=["fetch", *depth_flags, safe_url, sha],
+                env=_auth_env(self.source_url, token),
                 timeout=300.0,
             )
         except GitCommandError as e:
@@ -596,9 +653,14 @@ class GitRepoSync:
             return False
         if self.is_processable is not None and not self.is_processable(rel_path):
             return False
+        abs_path = os.path.join(self.work_tree, rel_path)
+        # A symbolic link (the file, or a directory on the way to it) can
+        # point anywhere on this disk: never ingested. Deleted files are
+        # gone and pass (nothing to check).
+        if symlink_in_path(self.work_tree, abs_path):
+            return False
         # Size check requires the file to exist locally; for deletions
         # the file is gone, so we accept.
-        abs_path = os.path.join(self.work_tree, rel_path)
         try:
             if os.path.isfile(abs_path):
                 if os.path.getsize(abs_path) > self.max_file_bytes:
@@ -608,13 +670,17 @@ class GitRepoSync:
         return True
 
     def _walk_processable_relpaths(self):
-        for root, dirs, files in os.walk(self.work_tree):
+        for root, dirs, files in os.walk(self.work_tree, followlinks=False):
             # Prune ignored directories early for performance. .git is
-            # never indexed.
+            # never indexed, and a symlinked directory is never entered
+            # (os.walk would not descend into it, but lists it).
             if ".git" in dirs:
                 dirs.remove(".git")
             pruned = []
             for d in dirs:
+                if os.path.islink(os.path.join(root, d)):
+                    pruned.append(d)
+                    continue
                 rel_dir = os.path.relpath(os.path.join(root, d), self.work_tree)
                 if matches_any(rel_dir + "/", self.ignore_globs) or matches_any(
                     rel_dir, self.ignore_globs
@@ -624,7 +690,10 @@ class GitRepoSync:
                 dirs.remove(d)
 
             for f in files:
-                rel = os.path.relpath(os.path.join(root, f), self.work_tree)
+                abs_file = os.path.join(root, f)
+                if os.path.islink(abs_file):
+                    continue
+                rel = os.path.relpath(abs_file, self.work_tree)
                 if self._accepts_rel(rel):
                     yield rel
 

@@ -31,6 +31,7 @@ from typing import Optional
 from shared.live_sources import (
     LiveSourceChangeSet,
     LiveSourceItem,
+    public_http_link,
     push_source_path,
 )
 from shared.utils.logging import get_logger
@@ -308,7 +309,7 @@ class PushSourceAdapter:
             row = self._lookup_item(item_id)
         except Exception:
             return None
-        return row.get("url") if row else None
+        return public_http_link(row.get("url")) if row else None
 
     async def materialize_items(self, item_ids: list[str]) -> list[LiveSourceItem]:
         """Translate adapter-private payloads into canonical LiveSourceItems."""
@@ -480,7 +481,10 @@ class PushSourceAdapter:
             id=key,
             title=title,
             text=text,
-            link=row.get("url"),
+            # Only an http(s) URL from the payload becomes the item's link;
+            # a file:// or other scheme a partner sends is dropped (the row
+            # is kept) — the viewer opens links and workers never read them.
+            link=public_http_link(row.get("url")),
             image=image_url,
             embedding=embedding,
             metadata={

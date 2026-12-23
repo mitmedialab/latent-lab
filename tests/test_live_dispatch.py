@@ -57,3 +57,20 @@ def test_only_the_ciphertext_that_failed_is_suppressed():
     # A token that failed and was then removed is a different state too.
     assert ld.decrypt_suppressed(failed, 4, None) is False
     assert ld.decrypt_suppressed({4: None}, 4, None) is True
+
+
+def test_file_change_notices_carry_counts_not_paths():
+    """Every connected socket receives these broadcasts; the staged paths
+    are absolute server paths of a private dataset's files."""
+    assert ld.file_change_notice("new_files", 7, 3) == {"type": "new_files", "dataset_id": 7, "new_count": 3}
+    assert ld.file_change_notice("deleted_files", 7, 1) == {"type": "deleted_files", "dataset_id": 7, "deleted_count": 1}
+    assert ld.file_change_notice("renamed_files", 7, 0) == {"type": "renamed_files", "dataset_id": 7, "renamed_count": 0}
+    notice = ld.file_change_notice("new_files", 7, 2)
+    assert not any(isinstance(v, (list, tuple)) for v in notice.values())
+
+
+def test_file_change_notice_refuses_an_unknown_kind():
+    import pytest
+
+    with pytest.raises(ValueError):
+        ld.file_change_notice("modified_files", 7, 1)

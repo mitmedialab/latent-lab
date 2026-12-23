@@ -215,7 +215,10 @@ def test_copy_rewrites_every_id_and_key(world):
     ds = _rows(dst, "dataset", id=res.target_id)[0]
     owner = [u for u in _rows(dst, "users") if u["email"] == OWNER][0]
     assert ds["owner_id"] == str(owner["id"]) and ds["owner_email"] == OWNER
-    assert owner["hashed_password"] == "argon2$hash" and owner["username"] is None  # clash → dropped
+    # A missing owner is created from identity fields only: no password hash
+    # by default (--copy-password opts in), the default role, empty settings.
+    assert owner["hashed_password"] is None and owner["username"] is None  # clash → dropped
+    assert owner["full_name"] == "Owner" and owner["role"] == "user"
     stamp = td.as_json(ds["settings"])[td.COPIED_FROM_KEY]
     assert stamp["deployment"] == "src" and stamp["dataset_id"] == sid and stamp["slug"] == "demo"
     assert td.as_json(ds["settings"])["topic_mode"] == "bottom_up"
@@ -522,3 +525,19 @@ def test_plan_covers_every_dataset_owned_table():
     # and the counting helper walks the same list
     for name in counted:
         assert f'"{name}"' in source
+
+
+def test_copy_password_is_an_explicit_opt_in(world):
+    src, dst, sid = world
+    res = _run(src, dst, copy_password=True)
+    assert res.created_rows
+    owner = [u for u in _rows(dst, "users") if u["email"] == OWNER][0]
+    assert owner["hashed_password"] == "argon2$hash"
+    assert owner["role"] == "user" and td.as_json(owner["settings"]) == {}
+
+
+def test_cli_default_does_not_copy_the_password():
+    args = td.build_parser().parse_args(["--source-env", "a", "--target-env", "b", "--dataset", "d"])
+    assert args.copy_password is False and args.no_copy_password is False
+    args = td.build_parser().parse_args(["--source-env", "a", "--target-env", "b", "--dataset", "d", "--copy-password"])
+    assert args.copy_password is True

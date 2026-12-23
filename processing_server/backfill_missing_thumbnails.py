@@ -29,6 +29,7 @@ from sqlalchemy import or_, select
 from shared.database import get_database, Dataset, Object
 from shared.utils.logging import get_logger
 from utils.thumbnail import (
+    _local_thumbnail_roots,
     generate_individual_thumbnail_in_memory,
     update_database_with_thumbnail,
     upload_thumbnail_to_storage,
@@ -127,6 +128,8 @@ def backfill_for_dataset(dataset: Dataset) -> Counter:
     logger.info(
         f"Indexed {len(disk_index)} files in {dataset.folder_path or '(none)'}"
     )
+    # The renderer opens a file:// source only inside the dataset's roots.
+    local_roots = _local_thumbnail_roots(dataset)
 
     # 3. Generate + upload in parallel. Each task returns a categorised
     # outcome so we get a useful summary at the end.
@@ -141,6 +144,7 @@ def backfill_for_dataset(dataset: Dataset) -> Counter:
                 object_id=primary_id,
                 dataset_slug=dataset.slug,
                 file_type=group,
+                local_roots=local_roots,
             )
         except Exception as e:
             return primary_id, f"render_exception:{type(e).__name__}", None

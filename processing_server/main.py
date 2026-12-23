@@ -56,7 +56,8 @@ from shared.live_sources import build_adapter, working_tree_path
 from parallel_processor import initialize_parallel_processor, get_parallel_processor
 from process_exit import arm_exit_watchdog, exit_for_restart, supervisor_restarts
 from dataset_processor import file_deletion, process_reducer
-from utils.live_dispatch import decrypt_suppressed, files_to_ingest
+from utils.live_dispatch import decrypt_suppressed, file_change_notice, files_to_ingest
+from utils.control_auth import log_control_route_policy, require_internal_token
 from utils.clustering import run_kmeans_clustering, run_all_clustering
 from utils.data import is_supported_extension
 from utils.database import update_object_title_in_database, update_cluster_topic_for_reduced_objects, update_kmeans_cluster_assignments
@@ -842,7 +843,9 @@ async def websocket_handler(websocket):
                     "type": "processorStatus",
                     "data": status_report
                 }))
-            await websocket.send(f"Received: {message}")
+            # No echo: the socket is open to anyone who can reach the port,
+            # and reflecting every message (control tokens included) back
+            # gave nothing the client reads.
 
     except websockets.exceptions.ConnectionClosed:
         websocket_logger.info("WebSocket connection closed")
@@ -913,13 +916,14 @@ async def get_dataset_progress(dataset_id: int):
 
     return progress
 
-@http_app.post("/sync-now/{dataset_id}")
+@http_app.post("/sync-now/{dataset_id}", dependencies=[Depends(require_internal_token)])
 async def sync_now(dataset_id: int):
     """Flag a git-sourced dataset for an immediate sync on the next loop tick.
 
     Called by the app server when a verified GitHub webhook arrives. The
     actual `git fetch` happens on the processing server's main loop within
-    ~2 seconds.
+    ~2 seconds. Requires the ``X-Latentlab-Internal`` token whenever
+    ``AUTH_SECRET`` is set (``utils/control_auth.py``).
     """
     if not _multi_watcher:
         return JSONResponse(
@@ -934,9 +938,11 @@ async def sync_now(dataset_id: int):
     return {"status": "queued", "dataset_id": dataset_id}
 
 
-@http_app.post("/stop-watching/{dataset_id}")
+@http_app.post("/stop-watching/{dataset_id}", dependencies=[Depends(require_internal_token)])
 async def stop_watching(dataset_id: int):
-    """Stop watching and cancel any active processing for a dataset (called before deletion)."""
+    """Stop watching and cancel any active processing for a dataset (called
+    before deletion). Requires the ``X-Latentlab-Internal`` token whenever
+    ``AUTH_SECRET`` is set (``utils/control_auth.py``)."""
     result = {"dataset_id": dataset_id, "watcher_stopped": False, "processing_cancelled": False}
     if _multi_watcher and dataset_id in _multi_watcher.watchers:
         _multi_watcher.remove_watcher(dataset_id)
@@ -953,16 +959,23 @@ async def stop_watching(dataset_id: int):
     return result
 
 async def start_http_server():
-    """Start the HTTP API server"""
+    """Start the HTTP API server.
+
+    Binds ``PROCESSING_SERVER_HTTP_HOST`` (default ``0.0.0.0``, which the
+    Docker stacks need — the app server reaches this port over the compose
+    network; the desktop app, where every service is on one machine, sets
+    ``127.0.0.1``)."""
+    http_host = os.getenv("PROCESSING_SERVER_HTTP_HOST", "0.0.0.0").strip() or "0.0.0.0"
     http_port = int(os.getenv("HTTP_PORT", "8766"))
+    log_control_route_policy(logger)
     config = uvicorn.Config(
         http_app,
-        host="0.0.0.0",
+        host=http_host,
         port=http_port,
         log_level="info"
     )
     server = uvicorn.Server(config)
-    logger.info(f"HTTP API server started on http://0.0.0.0:{http_port}")
+    logger.info(f"HTTP API server started on http://{http_host}:{http_port}")
     await server.serve()
 
 ################ HTTP API end ###############
@@ -1286,11 +1299,7 @@ async def main():
                                 dataset_id, to_ingest
                             )
                             await notify_clients(
-                                json.dumps({
-                                    "type": "new_files",
-                                    "dataset_id": dataset_id,
-                                    "new_files": to_ingest
-                                })
+                                json.dumps(file_change_notice("new_files", dataset_id, len(to_ingest)))
                             )
 
                         if changes["deleted_files"]:
@@ -1322,11 +1331,7 @@ async def main():
                                             converted_paths.append(container_path)
                             await file_deletion(live_dataset, converted_paths)
                             await notify_clients(
-                                json.dumps({
-                                    "type": "deleted_files",
-                                    "dataset_id": dataset_id,
-                                    "deleted_files": converted_paths
-                                })
+                                json.dumps(file_change_notice("deleted_files", dataset_id, len(converted_paths)))
                             )
 
                         if changes["renamed_files"]:
@@ -1362,11 +1367,9 @@ async def main():
                                         old_link, new_link, os.path.basename(new_id), live_dataset.id
                                     )
                                 await notify_clients(
-                                    json.dumps({
-                                        "type": "renamed_files",
-                                        "dataset_id": dataset_id,
-                                        "renamed_files": list(changes["renamed_files"]),
-                                    })
+                                    json.dumps(
+                                        file_change_notice("renamed_files", dataset_id, len(changes["renamed_files"]))
+                                    )
                                 )
                                 # Skip the legacy rename path below.
                                 continue
@@ -1396,11 +1399,7 @@ async def main():
                                     old_path, new_path, dataset_id
                                 )
                             await notify_clients(
-                                json.dumps({
-                                    "type": "renamed_files",
-                                    "dataset_id": dataset_id,
-                                    "renamed_files": converted_renames
-                                })
+                                json.dumps(file_change_notice("renamed_files", dataset_id, len(converted_renames)))
                             )
 
                 # Log status of multi-watcher periodically
