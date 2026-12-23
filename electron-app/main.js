@@ -8,6 +8,7 @@ const native = require('./native');
 const portRegistry = require('./native/port-registry');
 const parserReadiness = require('./native/parser-readiness');
 const { checkPortAvailable, killProcessesOnPort, waitForHttp, withPathedEnv } = require('./native/process-utils');
+const windowPolicy = require('./native/window-policy');
 
 let mainWindow;
 let splashWindow;
@@ -77,7 +78,66 @@ function logError(...args) {
 // Window Management
 // ============================================
 
-function createMainWindow() {
+// The roots a path from the renderer must lie under before the OS opens or
+// reveals it: the folders the servers may map (LATENTLAB_LOCAL_FOLDER_ROOTS
+// — filescape defaults it to the home folder, python-manager.applyAppIdentity
+// — and DATASETS_PATH, both from .env), the app's own data root and the
+// Mail store. Read per call: the user may edit .env while the app runs.
+function allowedLocalRoots() {
+  let env = {};
+  try { env = require('./native/setup').readEnvFile(); } catch (_) {}
+  try { require('./native/python-manager').applyAppIdentity(env, packagedBrand); } catch (_) {}
+  let dataRoot = null;
+  try { dataRoot = native.paths.dataRoot(); } catch (_) {}
+  return windowPolicy.allowedRootsFromEnv(env, { dataRoot, home: require('os').homedir() });
+}
+
+/**
+ * Resolve a renderer-supplied path (or file: URL) to a file under one of the
+ * allowed roots, then open it or reveal it in Finder. The path comes from a
+ * dataset — the user's own files, but also whatever a CSV column or a live
+ * source said — so nothing reaches shell.openPath / showItemInFolder
+ * unchecked.
+ */
+async function openLocalPath(input, action) {
+  const tag = action === 'reveal' ? 'REVEAL' : 'OPEN-FILE';
+  const resolved = windowPolicy.resolveAllowedLocalPath(input, allowedLocalRoots());
+  if (resolved.error) {
+    logError(`[${tag}] Refused ${JSON.stringify(String(input)).slice(0, 300)}: ${resolved.error}`);
+    return { success: false, error: resolved.error };
+  }
+  if (action === 'reveal') {
+    shell.showItemInFolder(resolved.path);
+    log(`[${tag}] Revealed in Finder: ${resolved.path}`);
+    return { success: true };
+  }
+  const failure = await shell.openPath(resolved.path);
+  if (failure) {
+    logError(`[${tag}] Failed to open ${resolved.path}: ${failure}`);
+    return { success: false, error: failure };
+  }
+  log(`[${tag}] Opened: ${resolved.path}`);
+  return { success: true };
+}
+
+/**
+ * A URL the page tried to leave the window for (a target=_blank link, a
+ * window.open, a navigation away from the client): http(s) goes to the
+ * system browser, a file: URL through the same allowlist as the open-file
+ * IPC, everything else is dropped. Never opens a second window.
+ */
+function openUrlOutsideWindow(url, origins) {
+  const verdict = windowPolicy.classifyNavigation(url, origins);
+  if (verdict === 'external') {
+    shell.openExternal(url).catch((e) => logError(`[WINDOW] Could not open ${url} externally: ${e.message}`));
+  } else if (verdict === 'local-file') {
+    openLocalPath(url, 'open').catch((e) => logError(`[WINDOW] Could not open ${url}: ${e.message}`));
+  } else {
+    logError(`[WINDOW] Blocked navigation to ${JSON.stringify(String(url)).slice(0, 300)}`);
+  }
+}
+
+function createMainWindow(clientPort) {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -85,8 +145,28 @@ function createMainWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: false
-    }
+      // The window shows the local client, which talks to the app server
+      // and the object store cross-origin exactly as a browser does (the
+      // app server's CORS allowlist names the client origin; runtime-urls.js
+      // adds a shifted port). Nothing needs the same-origin policy off.
+      webSecurity: true,
+      // preload.js uses contextBridge/ipcRenderer/webUtils only, all of
+      // which the sandboxed preload offers.
+      sandbox: true,
+    },
+  });
+
+  const origins = windowPolicy.clientOrigins(clientPort);
+  // target=_blank links and window.open: never a second BrowserWindow.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    openUrlOutsideWindow(url, origins);
+    return { action: 'deny' };
+  });
+  // Navigation stays on the local client; anything else leaves the window.
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (windowPolicy.classifyNavigation(url, origins) === 'allow') return;
+    event.preventDefault();
+    openUrlOutsideWindow(url, origins);
   });
 }
 
@@ -105,6 +185,7 @@ function createSplashWindow() {
     show: false,
     webPreferences: {
       contextIsolation: true,
+      sandbox: true,
     },
     acceptFirstMouse: true,
   });
@@ -135,6 +216,7 @@ function createSetupWindow() {
     show: false,
     webPreferences: {
       contextIsolation: true,
+      sandbox: true,
     },
     acceptFirstMouse: true,
   });
@@ -461,7 +543,7 @@ async function startApp() {
 
   log('Opening main window');
   if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
-  createMainWindow();
+  createMainWindow(clientPort);
   try {
     await mainWindow.loadURL(clientUrl);
     log('Main window loaded');
@@ -497,12 +579,11 @@ app.on('before-quit', () => {
 // ============================================
 
 // Reveal a file in Finder, selected (ADR-074: the inspector's "Reveal in
-// Finder"). showItemInFolder is fire-and-forget in Electron.
+// Finder"). The path must name an existing file under an allowed root
+// (native/window-policy.js). showItemInFolder is fire-and-forget in Electron.
 ipcMain.handle('reveal-in-finder', async (event, filePath) => {
   try {
-    shell.showItemInFolder(filePath);
-    log(`[REVEAL] Revealed in Finder: ${filePath}`);
-    return { success: true };
+    return await openLocalPath(filePath, 'reveal');
   } catch (error) {
     logError(`[REVEAL] Error revealing: ${filePath}`, error);
     return { success: false, error: String(error && error.message ? error.message : error) };
@@ -560,16 +641,12 @@ ipcMain.handle('open-mail-message', async (event, filePath) => {
   }
 });
 
+// Open a dataset item's file with its default application. The path must
+// name an existing file under an allowed root (native/window-policy.js):
+// a dataset link is data, and shell.openPath launches whatever it names.
 ipcMain.handle('open-file', async (event, filePath) => {
   try {
-    log(`[OPEN-FILE] Attempting to open: ${filePath}`);
-    const result = await shell.openPath(filePath);
-    if (result) {
-      logError(`[OPEN-FILE] Failed to open file: ${result}`);
-      return { success: false, error: result };
-    }
-    log(`[OPEN-FILE] Successfully opened: ${filePath}`);
-    return { success: true };
+    return await openLocalPath(filePath, 'open');
   } catch (error) {
     logError(`[OPEN-FILE] Error opening file: ${filePath}`, error);
     return { success: false, error: error.message };

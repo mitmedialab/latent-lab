@@ -26,6 +26,23 @@ fi
 
 mkdir -p "$BIN_DIR"
 
+# Every download is verified against a checksum before it is extracted or
+# installed: the archives below become code that ships inside the signed
+# app, and a pin by version alone trusts whatever the download host serves.
+#   verify_sha256 <file> <expected-hex> <label>
+verify_sha256() {
+  local file="$1" expected="$2" label="$3"
+  if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "ERROR: no usable sha256 for ${label} (got '${expected}')" >&2
+    return 1
+  fi
+  echo "${expected}  ${file}" | shasum -a 256 -c - >/dev/null || {
+    echo "ERROR: checksum mismatch for ${label}: expected ${expected}, got $(shasum -a 256 "$file" | cut -d' ' -f1)" >&2
+    return 1
+  }
+  echo "  verified sha256 ${expected} (${label})"
+}
+
 download_object_store() {
   # Versity Gateway (Apache-2.0): the S3-compatible object store the app
   # bundles. One static binary; objects are plain files under the data dir.
@@ -36,21 +53,22 @@ download_object_store() {
     Darwin_arm64)  sha256="4953096f65a9c0d62ab184fb6b2ba7c2435229205cf00a56cb62cd4bf6b216ca" ;;
     Darwin_x86_64) sha256="104bd978e80ef0173554cfd8630ccc5bac24b00da440510b60365a3b6b6ab134" ;;
   esac
-  local tgz="/tmp/versitygw_${VGW_VERSION}_${VGW_ARCH}.tar.gz"
+  local work
+  work="$(mktemp -d)"
+  local tgz="$work/versitygw_${VGW_VERSION}_${VGW_ARCH}.tar.gz"
   local url="https://github.com/versity/versitygw/releases/download/${VGW_VERSION}/versitygw_${VGW_VERSION}_${VGW_ARCH}.tar.gz"
 
   echo "Downloading Versity Gateway ${VGW_VERSION} for ${VGW_ARCH}..."
   curl -fSL "$url" -o "$tgz"
-  echo "${sha256}  ${tgz}" | shasum -a 256 -c - >/dev/null || {
-    echo "ERROR: checksum mismatch for $url" >&2; rm -f "$tgz"; exit 1; }
-  local extract="/tmp/versitygw_${VGW_ARCH}"
-  rm -rf "$extract"; mkdir -p "$extract"
+  verify_sha256 "$tgz" "$sha256" "versitygw ${VGW_VERSION} ${VGW_ARCH}" || { rm -rf "$work"; exit 1; }
+  local extract="$work/extract"
+  mkdir -p "$extract"
   tar -xzf "$tgz" -C "$extract"
   # The tarball unpacks to versitygw_<version>_<arch>/{versitygw,LICENSE,NOTICE,README.md}.
   mv "$extract"/versitygw_*/versitygw "$BIN_DIR/versitygw"
   mv "$extract"/versitygw_*/LICENSE "$BIN_DIR/versitygw.LICENSE"
   mv "$extract"/versitygw_*/NOTICE "$BIN_DIR/versitygw.NOTICE"
-  rm -rf "$extract" "$tgz"
+  rm -rf "$work"
   chmod +x "$BIN_DIR/versitygw"
   echo "  -> $BIN_DIR/versitygw ($("$BIN_DIR/versitygw" --version 2>/dev/null | head -1))"
 }
@@ -58,19 +76,28 @@ download_object_store() {
 download_ollama() {
   # Ollama distributes a tgz archive containing the CLI binary + shared libs
   # (Metal, MLX, ggml). We extract everything into bin/ollama-dist/ and keep
-  # the main binary at bin/ollama for easy discovery.
+  # the main binary at bin/ollama for easy discovery. Verified against the
+  # release's own sha256sum.txt (one line per asset, "<sha>  ./<name>").
   local OLLAMA_VERSION="${OLLAMA_VERSION:-v0.18.2}"
-  local OLLAMA_URL="https://github.com/ollama/ollama/releases/download/${OLLAMA_VERSION}/ollama-darwin.tgz"
+  local OLLAMA_RELEASE="https://github.com/ollama/ollama/releases/download/${OLLAMA_VERSION}"
+  local OLLAMA_URL="${OLLAMA_RELEASE}/ollama-darwin.tgz"
   local OLLAMA_DIR="$BIN_DIR/ollama-dist"
+  local work
+  work="$(mktemp -d)"
 
   echo "Downloading Ollama ${OLLAMA_VERSION} for macOS..."
-  curl -fSL "$OLLAMA_URL" -o "/tmp/ollama-darwin.tgz"
+  curl -fSL "$OLLAMA_URL" -o "$work/ollama-darwin.tgz"
+  curl -fSL "${OLLAMA_RELEASE}/sha256sum.txt" -o "$work/sha256sum.txt"
+  local expected
+  expected=$(grep -E '(^|[ /])ollama-darwin\.tgz$' "$work/sha256sum.txt" | head -1 | awk '{print $1}')
+  verify_sha256 "$work/ollama-darwin.tgz" "$expected" "ollama ${OLLAMA_VERSION} ollama-darwin.tgz" || { rm -rf "$work"; exit 1; }
 
   echo "Extracting Ollama..."
   rm -rf "$OLLAMA_DIR"
   mkdir -p "$OLLAMA_DIR"
-  tar -xzf /tmp/ollama-darwin.tgz -C "$OLLAMA_DIR" 2>/dev/null || true
-  rm -f /tmp/ollama-darwin.tgz
+  # A tar error is a broken archive, never something to continue past.
+  tar -xzf "$work/ollama-darwin.tgz" -C "$OLLAMA_DIR"
+  rm -rf "$work"
 
   chmod +x "$OLLAMA_DIR/ollama"
 
@@ -79,7 +106,9 @@ download_ollama() {
 }
 
 download_uv() {
-  # uv is a single static binary — download the correct arch variant
+  # uv is a single static binary — download the correct arch variant.
+  # Verified against the release's per-asset "<archive>.sha256" file
+  # (sha256sum format: "<sha>  <name>").
   local UV_VERSION="${UV_VERSION:-0.7.12}"
   if [ "$ARCH" = "arm64" ]; then
     UV_ARCH="aarch64-apple-darwin"
@@ -87,14 +116,20 @@ download_uv() {
     UV_ARCH="x86_64-apple-darwin"
   fi
   local UV_URL="https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${UV_ARCH}.tar.gz"
+  local work
+  work="$(mktemp -d)"
 
   echo "Downloading uv ${UV_VERSION} for ${UV_ARCH}..."
-  curl -fSL "$UV_URL" -o "/tmp/uv-${UV_ARCH}.tar.gz"
+  curl -fSL "$UV_URL" -o "$work/uv-${UV_ARCH}.tar.gz"
+  curl -fSL "${UV_URL}.sha256" -o "$work/uv-${UV_ARCH}.tar.gz.sha256"
+  local expected
+  expected=$(awk '{print $1}' "$work/uv-${UV_ARCH}.tar.gz.sha256" | head -1)
+  verify_sha256 "$work/uv-${UV_ARCH}.tar.gz" "$expected" "uv ${UV_VERSION} ${UV_ARCH}" || { rm -rf "$work"; exit 1; }
 
   echo "Extracting uv..."
-  tar -xzf "/tmp/uv-${UV_ARCH}.tar.gz" -C /tmp
-  mv "/tmp/uv-${UV_ARCH}/uv" "$BIN_DIR/uv"
-  rm -rf "/tmp/uv-${UV_ARCH}" "/tmp/uv-${UV_ARCH}.tar.gz"
+  tar -xzf "$work/uv-${UV_ARCH}.tar.gz" -C "$work"
+  mv "$work/uv-${UV_ARCH}/uv" "$BIN_DIR/uv"
+  rm -rf "$work"
 
   chmod +x "$BIN_DIR/uv"
   echo "  -> $BIN_DIR/uv"
@@ -106,7 +141,8 @@ download_pgsql() {
   # relocatable using @loader_path so the bundle works on any Mac.
   local PG_VERSION="16"
   local PGSQL_DIR="$BIN_DIR/pgsql"
-  local TMP_BREW="/tmp/pgsql-brew-$$"
+  local TMP_BREW
+  TMP_BREW="$(mktemp -d)"
 
   # macOS version tag for Homebrew bottles
   if [ "$ARCH" = "arm64" ]; then
@@ -116,8 +152,8 @@ download_pgsql() {
   fi
 
   echo "Downloading PostgreSQL ${PG_VERSION} and dependencies from Homebrew..."
-  rm -rf "$PGSQL_DIR" "$TMP_BREW"
-  mkdir -p "$PGSQL_DIR"/{bin,lib,share} "$TMP_BREW"
+  rm -rf "$PGSQL_DIR"
+  mkdir -p "$PGSQL_DIR"/{bin,lib,share}
 
   # Helper: download a Homebrew bottle via GHCR (anonymous auth)
   fetch_bottle() {
@@ -132,6 +168,8 @@ download_pgsql() {
     curl -fSL -H "Authorization: Bearer $TOKEN" \
       "https://ghcr.io/v2/${ghcr_path}/blobs/sha256:${sha256}" \
       -o "$TMP_BREW/${formula}.tar.gz"
+    # The blob is addressed by its digest; check the bytes match it.
+    verify_sha256 "$TMP_BREW/${formula}.tar.gz" "$sha256" "Homebrew bottle ${formula}" || exit 1
   }
 
   # Fetch all bottles (versions pinned to known-good arm64_sequoia bottles)

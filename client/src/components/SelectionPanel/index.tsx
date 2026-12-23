@@ -12,6 +12,7 @@ import { useSearchQAStore } from '@/stores/useSearchQAStore';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { emitTelemetryEvent } from '@/stores/useKioskTelemetryStore';
 import NearbyItems from './NearbyItems';
+import { isLocalFileLink, openExternalLink, safeHref } from '@/utils/safeHref';
 
 interface SelectionPanelProps {
     sidebarObject: FullData | undefined;
@@ -57,14 +58,19 @@ const SelectionPanel = ({
         window.electronAPI?.openMailMessage?.(filePath);
     };
 
-    const openFile = (filePath: string) => {
+    // The link is dataset data (a column, a live source's path), so it is
+    // never handed to window.open or an href unchecked (utils/safeHref).
+    const openFile = (link: string) => {
         if (canOpenInMail) {
-            openInMail(filePath);
-        } else if (window.electronAPI) {
-            window.electronAPI.openFile(filePath.replace('file://', ''));
+            openInMail(link);
+        } else if (window.electronAPI && isLocalFileLink(link)) {
+            // A file on this Mac: the launcher's open-file IPC checks the
+            // path against the allowed roots before anything opens.
+            window.electronAPI.openFile(link.replace('file://', ''));
         } else {
-            // Browser fallback: open the file URL in a new tab
-            window.open(filePath, '_blank');
+            // A web link opens in a new tab (the system browser on the
+            // desktop); anything that is not http(s) is not opened at all.
+            openExternalLink(link);
         }
     };
 
@@ -91,6 +97,11 @@ const SelectionPanel = ({
     // document.opened telemetry (kiosk mode only; no-op otherwise). Fired when
     // the visitor clicks the title in the map's selection box to open the
     // document. title is free text and is stripped under the `counts` tier.
+    // The title's href: only an http(s) link (or, on the desktop, a file:
+    // link the launcher validates) is rendered as a link; anything else is
+    // plain text.
+    const titleHref = sidebarObject ? safeHref(sidebarObject.link) : null;
+
     const emitDocumentOpened = () => {
         if (!sidebarObject) return;
         emitTelemetryEvent({
@@ -140,12 +151,12 @@ const SelectionPanel = ({
                                         >
                                             {sidebarObject.title}
                                         </a>
-                                    ) : sidebarObject.link ? (
+                                    ) : titleHref ? (
                                         <a
                                             target="_blank"
                                             rel="noopener noreferrer"
                                             className={styles.link}
-                                            href={sidebarObject.link}
+                                            href={titleHref}
                                             onClick={emitDocumentOpened}
                                         >
                                             {sidebarObject.title}

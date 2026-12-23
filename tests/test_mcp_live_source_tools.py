@@ -64,7 +64,7 @@ def client_mod():
 @pytest.fixture()
 def client(client_mod, tmp_path):
     store = client_mod.CredentialsStore(path=tmp_path / "creds.json")
-    return client_mod.LatentLabClient(api_url="http://test", store=store)
+    return client_mod.LatentLabClient(api_url="https://test", store=store)
 
 
 def _record(monkeypatch, client, method_name):
@@ -146,5 +146,5 @@ def test_list_source_types_is_unauthenticated(client, monkeypatch):
     asyncio.run(client.list_source_types())
     assert calls
     url, kwargs = calls[0]
-    assert url == "http://test/live-source-types"
+    assert url == "https://test/live-source-types"
     assert "headers" not in kwargs or "Authorization" not in kwargs.get("headers", {})

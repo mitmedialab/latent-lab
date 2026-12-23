@@ -59,6 +59,34 @@ test('notices cover the object store at its pinned version, and state the copyle
   }
 });
 
+test('every download is checksum-verified before it is extracted', () => {
+  // Ollama: the release's sha256sum.txt names the darwin archive.
+  assert.match(script, /sha256sum\.txt/, 'the Ollama download is not verified against the release checksums');
+  assert.match(script, /ollama-darwin\\\.tgz\$/, 'the Ollama checksum line is not selected');
+  // uv: the per-asset .sha256 file beside the archive.
+  assert.match(script, /\$\{UV_URL\}\.sha256/, 'the uv download is not verified against its .sha256');
+  // One verifier for all of them; a tar failure must not be swallowed.
+  assert.match(script, /^verify_sha256\(\) \{/m);
+  assert.doesNotMatch(script, /tar -xzf[^\n]*\|\| true/, 'a tar error is swallowed');
+  // No fixed /tmp paths: every working directory comes from mktemp.
+  assert.doesNotMatch(script, /"\/tmp\/(ollama|uv|versitygw|pgsql)/, 'a download uses a fixed /tmp path');
+  assert.ok((script.match(/mktemp -d/g) || []).length >= 4, 'each download_* should use mktemp -d');
+});
+
+test('notices cover libvips, which ships inside the web client with sharp', () => {
+  // The standalone client bundles sharp's prebuilt libvips (@img/sharp-libvips-*),
+  // an LGPL-3.0 library — the notices must name it and its source.
+  const clientPkgPath = path.join(root, '..', 'client', 'package.json');
+  if (fs.existsSync(clientPkgPath)) {
+    const clientPkg = JSON.parse(fs.readFileSync(clientPkgPath, 'utf8'));
+    assert.ok(clientPkg.dependencies.sharp, 'the client no longer depends on sharp — drop the libvips notice');
+  }
+  assert.match(notices, /libvips/);
+  assert.match(notices, /@img\/sharp-libvips/);
+  assert.match(notices, /LGPL-3\.0/);
+  assert.ok(notices.includes('https://github.com/libvips/libvips'), 'missing the libvips source location');
+});
+
 test('the notices and licences ship inside the bundle', () => {
   assert.ok(pkg.build.files.includes('THIRD-PARTY-NOTICES.md'));
   const repoFiles = pkg.build.files.find((f) => typeof f === 'object' && f.from === '../');

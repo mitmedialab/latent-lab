@@ -52,9 +52,10 @@ function clientUrlEnv(ports) {
 
 /**
  * Let the app server accept the page's origin when the client is not on its
- * preferred port. The app's own window runs with webSecurity off, but the
- * same pages are opened in an ordinary browser too (device-code approval),
- * and the server's built-in allowlist names :3000 only.
+ * preferred port. The app's own window enforces the same-origin policy like
+ * any browser (main.js: webSecurity on), the same pages are opened in an
+ * ordinary browser too (device-code approval), and the server's built-in
+ * allowlist names :3000 only.
  */
 function applyClientCorsOrigin(env, clientPort) {
   assertPort('client', clientPort);

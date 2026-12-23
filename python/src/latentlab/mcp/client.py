@@ -31,6 +31,53 @@ from .storage import CredentialsStore, StoredCredential
 
 DEFAULT_API_URL = "http://localhost:8000"   # dev; users override via env
 
+# Set to 1/true/yes to allow a plain-http API URL that is not on this
+# machine (a trusted LAN, an SSH tunnel bound to another address, …).
+ALLOW_INSECURE_HTTP_ENV = "LATENTLAB_ALLOW_INSECURE_HTTP"
+
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+
+
+def _is_loopback_host(host: Optional[str]) -> bool:
+    h = (host or "").strip().lower().strip("[]")
+    if h in _LOOPBACK_HOSTS or h.endswith(".localhost"):
+        return True
+    # Any 127.0.0.0/8 address.
+    parts = h.split(".")
+    return len(parts) == 4 and parts[0] == "127" and all(p.isdigit() for p in parts)
+
+
+def _allow_insecure_http(environ=None) -> bool:
+    env = os.environ if environ is None else environ
+    return (env.get(ALLOW_INSECURE_HTTP_ENV) or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def check_api_url(api_url: str, environ=None) -> str:
+    """Validate the deployment URL and return it without a trailing slash.
+
+    Every request carries the user's API key in an ``Authorization``
+    header, so the transport must be ``https://`` — or ``http://`` to this
+    machine (localhost / 127.0.0.0/8 / ::1 / *.localhost), where nothing is
+    on the wire. A plain ``http://`` URL to any other host would send the
+    key in clear text and is refused unless ``LATENTLAB_ALLOW_INSECURE_HTTP``
+    is set, which is the user's explicit decision for their own network.
+    """
+    from urllib.parse import urlsplit
+
+    url = (api_url or "").strip().rstrip("/")
+    parts = urlsplit(url)
+    scheme = (parts.scheme or "").lower()
+    if scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError(
+            f"LATENTLAB_API_URL must be an http(s) URL such as https://your-deploy.example.com, got {api_url!r}"
+        )
+    if scheme == "http" and not _is_loopback_host(parts.hostname) and not _allow_insecure_http(environ):
+        raise ValueError(
+            f"Refusing to send an API key over plain http to {parts.hostname!r}: use an https:// URL, "
+            f"or set {ALLOW_INSECURE_HTTP_ENV}=1 if this deployment is reached over a network you trust."
+        )
+    return url
+
 
 def _validate_settings(settings):
     """Validate a per-call settings dict against the canonical
@@ -79,7 +126,7 @@ class LatentLabClient:
         store: Optional[CredentialsStore] = None,
         client_name: str = "latentlab.mcp",
     ) -> None:
-        self.api_url = (api_url or os.environ.get("LATENTLAB_API_URL") or DEFAULT_API_URL).rstrip("/")
+        self.api_url = check_api_url(api_url or os.environ.get("LATENTLAB_API_URL") or DEFAULT_API_URL)
         self.store = store or CredentialsStore()
         self.client_name = client_name
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=10.0))

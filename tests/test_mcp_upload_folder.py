@@ -62,8 +62,8 @@ def client(client_mod, tmp_path):
     from latentlab.mcp.storage import CredentialsStore, StoredCredential
 
     store = CredentialsStore(path=tmp_path / "creds.json")
-    store.put(StoredCredential(api_url="http://test", api_key="lk_live_x"))
-    return client_mod.LatentLabClient(api_url="http://test", store=store)
+    store.put(StoredCredential(api_url="https://test", api_key="lk_live_x"))
+    return client_mod.LatentLabClient(api_url="https://test", store=store)
 
 
 def test_upload_folder_produces_async_compatible_body(client, tmp_path, monkeypatch):

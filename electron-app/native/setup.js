@@ -15,6 +15,8 @@ const ollama = require('./ollama-manager');
 const python = require('./python-manager');
 const { findPython } = require('./process-utils');
 const { hasBundledUv } = require('./python-manager');
+const storeCredentials = require('./store-credentials');
+const envFile_ = require('./env-file');
 
 let _log = console.log;
 
@@ -106,14 +108,29 @@ function checkPrerequisites() {
   return { ok: issues.filter(i => i.critical).length === 0, issues };
 }
 
+/**
+ * Write `.env` readable by the owner only: it carries AUTH_SECRET, the
+ * object store's credentials and any API keys the user adds. Also used to
+ * tighten a file an earlier version wrote with the default umask.
+ */
+function writeEnvFile(envFile, content) {
+  fs.writeFileSync(envFile, content, { mode: 0o600 });
+  try { fs.chmodSync(envFile, 0o600); } catch (_) {}
+}
+
 /** Ensure the .env file exists with correct defaults. */
 function ensureEnvFile() {
   const envFile = paths.envFilePath();
 
   if (fs.existsSync(envFile)) {
     _log('[SETUP] .env file already exists');
+    try { fs.chmodSync(envFile, 0o600); } catch (_) {}
     // Still ensure AUTH_SECRET is set
     ensureAuthSecret(envFile);
+    // A file from before the store had per-install credentials: give it a
+    // random pair rather than letting ensureMissingEnvKeys copy the
+    // template's well-known defaults in. (Values it already has are kept.)
+    ensureStorageCredentials(envFile, { fresh: false });
     // Add any new keys from the template that are missing
     ensureMissingEnvKeys(envFile);
     // A brand whose default chat model changed after this file was written
@@ -121,7 +138,7 @@ function ensureEnvFile() {
     const existing = fs.readFileSync(envFile, 'utf8');
     const updated = python.applyBrandChatModel(existing, python.packageBrand());
     if (updated !== existing) {
-      fs.writeFileSync(envFile, updated);
+      writeEnvFile(envFile, updated);
       _log('[SETUP] .env: brand default chat model applied');
     }
     return;
@@ -130,13 +147,13 @@ function ensureEnvFile() {
   // Copy from template
   const template = paths.envTemplatePath();
   if (fs.existsSync(template)) {
-    fs.copyFileSync(template, envFile);
+    writeEnvFile(envFile, fs.readFileSync(template, 'utf8'));
     _log('[SETUP] Created .env from template');
     // A packaged brand (build:mac:<brand>) overrides the template's
     // LATENTLAB_APP so the file a user opens says what the app is.
     const brand = python.packageBrand();
     if (brand) {
-      fs.writeFileSync(
+      writeEnvFile(
         envFile,
         python.applyBrandChatModel(
           python.applyBrandToEnvContent(fs.readFileSync(envFile, 'utf8'), brand),
@@ -149,10 +166,30 @@ function ensureEnvFile() {
     // Generate minimal .env
     _log('[SETUP] No template found, generating minimal .env');
     const content = generateMinimalEnv();
-    fs.writeFileSync(envFile, content);
+    writeEnvFile(envFile, content);
   }
 
   ensureAuthSecret(envFile);
+  // The template ships MinIO's well-known defaults; a new install gets its
+  // own random pair (the store is started with it, native/object-store-manager.js).
+  ensureStorageCredentials(envFile, { fresh: true });
+}
+
+/**
+ * Give `.env` object-store credentials of its own. A fresh file (just
+ * copied from the template) always gets a random pair; an existing file
+ * gets one only when it sets none, so an install that configured the store
+ * by hand keeps working. The well-known defaults in an existing file are
+ * kept and warned about when the services start (store-credentials.js).
+ */
+function ensureStorageCredentials(envFile, { fresh }) {
+  const content = fs.readFileSync(envFile, 'utf8');
+  const missing = !storeCredentials.hasStorageCredentials(content);
+  const templateDefaults = fresh && storeCredentials.hasDefaultStorageCredentials(content);
+  if (!missing && !templateDefaults) return;
+  const pair = storeCredentials.generateStorageCredentials();
+  writeEnvFile(envFile, storeCredentials.applyStorageCredentials(content, pair));
+  _log(`[SETUP] Generated object-store credentials (${missing ? 'none were set' : 'replaced the template defaults'})`);
 }
 
 /** Ensure AUTH_SECRET has a real value (not a placeholder). */
@@ -168,7 +205,7 @@ function ensureAuthSecret(envFile) {
     } else {
       content += `\nAUTH_SECRET=${secret}\n`;
     }
-    fs.writeFileSync(envFile, content);
+    writeEnvFile(envFile, content);
     _log('[SETUP] Generated AUTH_SECRET');
   }
 }
@@ -215,24 +252,9 @@ function ensureMissingEnvKeys(envFile) {
   }
 }
 
-/** Read .env file into a key-value object. */
+/** Read .env file into a key-value object ($HOME / ~ expanded; native/env-file.js). */
 function readEnvFile() {
-  const envFile = paths.envFilePath();
-  const vars = {};
-  if (!fs.existsSync(envFile)) return vars;
-  const lines = fs.readFileSync(envFile, 'utf8').split('\n');
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
-    if (eq === -1) continue;
-    let val = trimmed.slice(eq + 1).trim().replace(/^['"]|['"]$/g, '');
-    // Expand $HOME and ~ references in env values
-    val = val.replace(/\$HOME/g, process.env.HOME || '');
-    if (val.startsWith('~/')) val = (process.env.HOME || '') + val.slice(1);
-    vars[trimmed.slice(0, eq).trim()] = val;
-  }
-  return vars;
+  return envFile_.readEnvFile(paths.envFilePath());
 }
 
 function generateMinimalEnv() {
@@ -241,6 +263,7 @@ function generateMinimalEnv() {
   // the dynamically resolved ports from the port registry.
   const portRegistry = require('./port-registry');
   const secret = crypto.randomBytes(32).toString('hex');
+  const store = storeCredentials.generateStorageCredentials();
   return `# Latent Lab Electron (Native macOS) — Auto-generated
 # Uses the SAME code paths as Docker deployments.
 # Note: Ports listed here are preferred defaults. If a port is busy at
@@ -258,8 +281,8 @@ DB_NAME=${postgres.PG_DB}
 OBJECT_STORAGE_TYPE=minio
 STORAGE_NAME=${objectStore.BUCKET_NAME}
 STORAGE_HOST=localhost:${portRegistry.DEFAULTS.objectStore}
-STORAGE_USER=${objectStore.STORAGE_USER}
-STORAGE_PASSWORD=${objectStore.STORAGE_PASSWORD}
+STORAGE_USER=${store.user}
+STORAGE_PASSWORD=${store.password}
 
 # Authentication
 AUTH_SECRET=${secret}
@@ -410,5 +433,6 @@ module.exports = {
   isSetupComplete,
   checkPrerequisites,
   ensureEnvFile,
+  readEnvFile,
   runSetup,
 };

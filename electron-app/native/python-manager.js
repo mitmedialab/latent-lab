@@ -13,6 +13,7 @@ const fs = require('fs');
 const paths = require('./paths');
 const { spawnService, stopProcess, runWithTimeout, findPython, waitForHttp, waitForPort, waitForProcessOutput, isPortListening, withPathedEnv, checkPortAvailable, killProcessesOnPort } = require('./process-utils');
 const portRegistry = require('./port-registry');
+const storeCredentials = require('./store-credentials');
 
 /** Target Python version installed by uv. */
 const MANAGED_PYTHON_VERSION = '3.12';
@@ -482,8 +483,11 @@ function buildServiceEnv() {
   // Storage
   if (!env.OBJECT_STORAGE_TYPE) env.OBJECT_STORAGE_TYPE = 'minio';
   env.STORAGE_HOST = `localhost:${storePort}`;  // Always override
-  if (!env.STORAGE_USER) env.STORAGE_USER = objectStore.STORAGE_USER;
-  if (!env.STORAGE_PASSWORD) env.STORAGE_PASSWORD = objectStore.STORAGE_PASSWORD;
+  // The pair the store was started with (.env; the historical defaults
+  // only when .env sets neither — logged once). See store-credentials.js.
+  const storeCreds = storeCredentials.storageCredentialsFromEnv(env, { log: _log });
+  env.STORAGE_USER = storeCreds.user;
+  env.STORAGE_PASSWORD = storeCreds.password;
   if (!env.STORAGE_NAME) env.STORAGE_NAME = objectStore.BUCKET_NAME;
   // The servers create the bucket themselves; give a store that is still
   // starting up to a minute before giving up.
@@ -607,7 +611,11 @@ async function startProcessingServer() {
   const env = buildServiceEnv();
   const wsPort = portRegistry.get('processingServerWs');
   const httpPort = portRegistry.get('processingServerHttp');
-  env.WEBSOCKET_SERVER_HOST = '0.0.0.0';
+  // Loopback only: the desktop app's own window and app server are the only
+  // clients, so neither the WebSocket nor the HTTP side listens on the LAN.
+  // (The Docker stacks keep 0.0.0.0 — there the container boundary does it.)
+  env.WEBSOCKET_SERVER_HOST = '127.0.0.1';
+  env.PROCESSING_SERVER_HTTP_HOST = '127.0.0.1';
   env.WEBSOCKET_SERVER_PORT = String(wsPort);
   env.HTTP_PORT = String(httpPort);
 

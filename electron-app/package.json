@@ -2,6 +2,7 @@
   "name": "latentlab-desktop",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Latent Lab desktop app — runs all services natively on macOS without Docker",
   "author": "Latent Lab",
   "main": "main.js",
@@ -22,6 +23,7 @@
   "build": {
     "appId": "com.latentlab.app",
     "productName": "Latent Lab",
+    "copyright": "Copyright (c) 2023-2026 Viral Communications",
     "asar": false,
     "files": [
       "main.js",
@@ -56,8 +58,8 @@
           "!processing_server/.DS_Store",
           "sql/**",
           "shared/**",
-        "LICENSE",
-        "NOTICE",
+          "LICENSE",
+          "NOTICE",
           "!shared/.venv/**",
           "!shared/__pycache__/**",
           "!shared/**/*.pyc",
@@ -68,24 +70,32 @@
       {
         "from": "bin/",
         "to": "bin",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       },
       {
         "from": "../client-standalone/",
         "to": "latentlab/client-standalone",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "extraResources": [
       {
         "from": "../client-standalone/node_modules/",
         "to": "app/latentlab/client-standalone/node_modules",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "afterPack": "scripts/ensure-signed.js",
     "mac": {
-      "target": ["dmg"],
+      "target": [
+        "dmg"
+      ],
       "category": "public.app-category.productivity",
       "icon": "build/icons/icon.icns",
       "hardenedRuntime": true,

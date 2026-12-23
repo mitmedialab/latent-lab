@@ -71,7 +71,7 @@ def client(client_mod, tmp_path):
     # Steer the credentials store at a tmp file so we don't touch the
     # user's real ~/.config.
     store = client_mod.CredentialsStore(path=tmp_path / "creds.json")
-    return client_mod.LatentLabClient(api_url="http://test", store=store)
+    return client_mod.LatentLabClient(api_url="https://test", store=store)
 
 
 # ---------------------------------------------------------------------------
