@@ -26,7 +26,7 @@ import html
 import json
 import os
 import secrets
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import jwt
 import requests
@@ -75,14 +75,23 @@ def _auth_secret() -> str:
 def _client_origin() -> str:
     """Origin allowed to receive the postMessage (the Next.js client).
 
-    Derived from PUBLIC_BASE_URL with any trailing ``/api`` stripped,
-    so it matches `window.location.origin` of the page that opened the
-    popup. Falls back to '*'-free empty string handling at the call site.
+    Derived from PUBLIC_BASE_URL (falling back to NEXTAUTH_URL, which is
+    the client's public URL by definition) with any trailing ``/api``
+    stripped and reduced to scheme://host[:port], so it matches
+    `window.location.origin` of the page that opened the popup. Empty when
+    neither variable is set — the caller then refuses to relay the token
+    rather than broadcast it to any opener (``postMessage(..., "*")``).
     """
-    base = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
-    if base.endswith("/api"):
-        base = base[:-4]
-    return base
+    for var in ("PUBLIC_BASE_URL", "NEXTAUTH_URL"):
+        base = os.environ.get(var, "").strip().rstrip("/")
+        if base.endswith("/api"):
+            base = base[:-4]
+        if not base:
+            continue
+        parsed = urlparse(base)
+        if parsed.scheme and parsed.netloc:
+            return f"{parsed.scheme}://{parsed.netloc}"
+    return ""
 
 
 @router.get("/start")
@@ -127,9 +136,23 @@ def gdrive_start(request: Request):
 
 
 def _post_message_page(message: dict) -> HTMLResponse:
-    """Tiny page that hands `message` to the opener and closes itself."""
+    """Tiny page that hands `message` to the opener and closes itself.
+
+    The message may carry a Drive refresh token, so it is posted to the
+    client's origin only — never to ``"*"``. Without a configured origin
+    the flow cannot complete safely, and says so."""
     origin = _client_origin()
-    target = json.dumps(origin) if origin else json.dumps("*")
+    if not origin:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Google Drive sign-in cannot complete: PUBLIC_BASE_URL is not "
+                "set on the app server, so the client origin allowed to "
+                "receive the Drive token is unknown. Set PUBLIC_BASE_URL to "
+                "the public URL of this deployment and retry."
+            ),
+        )
+    target = json.dumps(origin)
     payload = json.dumps(message)
     body = f"""<!doctype html><html><head><meta charset="utf-8">
 <title>Google Drive</title></head><body>
@@ -163,11 +186,15 @@ def gdrive_callback(request: Request):
         )
 
     try:
-        jwt.decode(
+        claims = jwt.decode(
             state, _auth_secret(), algorithms=["HS256"],
             options={"require": ["exp", "sub"]},
         )
     except jwt.InvalidTokenError:
+        claims = None
+    # Any other HS256 token signed with AUTH_SECRET (a session JWT, a WS
+    # control token) must not pass as a Drive-flow state.
+    if not claims or claims.get("purpose") != "gdrive_oauth":
         return _post_message_page(
             {"type": "gdrive-oauth", "ok": False, "error": "invalid state"}
         )

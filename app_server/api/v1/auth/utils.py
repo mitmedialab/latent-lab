@@ -150,3 +150,53 @@ def resolve_authenticated_user(
             detail="User not found for valid token",
         )
     return user, "nextauth_jwt"
+
+
+# ---------------------------------------------------------------------------
+# Internal-caller gate for the user-directory routes (NextAuth adapter).
+# ---------------------------------------------------------------------------
+
+from fastapi import Depends  # noqa: E402
+
+from shared.auth.internal_token import (  # noqa: E402
+    HEADER_NAME as INTERNAL_HEADER_NAME,
+    verify_internal_token,
+)
+from shared.auth.roles import is_admin  # noqa: E402
+from shared.database import get_database  # noqa: E402
+
+
+def require_internal_caller(
+    request: Request,
+    session: Session = Depends(get_database),
+) -> None:
+    """Route dependency for routes that exist for THIS deployment's own
+    Next.js server (the NextAuth adapter's user lookups, the OAuth callback,
+    the verification-token request), not for browsers or API clients.
+
+    Accepts either a valid ``X-Latentlab-Internal`` header — the HMAC the
+    adapter derives from the shared ``AUTH_SECRET``
+    (``shared.auth.internal_token``) — or an authenticated admin, so an
+    operator can still exercise the routes by hand. Anything else is 401
+    (no credentials / bad token) or 403 (signed in, not an admin).
+    """
+    presented = request.headers.get(INTERNAL_HEADER_NAME)
+    if presented is not None:
+        if verify_internal_token(presented):
+            return
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid internal service token",
+        )
+    try:
+        user, _method = resolve_authenticated_user(request, session)
+    except HTTPException:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Internal service token or admin session required",
+        )
+    if not is_admin(user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin role required for this endpoint.",
+        )

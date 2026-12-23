@@ -71,6 +71,9 @@ async function getGeneratedIdea(
 ) {
     fetch(BASE_URL + '/dataset/' + selectedDataset.id + '/generate', {
         method: 'POST',
+        // The route is gated on dataset read access: send the session
+        // cookie cross-origin too (dev stack, desktop app).
+        credentials: 'include',
         headers: {
             'Content-Type': 'application/json',
         },

@@ -22,6 +22,7 @@ from shared.app_registry import (
     get_active_app,
     get_active_surface,
 )
+from shared.auth.registration import registration_enabled
 from shared.email_tasks.sender import email_configured
 
 router = APIRouter(prefix="/app", tags=["app"])
@@ -52,4 +53,7 @@ def get_active_app_meta() -> dict:
         # Whether this deployment can send mail (SendGrid or SMTP), so the
         # Mirror upload screen only promises "we'll email you" when it can.
         "email_notifications": email_configured(),
+        # Whether visitors may create their own accounts
+        # (LATENTLAB_ALLOW_REGISTRATION; false → /v1/auth/register is 403).
+        "allow_registration": registration_enabled(),
     }

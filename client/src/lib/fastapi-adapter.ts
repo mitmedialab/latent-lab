@@ -4,6 +4,7 @@
  * This adapter connects NextAuth.js to the FastAPI backend auth endpoints.
  * It maps NextAuth's operations to the existing FastAPI API calls.
  */
+import { createHmac } from 'crypto';
 import { BASE_URL } from '@/constants';
 import type { Adapter } from 'next-auth/adapters';
 import type {
@@ -44,18 +45,53 @@ function log(level: number, ...args: any[]) {
     }
 }
 
+/**
+ * Service-to-service header for the app server's internal-only auth routes
+ * (`/users/{id}`, `/users/by-email/{email}`, `/oauth/callback`,
+ * `/verification/request`). The value is the HMAC-SHA256 of a fixed purpose
+ * string under the shared AUTH_SECRET — the same derivation as
+ * `shared/auth/internal_token.py`, which the app server verifies with
+ * `verify_internal_token`. This module runs on the Next.js server only
+ * (`lib/auth.ts` → the NextAuth route handler), so `process.env.AUTH_SECRET`
+ * is available and never reaches a browser bundle. Without the secret
+ * nothing is sent: the app server then treats the call like any
+ * unauthenticated client (401) rather than trusting a guessable value.
+ */
+const INTERNAL_HEADER_NAME = 'X-Latentlab-Internal';
+const INTERNAL_TOKEN_PURPOSE = 'latentlab-internal-v1';
+
+function internalServiceHeaders(): Record<string, string> {
+    const secret = (process.env.AUTH_SECRET || '').trim();
+    if (!secret || typeof createHmac !== 'function') return {};
+    try {
+        const token = createHmac('sha256', secret)
+            .update(INTERNAL_TOKEN_PURPOSE)
+            .digest('hex');
+        return { [INTERNAL_HEADER_NAME]: token };
+    } catch (error) {
+        log(LOGLEVEL.WARN, 'Could not derive the internal service token:', error);
+        return {};
+    }
+}
+
 // Helper function to make API calls with improved error handling
-async function fetchAPI(endpoint: string, options = {}) {
+async function fetchAPI(endpoint: string, options: RequestInit = {}) {
     const url = `${BASE_URL}/v1/auth${endpoint}`;
-    const defaultOptions = {
+    const { headers: extraHeaders, ...rest } = options;
+    const requestOptions: RequestInit = {
         credentials: 'include' as RequestCredentials,
+        ...rest,
+        // Headers merge (a caller's headers add to the defaults instead of
+        // replacing them), with the internal service token on every call.
         headers: {
             'Content-Type': 'application/json',
+            ...internalServiceHeaders(),
+            ...((extraHeaders as Record<string, string> | undefined) ?? {}),
         },
     };
 
     try {
-        const response = await fetch(url, { ...defaultOptions, ...options });
+        const response = await fetch(url, requestOptions);
 
         if (!response.ok) {
             const errorText = await response.text();

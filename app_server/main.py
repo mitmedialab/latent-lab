@@ -23,7 +23,8 @@ import websockets
 
 import unicodedata
 import re
-from notion_client import Client
+import hashlib
+import hmac
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import pandas as pd
 import requests
@@ -108,6 +109,7 @@ from shared.engine_routing import (
     normalize_engine,
 )
 from shared.auth.roles import can_set_dataset_visibility, effective_public, is_admin, require_admin
+from shared.auth.internal_token import HEADER_NAME as INTERNAL_HEADER_NAME, internal_token
 from shared.image_client import (
     get_image_response,
     is_image_generation_available,
@@ -359,7 +361,8 @@ def health_check(session: Session = Depends(get_database)):
         session.execute(text("SELECT 1"))
         return {"status": "ok", "db": "ok"}
     except Exception as e:
-        return JSONResponse(status_code=503, content={"status": "error", "db": str(e)})
+        logger.error(f"/health: database check failed: {e}")
+        return JSONResponse(status_code=503, content={"status": "error", "db": "unavailable"})
 
 # # DO NOT DELETE THIS
 # Browser origins allowed to call the API with credentials. The local and
@@ -514,6 +517,190 @@ def require_signed_in(current_user):
     if not current_user:
         raise HTTPException(status_code=401, detail="Authentication required")
     return current_user
+
+
+def require_admin_user(current_user):
+    """401 for anonymous, 403 for a signed-in non-admin."""
+    require_signed_in(current_user)
+    if not is_admin(current_user):
+        raise HTTPException(
+            status_code=403, detail="Admin role required for this endpoint."
+        )
+    return current_user
+
+
+# Dataset-row columns only the owner (or an admin) may read: they identify
+# the person behind a map, which a visitor to a PUBLIC dataset has no
+# business learning. ``email`` is the deprecated pre-owner_id copy.
+_OWNER_ONLY_DATASET_KEYS = ("owner_email", "email")
+
+
+def _dataset_public_dict(dataset, current_user) -> dict:
+    """``public_mapping_to_dict`` of a dataset row with the owner-only
+    columns nulled for anyone who is not its owner or an admin."""
+    body = public_mapping_to_dict(dataset.__dict__)
+    owner = current_user is not None and (
+        str(current_user.id) == str(dataset.owner_id) or is_admin(current_user)
+    )
+    if not owner:
+        for key in _OWNER_ONLY_DATASET_KEYS:
+            if key in body:
+                body[key] = None
+    return body
+
+
+def _internal_headers() -> dict:
+    """Header proving a processing-server control call comes from this
+    deployment's app server (``shared.auth.internal_token``); empty when
+    AUTH_SECRET is unset, so an unconfigured dev stack keeps working."""
+    token = internal_token()
+    return {INTERNAL_HEADER_NAME: token} if token else {}
+
+
+# A dataset slug: lowercase letters, digits and hyphens, 3–101 characters,
+# starting with a letter or digit. It is a URL path segment and the prefix
+# every stored object of the dataset is keyed by, so it is validated on the
+# doors that accept one from the client (sheet, folder, Mirror) and must be
+# free — the unique index (migration b7c8d9e0f1a2) backs the check.
+SLUG_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{2,100}$")
+
+
+def _validate_new_slug(session: Session, slug) -> str:
+    """422 for a malformed slug, 409 for one a dataset already carries.
+    Runs BEFORE any storage write so a refused upload leaves no blobs
+    behind."""
+    if not isinstance(slug, str) or not SLUG_PATTERN.match(slug):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "slug must be 3-101 characters of lowercase letters, digits "
+                "and hyphens, starting with a letter or digit"
+            ),
+        )
+    if DatasetTable().get_record_by_slug(session, slug) is not None:
+        raise HTTPException(status_code=409, detail="slug already exists")
+    return slug
+
+
+# ── Thumbnail / atlas access ──
+#
+# The map hands deck.gl the atlas URL as a bare string; deck.gl fetches it
+# with no credentials, so on a cross-origin stack (dev, the desktop app)
+# the request carries no session cookie. A PRIVATE dataset's tiles are
+# therefore reachable through a short-lived capability the gated
+# ``GET /dataset/{slug}/atlas`` route puts on each URL (``?sig=``), an
+# HMAC under AUTH_SECRET of the dataset id and an expiry; a session or API
+# key works as well. Public datasets need neither.
+THUMBNAIL_TOKEN_TTL_SECONDS = 24 * 60 * 60
+
+
+def _thumbnail_access_token(dataset_id: int, expires_at: Optional[int] = None) -> Optional[str]:
+    secret = (os.environ.get("AUTH_SECRET") or "").strip().encode("utf-8")
+    if not secret:
+        return None
+    exp = int(expires_at if expires_at is not None else time.time() + THUMBNAIL_TOKEN_TTL_SECONDS)
+    mac = hmac.new(secret, f"thumbnails:{int(dataset_id)}:{exp}".encode("utf-8"), hashlib.sha256)
+    return f"{exp}.{mac.hexdigest()[:40]}"
+
+
+def _thumbnail_token_valid(dataset_id: int, token: Optional[str]) -> bool:
+    if not token:
+        return False
+    # The map's useAtlas appends its cache-buster with a second "?", so the
+    # query value may read "<token>?v=3&t=…" — the token is what precedes it.
+    token = token.split("?", 1)[0].strip()
+    exp_text, _, _mac = token.partition(".")
+    if not exp_text.isdigit() or int(exp_text) < time.time():
+        return False
+    expected = _thumbnail_access_token(dataset_id, int(exp_text))
+    return expected is not None and hmac.compare_digest(expected, token)
+
+
+def _require_thumbnail_access(dataset, current_user, request: Request) -> None:
+    """Read access as ``require_dataset_read_access`` grants it, or a valid
+    ``?sig=`` capability for this dataset."""
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    if dataset.public:
+        return
+    if current_user is not None and (
+        str(current_user.id) == str(dataset.owner_id) or is_admin(current_user)
+    ):
+        return
+    if _thumbnail_token_valid(dataset.id, request.query_params.get("sig")):
+        return
+    if not current_user:
+        raise HTTPException(status_code=401, detail="Unauthorized access to private dataset")
+    raise HTTPException(status_code=403, detail="Unauthorized access to private dataset")
+
+
+def _signed_thumbnail_url(dataset, url: str) -> str:
+    """``url`` with the capability appended for a private dataset; public
+    datasets keep their plain URL."""
+    if dataset.public:
+        return url
+    token = _thumbnail_access_token(dataset.id)
+    return f"{url}?sig={token}" if token else url
+
+
+# ── Local-file serving ──
+#
+# Only a dataset whose items ARE files on this server's disk may have a
+# ``file://`` link served: the legacy live-folder watcher and the v2 file
+# sources (folder, git, gdrive — ``shared.live_sources.FILE_SOURCE_TYPES``),
+# and then only a file inside that dataset's own tree. A ``file://`` value
+# in a CSV cell or a push payload is data, never a path to open.
+
+
+def _container_path(path: str) -> str:
+    """Links store HOST paths; in Docker the folder is readable at the
+    /app/datasets mount instead, so translate the prefix (same convention
+    as the processing server's path conversion)."""
+    host_datasets = os.getenv("DATASETS_PATH", "")
+    if host_datasets and os.path.exists("/app/datasets") and path.startswith(host_datasets):
+        return path.replace(host_datasets, "/app/datasets", 1)
+    return path
+
+
+def _dataset_local_tree(dataset) -> Optional[str]:
+    """Realpath of the on-disk tree a dataset's ``file://`` links may point
+    into, or None when the dataset is not a local file source."""
+    import serving_v2
+    from shared.live_sources import FILE_SOURCE_TYPES, working_tree_path
+
+    source_type = (getattr(dataset, "source_type", None) or "").strip()
+    if serving_v2.is_v2_dataset(dataset):
+        if source_type not in FILE_SOURCE_TYPES:
+            return None
+    elif dataset.data_type != "live_folder":
+        return None
+    root = dataset.folder_path
+    if not root and source_type == "folder":
+        root = dataset.source_url
+    if not root and source_type in ("git", "gdrive"):
+        root = working_tree_path(dataset.id)
+    if not root:
+        return None
+    return os.path.realpath(_container_path(str(root)))
+
+
+def _topic_dataset_id(session: Session, topic_id: int) -> Optional[int]:
+    """The dataset a legacy topic row or a v2 topic node (wire id) belongs
+    to, or None when there is no such topic."""
+    import serving_v2
+
+    if serving_v2.is_v2_wire_id(topic_id):
+        from shared.database.v2.models import TopicNode, TopicSet
+
+        row = (
+            session.query(TopicSet.dataset_id)
+            .join(TopicNode, TopicNode.topic_set_id == TopicSet.id)
+            .filter(TopicNode.id == serving_v2.from_wire_id(topic_id))
+            .first()
+        )
+        return row[0] if row else None
+    row = session.query(Topic.dataset_id).filter(Topic.id == topic_id).first()
+    return row[0] if row else None
 
 
 @app.post(
@@ -726,7 +913,7 @@ def get_all_datasets(
             )
         if not visible:
             continue
-        d = public_mapping_to_dict(dataset.__dict__)
+        d = _dataset_public_dict(dataset, current_user)
         d["num_objects"] = (
             v2_counts.get(dataset.id, 0)
             if dataset.id in v2_ids
@@ -754,9 +941,8 @@ def get_dataset(
 ):
     dataset_table = DatasetTable()
     dataset = dataset_table.get_record_by_id(session, id)
-    if dataset is None:
-        raise HTTPException(status_code=404, detail="Dataset not found")
-    body = public_mapping_to_dict(dataset.__dict__)
+    require_dataset_read_access(dataset, current_user)
+    body = _dataset_public_dict(dataset, current_user)
     # v2 datasets keep their rows in the v2 item table; the list endpoint
     # counts them (phase A) and the single-row GET agents poll must agree.
     import serving_v2
@@ -778,14 +964,15 @@ def get_dataset_progress(
     session: Session = Depends(get_database),
 ):
     """Get processing progress for a dataset from the processing server"""
+    dataset = DatasetTable().get_record_by_id(session, id)
+    require_dataset_read_access(dataset, current_user)
     # v2 datasets are built by the job queue, which the legacy processor's
     # progress map never sees: answer from the job table instead (step /
     # total_steps / progress / message, the same document the tile renders).
     try:
         import serving_v2
 
-        dataset = DatasetTable().get_record_by_id(session, id)
-        if dataset is not None and serving_v2.is_v2_dataset(dataset):
+        if serving_v2.is_v2_dataset(dataset):
             return serving_v2.get_progress(session, dataset)
     except Exception as e:
         logger.error(f"Error computing v2 progress for dataset {id}: {e}")
@@ -866,6 +1053,7 @@ def delete_dataset(
             stop_resp = requests.post(
                 f"{processing_server_url}/stop-watching/{id}",
                 timeout=5,
+                headers=_internal_headers(),
             )
             logger.info(f"Stop-watching response for dataset {id}: {stop_resp.json()}")
         except Exception as stop_err:
@@ -1074,7 +1262,7 @@ def delete_dataset(
             session.rollback()
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to delete dataset: {str(e)}",
+            detail="Failed to delete dataset",
         )
 
 
@@ -1088,7 +1276,7 @@ def get_dataset_by_slug(
     dataset_table = DatasetTable()
     dataset = dataset_table.get_record_by_slug(session, slug)
     require_dataset_read_access(dataset, current_user)
-    return public_mapping_to_dict(dataset.__dict__)
+    return _dataset_public_dict(dataset, current_user)
 
 
 # FastAPI endpoint retrieves reduced data points for a dataset
@@ -1448,7 +1636,7 @@ def get_dataset_convergence(
     except Exception as e:
         logger.error(f"[convergence] Error for datasets {id}/{addl}: {e}")
         raise HTTPException(
-            status_code=500, detail=f"Convergence computation failed: {str(e)}"
+            status_code=500, detail="Convergence computation failed"
         )
 
 
@@ -1653,7 +1841,7 @@ def _append_items_v2(session: Session, dataset, incoming: list) -> dict:
     except Exception as e:
         session.rollback()
         logger.error(f"append[v2] dataset {dataset.id}: {e}")
-        raise HTTPException(status_code=500, detail=f"Failed to append items: {e}")
+        raise HTTPException(status_code=500, detail="Failed to append items")
 
     logger.info(
         f"append[v2] dataset {dataset.id}: {len(result.created)} created, "
@@ -2989,6 +3177,7 @@ def get_dataset_topics(
 ):
     dataset_table = DatasetTable()
     dataset = dataset_table.get_record_by_id(session, id)
+    require_dataset_read_access(dataset, current_user)
 
     import serving_v2
 
@@ -3617,7 +3806,7 @@ def manually_generate_thumbnails(
 
         except Exception as e:
             logger.error(f"Error loading dataset data: {e}")
-            raise HTTPException(status_code=500, detail=f"Error loading dataset data: {str(e)}")
+            raise HTTPException(status_code=500, detail="Error loading dataset data")
 
         # Import thumbnail generation function
         from processing_server.utils.thumbnail import generate_thumbnails_for_dataset
@@ -3644,7 +3833,7 @@ def manually_generate_thumbnails(
             logger.error(f"Error during thumbnail generation: {e}")
             import traceback
             logger.error(f"Traceback: {traceback.format_exc()}")
-            raise HTTPException(status_code=500, detail=f"Thumbnail generation failed: {str(e)}")
+            raise HTTPException(status_code=500, detail="Thumbnail generation failed")
 
     except HTTPException:
         raise
@@ -3652,7 +3841,7 @@ def manually_generate_thumbnails(
         logger.error(f"Error in manual thumbnail generation for {dataset_slug}: {e}")
         import traceback
         logger.error(f"Traceback: {traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail=f"Internal server error: {str(e)}")
+        raise HTTPException(status_code=500, detail="Internal server error")
 
 
 class summarizeBody(BaseModel):
@@ -3741,7 +3930,7 @@ def summarize_data(
         logger.error(f"[summarize] Error for dataset {id}: {e}")
         import traceback
         logger.error(f"[summarize] Traceback: {traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail=f"Summarization failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Summarization failed")
 
 def get_word_embeddings(word):
     embeddings = get_embedding_response(
@@ -3878,7 +4067,7 @@ def get_reducer(reducer_id: int):
         traceback.print_exc()
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to load reducer: {str(e)}"
+            detail="Failed to load reducer"
         )
     return reducer
 
@@ -3998,7 +4187,7 @@ def get_search_result(
         raise
     except Exception as e:
         logger.error(f"[search] Error for dataset {id}, query='{query}': {e}")
-        raise HTTPException(status_code=500, detail=f"Search failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Search failed")
 
 
 @app.get("/dataset/{id}/keyword-search")
@@ -4014,6 +4203,7 @@ def get_keyword_search_result(
             return {"matching_ids": []}
 
         dataset = DatasetTable().get_record_by_id(session, id)
+        require_dataset_read_access(dataset, current_user)
 
         import serving_v2
 
@@ -4031,7 +4221,7 @@ def get_keyword_search_result(
         raise
     except Exception as e:
         logger.error(f"[keyword-search] Error for dataset {id}, query='{query}': {e}")
-        raise HTTPException(status_code=500, detail=f"Keyword search failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Keyword search failed")
 
 
 class GenerateBody(BaseModel):
@@ -4067,6 +4257,9 @@ def generate_data(
     current_user = Depends(get_current_user),
     session: Session = Depends(get_database)
 ):
+    # The idea is placed on this dataset's map, so the caller must be able
+    # to see it (anonymous viewers of a public map included).
+    require_dataset_read_access(DatasetTable().get_record_by_id(session, id), current_user)
     prompt = (
         body.prompt + '\nRespond in JSON format, e.g. {"title": "", "description": ""}'
     )
@@ -4132,7 +4325,7 @@ def generate_data(
         traceback.print_exc()
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to generate idea: {str(e)}"
+            detail="Failed to generate idea"
         )
 
     import serving_v2
@@ -4427,7 +4620,7 @@ def _upload_sheet_v2(
         f"{len(result.jobs)} jobs enqueued (workers must be running: "
         f"LATENTLAB_JOB_WORKERS > 0)"
     )
-    return True
+    return {"status": "success", "slug": dataset.slug, "dataset_id": dataset.id, "engine": "v2"}
 
 
 # Upload data from a Google Sheets document into a database
@@ -4452,6 +4645,12 @@ def upload_sheet(
 
     if not current_user:
         raise HTTPException(status_code=401, detail="Authentication required to upload datasets")
+
+    # The slug names the storage prefix and the URL: shape-check it and
+    # refuse one that is taken BEFORE any conversion or storage write. The
+    # Algorithmic Mirror door reaches this as a plain function call with its
+    # client-generated slug, so it is covered too.
+    _validate_new_slug(session, body.slug)
 
     logger.info(f"Processing CSV upload for dataset: {body.name}")
 
@@ -4561,7 +4760,9 @@ def upload_sheet(
 
         # Create dataset record with the current user's ID (settings seed
         # decided above, before the conversion + upload work).
-        DatasetTable().create_record(
+        from sqlalchemy.exc import IntegrityError
+
+        ds = DatasetTable().create_record(
             session,
             name=body.name,
             slug=body.slug,
@@ -4573,10 +4774,19 @@ def upload_sheet(
             notes=notes,
             settings=settings_seed,
         )
-        session.commit()
+        try:
+            session.flush()
+            dataset_id = ds.id
+            session.commit()
+        except IntegrityError:
+            # Two uploads raced for the same slug: the unique index decided.
+            session.rollback()
+            raise HTTPException(status_code=409, detail="slug already exists")
 
         logger.info(f"Successfully created dataset: {body.name}")
-        return True
+        # The slug is the client's own (validated above); the id lets a
+        # caller poll GET /dataset/{id} without a second lookup.
+        return {"status": "success", "slug": body.slug, "dataset_id": dataset_id, "engine": "legacy"}
 
     except HTTPException:
         raise
@@ -4585,7 +4795,7 @@ def upload_sheet(
         logger.error(f"Error processing CSV upload: {str(e)}")
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to process CSV upload: {str(e)}"
+            detail="Failed to process CSV upload"
         )
 
 @app.post("/infer_columns")
@@ -4599,7 +4809,8 @@ async def infer_columns_endpoint(
         column_mappings = infer_columns(columns, rows)
         return {"column_mappings": column_mappings}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to infer columns: {str(e)}")
+        logger.error(f"infer_columns failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to infer columns")
 
 def infer_columns(column_names, csv_rows):
     from shared.ai_client.settings import get_chat_provider
@@ -4741,6 +4952,9 @@ async def upload_folder(
     if not current_user:
         raise HTTPException(status_code=401, detail="Authentication required to upload datasets")
 
+    # Shape-check the slug and refuse a taken one before any file is stored.
+    _validate_new_slug(session, slug)
+
     # Check if OCR parsing is enabled for expanded file type support
     ocr_parsing_enabled = os.environ.get("OCR_PARSING", "false").lower() == "true"
     
@@ -4755,12 +4969,24 @@ async def upload_folder(
         # Default: only PDF and TXT
         allowed_extensions = {".pdf", ".txt"}
 
+    max_bytes = _max_upload_bytes()
     for file in files:
-        ext = os.path.splitext(file.filename)[1].lower()
+        ext = os.path.splitext(file.filename or "")[1].lower()
         if ext not in allowed_extensions:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"File type {ext} not allowed. Allowed types: {', '.join(sorted(allowed_extensions))}"
+            )
+        # Each file is read whole into memory before it is stored, so the
+        # cap is per file (LATENTLAB_MAX_UPLOAD_BYTES, default 200 MB).
+        size = _upload_file_size(file)
+        if size is not None and size > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=(
+                    f"File {os.path.basename(file.filename or '')!r} is {size} bytes; "
+                    f"this deployment accepts at most {max_bytes} bytes per file."
+                ),
             )
 
     try:
@@ -4823,8 +5049,48 @@ async def upload_folder(
         traceback.print_exc()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to process upload: {str(e)}"
+            detail="Failed to process upload"
         )
+
+
+DEFAULT_MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+
+
+def _max_upload_bytes() -> int:
+    """Largest single file ``POST /upload/folder`` accepts
+    (``LATENTLAB_MAX_UPLOAD_BYTES``, default 200 MB)."""
+    raw = (os.environ.get("LATENTLAB_MAX_UPLOAD_BYTES") or "").strip()
+    try:
+        value = int(raw) if raw else DEFAULT_MAX_UPLOAD_BYTES
+    except ValueError:
+        logger.warning(f"LATENTLAB_MAX_UPLOAD_BYTES={raw!r} is not an integer; using the default")
+        value = DEFAULT_MAX_UPLOAD_BYTES
+    return value if value > 0 else DEFAULT_MAX_UPLOAD_BYTES
+
+
+def _upload_file_size(file: UploadFile) -> Optional[int]:
+    """Bytes in an uploaded file: Starlette's ``size`` when it set one, else
+    measured on the spooled file without consuming it."""
+    size = getattr(file, "size", None)
+    if isinstance(size, int):
+        return size
+    try:
+        handle = file.file
+        pos = handle.tell()
+        handle.seek(0, os.SEEK_END)
+        end = handle.tell()
+        handle.seek(pos)
+        return end
+    except Exception:
+        return None
+
+
+def _stored_file_name(filename: Optional[str]) -> str:
+    """The object-key leaf for an uploaded file: its base name only, so a
+    client-supplied ``../`` or directory can never shape the storage key."""
+    leaf = os.path.basename((filename or "").replace("\\", "/")).strip()
+    return leaf or "upload"
+
 
 async def upload_files_with_metadata(
     files: List[UploadFile],
@@ -4844,7 +5110,7 @@ async def upload_files_with_metadata(
 
                 upload_file(
                     contents,
-                    f"data/{slug}/content/{file.filename}",
+                    f"data/{slug}/content/{_stored_file_name(file.filename)}",
                     file.content_type,
                     creation_date_metadata,
                 )
@@ -4854,81 +5120,6 @@ async def upload_files_with_metadata(
                 raise Exception(f"Failed to upload file {file.filename}: {str(e)}")
 
 
-# Upload from a local folder path
-@app.post(
-    "/upload/folder_path",
-    dependencies=[Depends(require_upload_method(UPLOAD_FOLDER))],
-)
-def upload_folder_path(
-    folder_path: str = Form(...),
-    topics: List = Form(...),
-    name: str = Form(...),
-    slug: str = Form(...),
-    description: str = Form(...),
-    public: str = Form(...),
-    current_user = Depends(get_current_user),
-    session: Session = Depends(get_database),
-):
-    if not current_user:
-        raise HTTPException(status_code=401, detail="Authentication required to upload datasets")
-
-    logger.info("Starting the upload process for folder path")  # Print start of the process
-    # No settings body on this door; the decision is legacy (no v2 lane,
-    # ADR-078) and the call only records why in the log.
-    _decide_engine_or_422(UPLOAD_FOLDER, None, None, label=f"upload_folder_path[{slug}]")
-
-    files = list_files_in_folder(folder_path)
-
-    # Initialize the progress bar
-    pbar = tqdm(total=len(files), desc="Uploading files", leave=True)
-
-    for file_path in files:
-        with open(file_path, "rb") as file:
-            contents = file.read()
-            creation_date = os.path.getctime(file_path)
-            creation_date_metadata = {
-                "created": datetime.fromtimestamp(
-                    creation_date / 1000.0
-                ).isoformat()
-            }
-
-            upload_file(
-                contents,
-                "data/" + slug + "/content/" + os.path.basename(file_path),
-                mimetypes.guess_type(file_path)[0],
-                creation_date_metadata,
-                folder_path=folder_path,
-            )
-
-            pbar.update(1)  # Update the progress bar for each file processed
-            logger.info(
-                f"Finished processing file: {os.path.basename(file_path)}"
-            )  # Print completion of file processing
-
-    pbar.close()  # Close the progress bar after all files are processed
-    logger.info(
-        f"All files verified successfully: {folder_path}"
-    )  # Print the successful upload of all files
-
-    logger.info(
-        "Creating dataset record in the database"
-    )  # Print start of database record creation
-    DatasetTable().create_record(
-        session,
-        name=name,
-        slug=slug,
-        description=description,
-        owner_id=str(current_user.id),
-        owner_email=current_user.email,
-        public=effective_public(public == "true", current_user),
-        data_type="folder",
-        folder_path=folder_path,  # Store the folder path in the database record
-    )
-    session.commit()
-
-    logger.info(f"Committed {folder_path} data to database, SLUG {slug}...")
-
-    return {"message": "Folder uploaded successfully for folder_path " + folder_path}
 
 
 # Returns top 10 most similar objects to query based on cosine similarity of embeddings
@@ -5062,7 +5253,7 @@ def qa_search(
         raise
     except Exception as e:
         logger.error(f"[qa-search] Error for dataset {id}: {e}")
-        raise HTTPException(status_code=500, detail=f"QA search failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="QA search failed")
 
 
 @app.post("/dataset/{id}/qa-agent")
@@ -5118,7 +5309,7 @@ def qa_agent(
         raise
     except Exception as e:
         logger.error(f"[qa-agent] Error for dataset {id}: {e}")
-        raise HTTPException(status_code=500, detail=f"Agentic QA failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Agentic QA failed")
 
 
 @app.post("/dataset/{id}/qa-agent-stream")
@@ -5169,7 +5360,7 @@ def qa_agent_stream(
         raise
     except Exception as e:
         logger.error(f"[qa-agent-stream] Error for dataset {id}: {e}")
-        raise HTTPException(status_code=500, detail=f"Agentic QA stream failed: {str(e)}")
+        raise HTTPException(status_code=500, detail="Agentic QA stream failed")
 
 
 @app.get("/timeseries/{dataset_id}")
@@ -5473,68 +5664,6 @@ def get_grid_topic_assignment(
 # ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 # / Home Page API Routes #/
 
-# Initialize Notion client
-notion = Client(auth=os.getenv("NOTION_TOKEN"))
-database_id = os.getenv("NOTION_DATABASE_ID")
-
-
-# Helper function to validate email
-def is_valid_email(email: str) -> bool:
-    return re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", email)
-
-
-# Request Model
-class SubmissionData(BaseModel):
-    email: str
-    time: str
-    timezone: str
-
-
-# API endpoint to handle form submissions
-@app.post("/email-to-notion")
-async def submit(data: SubmissionData):
-    try:
-        # Extract data from the request
-        email = data.email
-        time = data.time
-        timezone = data.timezone
-
-        # Validate the email input
-        if not is_valid_email(email):
-            raise HTTPException(status_code=400, detail="Invalid email address")
-
-        # Interact with Notion API to create a new page in the database
-        response = notion.pages.create(
-            parent={"database_id": database_id},
-            properties={
-                "Email": {
-                    "title": [
-                        {
-                            "text": {"content": email},
-                        },
-                    ],
-                },
-                "SubmissionDate": {
-                    "date": {
-                        "start": time,  # Ensure this is an ISO 8601 formatted string
-                    },
-                },
-                "Timezone": {
-                    "rich_text": [
-                        {
-                            "text": {"content": timezone},
-                        },
-                    ],
-                },
-            },
-        )
-        # Log and send success response
-        return {"success": True, "message": "Submission successful"}
-
-    except Exception as error:
-        # Log error if there's an issue with Notion interaction
-        logger.error(error)
-        return {"error": "Failed to submit email. Please try again."}, 500
 
 
 # ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -5596,6 +5725,9 @@ async def get_available_live_folders(
     the machine in native/Electron mode, confined to the read-only
     mount in Docker.
     """
+    # Browsing the server's directories is for people creating datasets,
+    # never for an anonymous visitor.
+    require_signed_in(current_user)
     root, editable = _resolve_live_folders_root(session)
 
     if not os.path.isdir(root):
@@ -5618,9 +5750,10 @@ async def get_available_live_folders(
     except PermissionError:
         raise HTTPException(status_code=403, detail=f"Permission denied: {current}")
     except Exception as e:
+        logger.error(f"live-folders: error reading {current}: {e}")
         raise HTTPException(
             status_code=500,
-            detail=f"Error reading mounted datasets: {str(e)}"
+            detail="Error reading mounted datasets"
         )
 
     return {
@@ -5649,8 +5782,8 @@ async def update_live_folders_root(
     in SystemSettings under `datasets_path` and overrides the
     DATASETS_PATH env var until cleared.
     """
-    if not current_user:
-        raise HTTPException(status_code=401, detail="Authentication required")
+    # Deployment-wide setting (it moves every user's picker): admin only.
+    require_admin_user(current_user)
 
     _root, editable = _resolve_live_folders_root(session)
     if not editable:
@@ -5834,9 +5967,10 @@ async def create_live_dataset(
 
     except Exception as e:
         session.rollback()
+        logger.error(f"create_live_dataset: {e}")
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to create live dataset: {str(e)}"
+            detail="Failed to create live dataset"
         )
 
 # ---------------------------------------------------------------------------
@@ -6058,9 +6192,10 @@ async def create_live_url_dataset(
         raise
     except Exception as e:
         session.rollback()
+        logger.error(f"create_live_url_dataset[{body.source_type}]: {e}")
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to create live URL dataset: {str(e)}",
+            detail="Failed to create live URL dataset",
         )
 
 
@@ -6170,7 +6305,9 @@ def force_sync_dataset(
     proc_url = os.environ.get("PROCESSING_SERVER_URL", "http://processing-server:8766")
     dispatched = False
     try:
-        resp = requests.post(f"{proc_url}/sync-now/{dataset.id}", timeout=5)
+        resp = requests.post(
+            f"{proc_url}/sync-now/{dataset.id}", timeout=5, headers=_internal_headers()
+        )
         dispatched = resp.status_code == 200
     except Exception as e:
         logger.warning(f"sync-now[{dataset.id}]: failed to notify processor: {e}")
@@ -6246,7 +6383,9 @@ def patch_dataset_source(
     if ref_changed:
         proc_url = os.environ.get("PROCESSING_SERVER_URL", "http://processing-server:8766")
         try:
-            requests.post(f"{proc_url}/sync-now/{dataset.id}", timeout=5)
+            requests.post(
+                f"{proc_url}/sync-now/{dataset.id}", timeout=5, headers=_internal_headers()
+            )
         except Exception as e:
             logger.warning(f"patch_source[{dataset.id}]: failed to enqueue resync: {e}")
 
@@ -6374,7 +6513,9 @@ async def live_source_webhook(
         "PROCESSING_SERVER_URL", "http://processing-server:8766"
     )
     try:
-        resp = requests.post(f"{proc_url}/sync-now/{dataset_id}", timeout=5)
+        resp = requests.post(
+            f"{proc_url}/sync-now/{dataset_id}", timeout=5, headers=_internal_headers()
+        )
         return {"status": "ok", "dispatched": resp.status_code == 200}
     except Exception as e:
         logger.warning(f"webhook[{dataset_id}]: failed to notify processor: {e}")
@@ -6425,7 +6566,7 @@ async def download_live_folder_file(
                 raise HTTPException(status_code=404, detail="File not found")
             if not link.startswith("file://"):
                 raise HTTPException(status_code=404, detail="No local file available")
-            return _serve_local_file_link(link)
+            return _serve_local_file_link(link, dataset)
 
         # Get the object
         object_table = ObjectTable()
@@ -7201,9 +7342,14 @@ def get_dataset_atlas_data(
                 atlas_key = get_atlas_key(dataset_slug, atlas_index)
 
                 if file_exists(atlas_key):
-                    # Generate app server URL instead of direct storage URL
+                    # Generate app server URL instead of direct storage URL.
+                    # deck.gl fetches it without credentials, so a private
+                    # dataset's URL carries a capability (see
+                    # _require_thumbnail_access).
                     atlas_filename = f"atlas_{atlas_index}.png"
-                    atlas_url = f"/dataset/{dataset_slug}/atlas/{atlas_filename}"
+                    atlas_url = _signed_thumbnail_url(
+                        dataset, f"/dataset/{dataset_slug}/atlas/{atlas_filename}"
+                    )
 
                     atlases.append({
                         "url": atlas_url,
@@ -7246,6 +7392,8 @@ def get_dataset_atlas_data(
 def serve_atlas_image(
     dataset_slug: str,
     atlas_filename: str,
+    request: Request,
+    current_user = Depends(get_current_user),
     session: Session = Depends(get_database)
 ):
     """Serve atlas images through the app server"""
@@ -7256,10 +7404,10 @@ def serve_atlas_image(
         if not dataset:
             raise HTTPException(status_code=404, detail="Dataset not found")
 
-        # Note: Atlas images are served without authentication check since:
-        # 1. The atlas API already controls access and returns URLs only to authorized users
-        # 2. Having the URL implies permission to access the image
-        # 3. Atlas images are thumbnails, not sensitive content
+        # Tiles are renderings of the dataset's content: the same read gate
+        # as the rest of the dataset, or the capability GET /atlas put on
+        # the URL (deck.gl loads it without the session cookie).
+        _require_thumbnail_access(dataset, current_user, request)
 
         # Validate filename (security check)
         if not atlas_filename.endswith('.png') or '..' in atlas_filename or '/' in atlas_filename:
@@ -7297,6 +7445,8 @@ def serve_atlas_image(
 def serve_thumbnail_image(
     dataset_slug: str,
     thumbnail_filename: str,
+    request: Request,
+    current_user = Depends(get_current_user),
     session: Session = Depends(get_database)
 ):
     """Serve individual thumbnail images through the app server"""
@@ -7307,10 +7457,10 @@ def serve_thumbnail_image(
         if not dataset:
             raise HTTPException(status_code=404, detail="Dataset not found")
 
-        # Note: Thumbnail images are served without authentication check since:
-        # 1. Thumbnail URLs are only provided to users with dataset access
-        # 2. Having the URL implies permission to access the image
-        # 3. Thumbnails are preview images, not sensitive content
+        # A thumbnail is a rendering of one item of the dataset: public
+        # datasets serve to anyone, private ones to a reader (the selection
+        # panel's <img> carries the session cookie) or a signed URL.
+        _require_thumbnail_access(dataset, current_user, request)
 
         # Validate filename (security check)
         if not thumbnail_filename.endswith('.png') or '..' in thumbnail_filename or '/' in thumbnail_filename:
@@ -7344,16 +7494,28 @@ def serve_thumbnail_image(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-def _serve_local_file_link(link: str):
-    """FileResponse for a ``file://`` item link (live folder sources)."""
-    import mimetypes
-    import os.path
-
-    file_path = link[7:]
-    if not os.path.isfile(file_path):
-        raise HTTPException(status_code=404, detail="File not found on disk")
-    content_type, _ = mimetypes.guess_type(file_path)
-    return FileResponse(file_path, media_type=content_type or "application/octet-stream")
+def _serve_local_file_link(link: str, dataset):
+    """FileResponse for a ``file://`` item link — only when ``dataset`` is a
+    local file source (legacy live folder; v2 folder / git / gdrive) AND the
+    link resolves inside that dataset's own tree. Anything else is a 404:
+    a ``file://`` value in a CSV cell or a push payload is data, not a path
+    this server opens."""
+    root = _dataset_local_tree(dataset)
+    if root is None or not link or not link.startswith("file://"):
+        raise HTTPException(status_code=404, detail="No local file available")
+    requested = os.path.realpath(_container_path(link[len("file://"):]))
+    try:
+        contained = os.path.commonpath([root, requested]) == root
+    except ValueError:
+        contained = False
+    if not contained or not os.path.isfile(requested):
+        raise HTTPException(status_code=404, detail="File not found")
+    content_type, _ = mimetypes.guess_type(requested)
+    return FileResponse(
+        requested,
+        media_type=content_type or "application/octet-stream",
+        filename=os.path.basename(requested),
+    )
 
 
 @app.get("/dataset/{dataset_id}/content/{object_id}")
@@ -7383,7 +7545,7 @@ def serve_object_content(
             if not link:
                 raise HTTPException(status_code=404, detail="Object not found")
             if link.startswith("file://"):
-                return _serve_local_file_link(link)
+                return _serve_local_file_link(link, dataset)
             from urllib.parse import urlparse
 
             if urlparse(link).scheme in ("http", "https"):
@@ -7397,15 +7559,12 @@ def serve_object_content(
         if not obj or obj.dataset_id != dataset_id:
             raise HTTPException(status_code=404, detail="Object not found")
 
-        # For live folder datasets, serve the local file directly
-        if dataset.data_type == "live_folder" and obj.link and obj.link.startswith("file://"):
-            import os.path
-            file_path = obj.link[7:]
-            if not os.path.isfile(file_path):
-                raise HTTPException(status_code=404, detail="File not found on disk")
-            import mimetypes
-            content_type, _ = mimetypes.guess_type(file_path)
-            return FileResponse(file_path, media_type=content_type or "application/octet-stream")
+        # For live folder datasets, serve the local file directly — from
+        # inside the dataset's own tree only. A file:// link on any other
+        # kind of dataset is data, not a path: it falls through to the
+        # storage lookup below exactly as before.
+        if obj.link and obj.link.startswith("file://") and _dataset_local_tree(dataset) is not None:
+            return _serve_local_file_link(obj.link, dataset)
 
         # For storage-backed datasets, try to find the file in object storage
         slug = dataset.slug
@@ -7461,6 +7620,14 @@ def get_topic_data_endpoint(
     current_user = Depends(get_current_user),
     session: Session = Depends(get_database)
 ):
+    # A topic's member ids are a view of its dataset: resolve the dataset
+    # first and apply the same read gate (404 for an unknown topic).
+    dataset_id = _topic_dataset_id(session, topic_id)
+    if dataset_id is None:
+        raise HTTPException(status_code=404, detail="Topic not found")
+    require_dataset_read_access(
+        DatasetTable().get_record_by_id(session, dataset_id), current_user
+    )
     return get_topic_data(topic_id, session)
 
 
@@ -7479,7 +7646,10 @@ def get_system_settings_endpoint(
     current_user = Depends(get_current_user),
     session: Session = Depends(get_database),
 ):
-    require_signed_in(current_user)
+    # Deployment-wide configuration (masked provider keys, endpoint URLs,
+    # which keys are set): the AI Settings modal reads it in admin mode
+    # only; a user's own tier is GET /v1/auth/me/settings.
+    require_admin_user(current_user)
     from shared.ai_client.settings import (
         get_chat_provider, get_chat_model as _get_chat_model,
         get_embedding_provider, get_embedding_model_name,
@@ -7927,7 +8097,8 @@ def get_ollama_models():
         else:
             raise HTTPException(status_code=502, detail="Ollama not reachable")
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Ollama not reachable: {str(e)}")
+        logger.error(f"Ollama not reachable at {ollama_url}: {e}")
+        raise HTTPException(status_code=502, detail="Ollama not reachable")
 
 
 @app.post("/ollama/pull")
@@ -7940,8 +8111,11 @@ def pull_ollama_model(
     Accepts any Ollama-resolvable tag, including HuggingFace GGUF references
     like ``hf.co/<user>/<repo>``. The request blocks until the pull completes
     (or fails), so clients should use a long timeout.
+
+    Admin only: a pull writes gigabytes to the deployment's disk and
+    changes which models every user can pick.
     """
-    require_signed_in(current_user)
+    require_admin_user(current_user)
     import requests as req
 
     name = (body or {}).get("name")
@@ -7958,7 +8132,8 @@ def pull_ollama_model(
             timeout=60 * 30,
         )
     except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Ollama not reachable: {e}")
+        logger.error(f"Ollama not reachable at {ollama_url}: {e}")
+        raise HTTPException(status_code=502, detail="Ollama not reachable")
 
     if resp.status_code != 200:
         raise HTTPException(

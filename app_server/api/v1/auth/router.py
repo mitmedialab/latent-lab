@@ -22,8 +22,18 @@ from shared.auth.repositories import (
     VerificationTokenRepository
 )
 from shared.email_tasks.sender import email_configured, send_password_reset_email
+from shared.auth.registration import registration_enabled
 from shared.utils.logging import get_logger
-from .utils import verify_next_auth_jwt  # Add this import
+from .utils import require_internal_caller, verify_next_auth_jwt
+
+# app_server/ is on sys.path when the server runs (main.py imports its
+# siblings as top-level modules); the stub-based unit tests load this file
+# as ``app_server.api.v1.auth.router`` instead, where the package form
+# resolves.
+try:
+    from rate_limit import rate_limited
+except ModuleNotFoundError:  # pragma: no cover - test loaders only
+    from app_server.rate_limit import rate_limited
 
 logger = get_logger()
 
@@ -44,7 +54,14 @@ def get_auth_service(session: Session = Depends(get_database)):
         password_service=password_service
     )
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    # Account creation is the one anonymous write that costs a bcrypt hash
+    # and a row per call; 5 an hour per address is plenty for a person.
+    dependencies=[Depends(rate_limited("auth-register", 5, 60 * 60))],
+)
 def register_user(
     user_create: UserCreate,
     auth_service: AuthService = Depends(get_auth_service)
@@ -52,6 +69,12 @@ def register_user(
     """
     Register a new user with email and password
     """
+    if not registration_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Self-service registration is disabled on this deployment.",
+        )
+
     # Check if a user with this email already exists
     existing_email = auth_service.user_repository.get_user_by_email(user_create.email)
     if existing_email:
@@ -83,7 +106,12 @@ def register_user(
             detail=str(e)
         )
 
-@router.post("/login", response_model=UserResponse)
+@router.post(
+    "/login",
+    response_model=UserResponse,
+    # Credential guessing: 10 attempts a minute per address.
+    dependencies=[Depends(rate_limited("auth-login", 10, 60))],
+)
 def login(
     credentials: LoginCredentials,
     auth_service: AuthService = Depends(get_auth_service)
@@ -128,7 +156,13 @@ class TokenVerificationRequest(BaseModel):
     email: EmailStr
     token: str
 
-@router.post("/verification/request", status_code=status.HTTP_200_OK)
+@router.post(
+    "/verification/request",
+    status_code=status.HTTP_200_OK,
+    # Returns the token itself: only the NextAuth adapter (which sends it by
+    # email) may call it, never a browser or an API client.
+    dependencies=[Depends(require_internal_caller)],
+)
 def request_verification(
     req: EmailVerificationRequest,
     auth_service: AuthService = Depends(get_auth_service)
@@ -231,7 +265,13 @@ def _deliver_password_reset_email(to_email: str, reset_url: str) -> None:
     else:
         logger.error(f"Failed to send password reset email to {to_email}")
 
-@router.post("/password/reset-request", status_code=status.HTTP_200_OK)
+@router.post(
+    "/password/reset-request",
+    status_code=status.HTTP_200_OK,
+    # Per-address ceiling on top of the per-email throttle below, so one
+    # client cannot walk an address list.
+    dependencies=[Depends(rate_limited("auth-password-reset-request", 10, 60 * 60))],
+)
 def request_password_reset(
     req: PasswordResetRequest,
     background_tasks: BackgroundTasks,
@@ -305,7 +345,13 @@ class OAuthUserData(BaseModel):
     username: Optional[str] = None
     full_name: Optional[str] = None
 
-@router.post("/oauth/callback", response_model=UserResponse)
+@router.post(
+    "/oauth/callback",
+    response_model=UserResponse,
+    # Creates / signs in a user from unverified profile data: the NextAuth
+    # adapter is its only legitimate caller.
+    dependencies=[Depends(require_internal_caller)],
+)
 def oauth_callback(
     oauth_data: OAuthUserData,
     response: Response,
@@ -503,12 +549,18 @@ def delete_user(
         
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     except Exception as e:
+        logger.error(f"Failed to delete user {current_user.id}: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to delete user: {str(e)}"
+            detail="Failed to delete user"
         )
 
-@router.get("/users/by-email/{email}", response_model=UserResponse)
+@router.get(
+    "/users/by-email/{email}",
+    response_model=UserResponse,
+    # User directory: the NextAuth adapter's server-side lookups only.
+    dependencies=[Depends(require_internal_caller)],
+)
 def get_user_by_email(
     email: str,
     auth_service: AuthService = Depends(get_auth_service)
@@ -525,7 +577,11 @@ def get_user_by_email(
         )
     return user
 
-@router.get("/users/{user_id}", response_model=UserResponse)
+@router.get(
+    "/users/{user_id}",
+    response_model=UserResponse,
+    dependencies=[Depends(require_internal_caller)],
+)
 def get_user_by_id(
     user_id: int,
     auth_service: AuthService = Depends(get_auth_service)
@@ -563,12 +619,17 @@ def get_session_info(
             "expires_at": expires_at.isoformat()
         }
     except Exception as e:
+        logger.debug(f"session/info: invalid JWT session: {e}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Invalid JWT session: {str(e)}"
+            detail="Invalid JWT session"
         )
 
-@router.post("/token", status_code=status.HTTP_200_OK)
+@router.post(
+    "/token",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(rate_limited("auth-login", 10, 60))],
+)
 def get_auth_token(
     credentials: LoginCredentials,
     auth_service: AuthService = Depends(get_auth_service)

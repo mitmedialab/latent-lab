@@ -196,7 +196,7 @@ def tenant_exchange(
         logger.warning(f"tenant[{tenant.slug}]: invalid tenant JWT: {e}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Invalid tenant JWT: {e}",
+            detail="Invalid tenant JWT",
         )
 
     tenant_external_id = str(payload["sub"])
