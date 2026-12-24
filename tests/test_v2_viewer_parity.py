@@ -617,8 +617,35 @@ def test_content_redirects_to_link_or_serves_local_file(world, ds, tmp_path):
     with world["S"]() as s:
         s.query(Item).filter(Item.id == bread["id"] - 10**12).update({"link": f"file://{local}"})
         s.commit()
+    # On a CSV-backed dataset a file:// link is data, not a path the server
+    # opens: refused whatever the file points at.
     r = c.get(f"/dataset/{ds['id']}/content/{bread['id']}", headers=_h(world, "u1"))
-    assert r.status_code == 200 and r.text == "hello from disk"
+    assert r.status_code == 404, r.text
+    # A local file source serves a file inside its own tree, and nothing
+    # outside it.
+    from shared.database.database import Dataset
+
+    with world["S"]() as s:
+        before = s.query(Dataset.source_type, Dataset.source_url).filter(Dataset.id == ds["id"]).one()
+        s.query(Dataset).filter(Dataset.id == ds["id"]).update(
+            {"source_type": "folder", "source_url": str(tmp_path)}
+        )
+        s.commit()
+    try:
+        r = c.get(f"/dataset/{ds['id']}/content/{bread['id']}", headers=_h(world, "u1"))
+        assert r.status_code == 200 and r.text == "hello from disk"
+        outside = tmp_path.parent / f"{tmp_path.name}-outside.txt"
+        outside.write_text("not this dataset's file")
+        with world["S"]() as s:
+            s.query(Item).filter(Item.id == bread["id"] - 10**12).update({"link": f"file://{outside}"})
+            s.commit()
+        assert c.get(f"/dataset/{ds['id']}/content/{bread['id']}", headers=_h(world, "u1")).status_code == 404
+    finally:
+        with world["S"]() as s:
+            s.query(Dataset).filter(Dataset.id == ds["id"]).update(
+                {"source_type": before[0], "source_url": before[1]}
+            )
+            s.commit()
     assert c.get(f"/dataset/{ds['id']}/content/{10**12 + 424242}", headers=_h(world, "u1")).status_code == 404
     assert c.get(f"/dataset/{ds['id']}/content/{orbit['id']}").status_code == 403
 
@@ -1690,7 +1717,7 @@ def test_concept_projection_slider_on_v2(world, ds, mp, monkeypatch):
     monkeypatch.setattr(job, "run_hdbscan_subclustering", _fake_subclusters)
     seen_samples = []
 
-    async def _label(sample_texts, item_type, cluster_size, existing_labels=None):
+    async def _label(sample_texts, item_type, cluster_size, existing_labels=None, local_roots=None):
         seen_samples.append(sample_texts)
         return "cluster:" + "+".join(sorted(t["title"] for t in sample_texts.values()))
 
