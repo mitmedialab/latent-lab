@@ -58,6 +58,12 @@ export interface GuideContent {
     about?: GuideSection;
     /** Tab order; defaults to Viewing, Uploading (then About when present). */
     order?: GuideTab[];
+    /**
+     * Optional attribution line rendered above the footnote: `'tmdb'` draws the
+     * TMDB sentence with the logo TMDB's terms ask for
+     * (components/brand/mirror/TmdbAttribution.tsx).
+     */
+    attribution?: 'tmdb';
     /** Optional footnote (the Mirror non-affiliation line). */
     footnote?: string;
     closeLabel: string;
@@ -264,7 +270,8 @@ export const GUIDE_REGISTRY: Record<BrandSlug, GuideContent> = {
                 meta: l.meta,
             })),
         },
-        footnote: `${MIRROR_ABOUT.tmdbNotice} ${PLATFORM_DISCLAIMER}`,
+        attribution: 'tmdb',
+        footnote: PLATFORM_DISCLAIMER,
         closeLabel: 'Close',
     },
     filescape: {

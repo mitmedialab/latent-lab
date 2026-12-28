@@ -23,7 +23,7 @@
   "build": {
     "appId": "com.latentlab.app",
     "productName": "Latent Lab",
-    "copyright": "Copyright (c) 2023-2026 Viral Communications",
+    "copyright": "Copyright (c) 2023-2026 Massachusetts Institute of Technology",
     "asar": false,
     "files": [
       "main.js",

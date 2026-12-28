@@ -1,0 +1,16 @@
+/* The TMDB attribution line: logo (when shipped) + the required sentence.
+   Sized to the surrounding text so the mark stays less prominent than the
+   product's own, as TMDB's logo guidelines ask. */
+.wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45em;
+    vertical-align: baseline;
+}
+
+.logo {
+    display: inline-block;
+    flex: none;
+    height: 1.2em;
+    width: auto;
+}

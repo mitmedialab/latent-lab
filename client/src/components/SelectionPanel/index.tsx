@@ -13,6 +13,15 @@ import { useIsMobile } from '@/hooks/useIsMobile';
 import { emitTelemetryEvent } from '@/stores/useKioskTelemetryStore';
 import NearbyItems from './NearbyItems';
 import { isLocalFileLink, openExternalLink, safeHref } from '@/utils/safeHref';
+import { ACTIVE_BRAND } from '@/lib/brand/registry';
+import TmdbAttribution from '@/components/brand/mirror/TmdbAttribution';
+
+const IS_MIRROR = ACTIVE_BRAND.slug === 'mirror';
+
+/** A Mirror item whose title and image came from TMDB (the Netflix platform). */
+function isTmdbSourced(item: { group?: string | null }): boolean {
+    return String(item.group ?? '').trim().toLowerCase() === 'netflix';
+}
 
 interface SelectionPanelProps {
     sidebarObject: FullData | undefined;
@@ -245,6 +254,15 @@ const SelectionPanel = ({
                                       )?.name
                                     : sidebarObject.group}
                             </span>
+                            {IS_MIRROR && isTmdbSourced(sidebarObject) && (
+                                // Netflix rows are described from TMDB
+                                // (title lookup, poster), and TMDB's terms
+                                // want their notice wherever that data shows
+                                // (docs/third-party-terms.md).
+                                <div className={styles.attribution}>
+                                    <TmdbAttribution />
+                                </div>
+                            )}
                         </>
                     ) : (
                         <div className={styles.instructions}>

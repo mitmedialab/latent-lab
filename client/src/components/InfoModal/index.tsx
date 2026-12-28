@@ -8,6 +8,7 @@ import type { BrandLink } from '@/lib/brand/registry';
 import { MIRROR_ABOUT } from '@/lib/brand/mirror/about';
 import { ABOUT_STORY } from '@/lib/brand/platform/about';
 import styles from './InfoModal.module.css';
+import TmdbAttribution from '@/components/brand/mirror/TmdbAttribution';
 
 interface InfoModalProps {
     setInfoTriggerd: (infoTriggered: boolean) => void;
@@ -187,7 +188,7 @@ function MirrorStory() {
             </ul>
 
             <p className={styles.notices}>
-                {story.tmdbNotice} {story.disclaimer}
+                <TmdbAttribution /> {story.disclaimer}
             </p>
         </>
     );

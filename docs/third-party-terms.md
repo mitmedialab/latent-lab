@@ -28,11 +28,18 @@ A deployment that shows TMDB-sourced data must display:
 > This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 TMDB's terms also require the **TMDB logo** beside that sentence wherever TMDB
-data is shown. The client shows the sentence only (`tmdbNotice` in
-`client/src/lib/brand/mirror/about.ts`, rendered in the About sheet and the
-guide); the logo is not shipped yet, so a Mirror deployment has to add it
-(TMDB publishes the files on its logos & attribution page) before showing
-TMDB-sourced data to the public.
+data is shown. The sentence is `tmdbNotice` in
+`client/src/lib/brand/mirror/about.ts`; `TmdbAttribution`
+(`client/src/components/brand/mirror/TmdbAttribution.tsx`) renders it in the
+About sheet, the guide and under every Netflix row in the selection panel. The
+logo itself is TMDB's and is **not in this repository**: download the official
+SVG from TMDB's logos & attribution page, place it unmodified at
+`client/public/brand/mirror/tmdb.svg` and build; `next.config.js` finds the file
+and the component draws it beside the sentence (sized to the text, so it stays
+less prominent than the product's own mark, as TMDB's logo guidelines ask).
+Without the file the sentence is shown alone and a Mirror build logs a warning,
+so a deployment that shows TMDB-sourced data to the public should add the file
+first.
 
 Latent Lab and Algorithmic Mirror are not affiliated with, endorsed by, or
 sponsored by YouTube, TikTok or Netflix. All trademarks are the property of
