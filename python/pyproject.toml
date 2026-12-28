@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64", "wheel"]
+requires = ["setuptools>=84.2.1", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -27,9 +27,9 @@ classifiers = [
 dependencies = [
   # Official Anthropic MCP SDK. Pinned >=1.0 once stable; for now use
   # the latest published 0.x line.
-  "mcp>=0.9",
-  "httpx>=0.25",
-  "pydantic>=2.0",
+  "mcp>=2.3.0",
+  "httpx>=0.29.0",
+  "pydantic>=2.14.4",
 ]
 
 [project.urls]
