@@ -47,7 +47,7 @@ dependencies = [
     "flatbuffers==24.3.25",
     "fonttools==4.53.1",
     "frozenlist>=1.5.0",
-    "fsspec==2024.2.0",
+    "fsspec==2026.6.0",
     "gdown==5.2.0",
     "google-api-core==2.11.0",
     "google-auth==2.19.1",
