@@ -32,13 +32,13 @@ def test_unconfigured_returns_none():
 
 
 def test_docker_mount_pins_root_and_disables_editing():
-    root, editable = lfb.resolve_root("/Users/kev/Desktop", None, True)
+    root, editable = lfb.resolve_root("/Users/example/Desktop", None, True)
     assert root == lfb.DOCKER_MOUNT
     assert editable is False
 
 
 def test_docker_mount_ignores_override():
-    root, _ = lfb.resolve_root("/Users/kev/Desktop", "/somewhere/else", True)
+    root, _ = lfb.resolve_root("/Users/example/Desktop", "/somewhere/else", True)
     assert root == lfb.DOCKER_MOUNT
 
 
@@ -51,7 +51,7 @@ def test_native_uses_env_when_no_override(tmp_path):
 def test_native_override_wins(tmp_path):
     override = tmp_path / "custom"
     override.mkdir()
-    root, editable = lfb.resolve_root("/Users/kev/Desktop", str(override), False)
+    root, editable = lfb.resolve_root("/Users/example/Desktop", str(override), False)
     assert root == os.path.realpath(str(override))
     assert editable is True
 
@@ -119,11 +119,11 @@ def test_rejects_symlink_escape(tree):
 
 
 def test_free_nav_breadcrumbs_show_full_machine_path():
-    crumbs = lfb.breadcrumbs_for("/Users/kev/Desktop", "/Users/kev/Desktop/projects", True)
-    assert [c["name"] for c in crumbs] == ["/", "Users", "kev", "Desktop", "projects"]
+    crumbs = lfb.breadcrumbs_for("/Users/example/Desktop", "/Users/example/Desktop/projects", True)
+    assert [c["name"] for c in crumbs] == ["/", "Users", "example", "Desktop", "projects"]
     assert crumbs[0]["path"] == "/"
-    assert crumbs[-1]["path"] == "/Users/kev/Desktop/projects"
-    assert crumbs[3]["path"] == "/Users/kev/Desktop"
+    assert crumbs[-1]["path"] == "/Users/example/Desktop/projects"
+    assert crumbs[3]["path"] == "/Users/example/Desktop"
 
 
 def test_confined_breadcrumbs_hide_container_prefix():

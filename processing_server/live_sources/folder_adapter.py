@@ -163,10 +163,16 @@ class FolderSourceAdapter:
         from git_sync import DEFAULT_IGNORE_GLOBS, matches_any
 
         rels: list[str] = []
-        for dirpath, dirnames, filenames in os.walk(self.root):
-            # Prune ignored + hidden directories early.
+        # Symbolic links are never entered or listed: a link inside the
+        # watched folder can point anywhere on this machine, and the folder
+        # is read-only user data.
+        for dirpath, dirnames, filenames in os.walk(self.root, followlinks=False):
+            # Prune ignored, hidden and symlinked directories early.
             pruned = []
             for d in dirnames:
+                if os.path.islink(os.path.join(dirpath, d)):
+                    pruned.append(d)
+                    continue
                 rel_dir = os.path.relpath(os.path.join(dirpath, d), self.root)
                 if d.startswith(".") or matches_any(
                     rel_dir, DEFAULT_IGNORE_GLOBS
@@ -176,6 +182,8 @@ class FolderSourceAdapter:
                 dirnames.remove(d)
             for fname in filenames:
                 if fname.startswith("."):
+                    continue
+                if os.path.islink(os.path.join(dirpath, fname)):
                     continue
                 rel = os.path.relpath(os.path.join(dirpath, fname), self.root)
                 if matches_any(rel, DEFAULT_IGNORE_GLOBS):

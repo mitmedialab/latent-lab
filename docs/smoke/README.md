@@ -11,15 +11,24 @@ Drives the full URL-sourced live-folder happy path against a deploy:
 create → wait for initial ingest → assert sync metadata → force resync.
 
 ```bash
+export LATENTLAB_API_KEY=lk_live_...       # or: read -rs LATENTLAB_API_KEY && export LATENTLAB_API_KEY
 python docs/smoke/url_live_folder_smoke.py \
     --api-url https://your-deploy/api \
-    --api-key lk_live_xxxxxxxx...
+    --api-key "$LATENTLAB_API_KEY"
 ```
+
+The script reads its credentials from command-line arguments only (plus
+`GDRIVE_REFRESH_TOKEN` for the Drive variant), so pass them from variables
+rather than typing the values into the command: a literal key ends up in
+your shell history, and arguments are visible to other users of the machine
+while the script runs.
 
 By default the script follows `mitmedialab/latent-lab#main`, so a
 green run is the literal "living map of this repo" check described in
 ADR-052. Override `--repo` / `--ref` to point at any other public git
-URL (or any URL the server's `GITHUB_TOKEN` can reach).
+URL. (A private repository would need its access token passed as the
+dataset's `auth_token`, which the script has no option for; the server
+reads no deployment-wide `GITHUB_TOKEN`.)
 
 #### Google Drive variant (ADR-060)
 
@@ -29,7 +38,7 @@ gdrive`:
 ```bash
 python docs/smoke/url_live_folder_smoke.py \
     --api-url https://your-deploy/api \
-    --api-key lk_live_xxxxxxxx... \
+    --api-key "$LATENTLAB_API_KEY" \
     --source gdrive \
     --folder-url 'https://drive.google.com/drive/folders/<id>' \
     --gdrive-refresh-token "$GDRIVE_REFRESH_TOKEN" \

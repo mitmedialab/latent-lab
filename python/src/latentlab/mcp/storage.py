@@ -2,7 +2,7 @@
 
 The device-code flow returns an API key once; we cache it per
 deployment URL so subsequent tool calls reuse it. Stored in
-``~/.latentlab/credentials.json`` with mode 0600.
+``~/.config/latentlab/credentials.json`` (XDG config dir) with mode 0600.
 """
 
 from __future__ import annotations
@@ -50,13 +50,32 @@ class CredentialsStore:
             return {}
 
     def _save(self, data: Dict[str, Dict[str, str]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        # Write to a tmp + rename so a partial write can't corrupt.
+        # The directory is private too (an API key lives here).
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Write to a tmp + rename so a partial write can't corrupt. The tmp
+        # file is CREATED with mode 0600 (O_EXCL: never an existing file,
+        # never a symlink someone planted there) — chmod after the write
+        # left a window in which the key sat world-readable under the
+        # default umask.
         tmp = self.path.with_suffix(".tmp")
-        with tmp.open("w") as f:
-            json.dump(data, f, indent=2)
-        os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IRUSR | stat.S_IWUSR)
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f, indent=2)
+        except BaseException:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
         os.replace(tmp, self.path)
+        # An existing file written by an older version keeps its old mode
+        # through the rename only if we say so.
+        os.chmod(self.path, stat.S_IRUSR | stat.S_IWUSR)
 
     def get(self, api_url: str) -> Optional[StoredCredential]:
         row = self._load().get(api_url.rstrip("/"))

@@ -51,6 +51,13 @@ def _load_thumbnail(monkeypatch, poppler_pages=None, poppler_error=None):
         if k == "shared" or k.startswith("shared."):
             monkeypatch.delitem(sys.modules, k, raising=False)
     stub("shared")
+    # The renderer's local-file containment check needs the real (stdlib-only) module.
+    ls_spec = importlib.util.spec_from_file_location(
+        "shared.live_sources", os.path.join(REPO_ROOT, "shared", "live_sources.py")
+    )
+    ls_mod = importlib.util.module_from_spec(ls_spec)
+    monkeypatch.setitem(sys.modules, "shared.live_sources", ls_mod)
+    ls_spec.loader.exec_module(ls_mod)
     stub("shared.utils")
     stub("shared.utils.logging", get_logger=lambda: logging.getLogger("thumbnail-under-test"))
     stub("shared.database", get_database=lambda: None, Object=object, Dataset=object)
@@ -112,7 +119,9 @@ def test_renders_the_requested_page_at_the_tile_size(monkeypatch, tmp_path):
 def test_pdf_thumbnail_goes_through_pypdfium2(monkeypatch, tmp_path):
     mod, calls = _load_thumbnail(monkeypatch)
     pdf = _two_page_pdf(tmp_path)
-    img = mod.generate_individual_thumbnail_in_memory(f"file://{pdf}", 42, "demo", "application/pdf")
+    img = mod.generate_individual_thumbnail_in_memory(
+        f"file://{pdf}", 42, "demo", "application/pdf", local_roots=[str(tmp_path)]
+    )
     assert img is not None and max(img.size) == 512
     assert _close(_centre(img), (220, 20, 20)), _centre(img)
     assert calls == []

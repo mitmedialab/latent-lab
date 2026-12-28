@@ -231,7 +231,8 @@ volume is required for the MVP.
 
 ## Test case
 
-A private GitHub repository, branch `dev`, sync
+A private GitHub repository on its default branch, sync
 interval 300 s, webhook configured against the cloud deploy's public
-URL, `GITHUB_TOKEN` set in the cloud env. Code files (`.py`, `.ts`,
+URL, the repository's access token supplied as the dataset's `auth_token`
+(stored encrypted at rest; no server-level `GITHUB_TOKEN` is read). Code files (`.py`, `.ts`,
 `.tsx`, `.md`) indexed; `node_modules`, `.next`, `dist` excluded.

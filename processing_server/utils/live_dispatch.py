@@ -33,6 +33,27 @@ def files_to_ingest(changes: dict, source_type: Optional[str]) -> list[str]:
     return new
 
 
+_CHANGE_COUNT_KEYS = {
+    "new_files": "new_count",
+    "deleted_files": "deleted_count",
+    "renamed_files": "renamed_count",
+}
+
+
+def file_change_notice(kind: str, dataset_id: int, count: int) -> dict:
+    """The WebSocket broadcast for a live dataset's staged changes: the
+    verb (``new_files`` / ``deleted_files`` / ``renamed_files``), the
+    dataset and HOW MANY files — never the paths. Every connected socket
+    receives every broadcast (the progress channel is open to anyone who
+    can reach the server) and the staged paths are absolute server paths
+    of a private dataset's files; the client only reloads the dataset on
+    these messages, so a count is all it needs."""
+    key = _CHANGE_COUNT_KEYS.get(kind)
+    if key is None:
+        raise ValueError(f"unknown change notice kind {kind!r}")
+    return {"type": kind, "dataset_id": dataset_id, key: int(count)}
+
+
 def decrypt_suppressed(failed: dict, dataset_id: int, ciphertext: Optional[str]) -> bool:
     """Whether the watcher loop should skip building this dataset's adapter
     because the SAME auth ciphertext already failed to decrypt.

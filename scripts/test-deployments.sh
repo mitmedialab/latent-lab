@@ -24,7 +24,10 @@ set -u -o pipefail
 # returns — build time is excluded so you never race against image pulls.
 TIMEOUT=${TIMEOUT:-180}
 
-SHEETS_TEST_URL="${SHEETS_TEST_URL:-https://docs.google.com/spreadsheets/d/1TzVch5GeGK9EuBoj2aTHpRtn9jINHXAKSDvvB6T5Y6Q/edit?gid=1342167770#gid=1342167770}"
+# A public Google Sheet for check 2. No default ships with the repository: set
+# SHEETS_TEST_URL to a sheet you own (Share → Anyone with the link → Viewer);
+# the check is SKIPPED when it is unset.
+SHEETS_TEST_URL="${SHEETS_TEST_URL:-}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"

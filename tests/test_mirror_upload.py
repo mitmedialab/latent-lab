@@ -468,7 +468,11 @@ def test_happy_path_html_json_csv(world):
         netflix="netflix_ViewingHistory.csv",
     )
     assert r.status_code == 200, r.text
-    assert r.json() is True
+    # The door answers the dataset's identity (slug + id), not a bare true,
+    # since the slug hardening: the client only reads the status.
+    body = r.json()
+    assert body["status"] == "success" and body["slug"] == slug
+    assert isinstance(body["dataset_id"], int)
 
     rows = _csv_rows(world, slug)
     assert len(rows) == 4 + 3 + 3

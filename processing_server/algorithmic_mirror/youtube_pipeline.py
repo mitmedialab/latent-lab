@@ -22,11 +22,13 @@ def _process_single_youtube_row(row, youtube_api_key, logger):
     # Fetch info from YouTube Data API if needed
     if (not text or not image) and video_id:
         try:
-            api_url = (
-                "https://www.googleapis.com/youtube/v3/videos"
-                f"?part=snippet&id={video_id}&key={youtube_api_key}"
+            # The key travels as a query parameter built by requests, never
+            # inside a URL string that could end up in a log line.
+            resp = requests.get(
+                "https://www.googleapis.com/youtube/v3/videos",
+                params={"part": "snippet", "id": video_id, "key": youtube_api_key},
+                timeout=10,
             )
-            resp = requests.get(api_url, timeout=10)
             data = resp.json()
             items = data.get('items', [])
             if items:
@@ -42,7 +44,9 @@ def _process_single_youtube_row(row, youtube_api_key, logger):
                     ) or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
             logger.info(f"[YouTube] Processed API for: {title}")
         except Exception as e:
-            logger.error(f"[YouTube] API fetch error for '{title}': {e}")
+            # The exception text can quote the request URL (and so the key):
+            # log the class only.
+            logger.error(f"[YouTube] API fetch error for '{title}': {type(e).__name__}")
             if not image and video_id:
                 thumb_url = f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
             if not text:

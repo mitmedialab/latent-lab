@@ -69,7 +69,7 @@ def _load_git_sync(monkeypatch):
 def _capture_fetch(monkeypatch, git_sync, *, need_full_history):
     calls = []
 
-    async def fake_run_git(args, cwd=None, log_args=None, timeout=None):
+    async def fake_run_git(args, cwd=None, log_args=None, timeout=None, env=None):
         calls.append(list(args))
         return ""
 

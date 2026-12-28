@@ -23,6 +23,18 @@ function getPort() {
   try { return portRegistry.get('ollama'); } catch (_) { return DEFAULT_OLLAMA_PORT; }
 }
 
+/**
+ * The browser origins Ollama answers (OLLAMA_ORIGINS): the local client
+ * only. The Python services call Ollama without an Origin header, which
+ * Ollama always allows; the wildcard this used to set let any web page
+ * open in any browser on the Mac drive the local model server. Pure.
+ */
+function ollamaOrigins(clientPort) {
+  const port = Number(clientPort);
+  const p = Number.isInteger(port) && port > 0 && port < 65536 ? port : 3000;
+  return `http://localhost:${p},http://127.0.0.1:${p}`;
+}
+
 let _process = null;
 let _log = console.log;
 let _externalInstance = false; // true if we detected an already-running server we didn't start
@@ -137,7 +149,7 @@ async function start() {
   const env = {
     ...withPathedEnv(process.env),
     OLLAMA_HOST: `127.0.0.1:${getPort()}`,
-    OLLAMA_ORIGINS: '*',
+    OLLAMA_ORIGINS: ollamaOrigins(require('./client-manager').getPort()),
     OLLAMA_NUM_PARALLEL: process.env.OLLAMA_NUM_PARALLEL || '1',
     OLLAMA_MAX_LOADED_MODELS: '1',
   };
@@ -252,6 +264,7 @@ async function ensureModels(envVars = {}, onProgress = null) {
 // ============================================
 
 module.exports = {
+  ollamaOrigins,
   OLLAMA_PORT: DEFAULT_OLLAMA_PORT,  // Preferred default — use getPort() for resolved port
   getPort,
   setLogger,

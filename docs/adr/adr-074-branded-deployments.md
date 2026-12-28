@@ -72,7 +72,7 @@ surface, ADR-053).
 
 `app_server/app_gating.py` turns the allowlist into a FastAPI route
 dependency, attached in the route decorator of every ingest door:
-`/upload/sheet`, `/upload/folder`, `/upload/folder_path`,
+`/upload/sheet`, `/upload/folder`,
 `/create-live-dataset`, `/create-live-url-dataset`,
 `/merge_social_media_files_to_sparse_csv`, `/dataset/{id}/append` (the
 sheet door's sibling), the tenant push ingest, and the Generate

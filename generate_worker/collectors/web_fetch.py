@@ -89,25 +89,16 @@ _LINK_NEXT_RE = re.compile(r'<([^>]+)>\s*;[^,]*\brel="?next"?', re.IGNORECASE)
 
 def _assert_public_address(host: str, raw: str) -> None:
     """Reject ``raw`` (one resolved address for ``host``) unless it is
-    globally routable. The explicit negative checks are kept as
-    belt-and-braces even though ``not is_global`` subsumes most of them;
-    ``is_global`` additionally rejects ranges the negatives miss —
-    shared address space 100.64.0.0/10 (CGN/Tailscale/EKS pods),
-    192.0.0.0/24, benchmarking 198.18.0.0/15, etc."""
-    addr = ipaddress.ip_address(raw)
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped:
-        addr = addr.ipv4_mapped  # ::ffff:127.0.0.1 is still loopback
-    if (
-        addr.is_private
-        or addr.is_loopback
-        or addr.is_link_local
-        or addr.is_reserved
-        or addr.is_multicast
-        or addr.is_unspecified
-        or not addr.is_global
-    ):
+    globally routable. The rule itself lives in ``shared.safe_http``
+    (``is_public_address``: private / loopback / link-local / shared /
+    reserved / multicast / unspecified / non-global, cloud metadata
+    endpoints, and the IPv6 forms that embed one of those IPv4 addresses)
+    so every outbound fetch in the deployment refuses the same addresses."""
+    from shared.safe_http import is_public_address
+
+    if not is_public_address(raw):
         raise ValueError(
-            f"{host!r} resolves to non-public address {addr} — "
+            f"{host!r} resolves to non-public address {raw} — "
             "refusing (SSRF guard)"
         )
 

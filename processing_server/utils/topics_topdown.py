@@ -13,7 +13,7 @@ import re
 import numpy as np
 from shared.ai_client import get_chat_completion_response, get_chat_completion_response_async, get_chat_model
 from shared.ai_client.settings import get_chat_provider
-from shared.database import get_database, Object
+from shared.database import get_database, Object, Dataset
 from shared.utils.logging import get_logger
 
 logger = get_logger()
@@ -109,24 +109,65 @@ def _chat_supports_vision():
         return False
 
 
-def _image_to_b64(image_ref):
-    """Read an image (GCS/HTTP URL or local/file path) → (base64, mime).
+def _local_image_roots(dataset_id):
+    """The directories this dataset's items may point into with ``file://``
+    image refs (``shared.live_sources.dataset_local_roots``: a watched
+    folder, a git / Drive working tree), or None for every other kind of
+    dataset — a CSV row's ``image`` / ``link`` column is user data and is
+    never read from the worker's disk. Never raises."""
+    try:
+        from shared.live_sources import dataset_local_roots
 
-    Backed by the shared media fetcher (``shared.ingest.media.fetch_media``,
-    local paths allowed for folder items) so both engines read image refs
-    with the same timeout and size cap. Returns None on any failure so
-    labeling degrades to text rather than erroring.
+        with next(get_database()) as session:
+            dataset = session.query(Dataset).filter(Dataset.id == dataset_id).first()
+        if dataset is None:
+            return None
+        return dataset_local_roots(dataset) or None
+    except Exception as e:
+        logger.debug(f"topic-labeling: no local image roots for dataset {dataset_id}: {e}")
+        return None
+
+
+def _is_local_image_ref(image_ref) -> bool:
+    text = str(image_ref or "").strip()
+    return text.startswith("file://") or (
+        bool(text) and "://" not in text and not text.startswith("data:")
+    )
+
+
+def _image_to_b64(image_ref, local_roots=None):
+    """Read an image (GCS/HTTP URL, or a local/file path of a FILE-source
+    dataset) → (base64, mime).
+
+    Backed by the shared media fetcher (``shared.ingest.media.fetch_media``:
+    SSRF guard, timeout, size cap). A local path is opened only when
+    ``local_roots`` (``_local_image_roots``) is given and the real path is
+    inside one of them; otherwise it is refused. Returns None on any
+    failure so labeling degrades to text rather than erroring.
     """
     from shared.ai_client.vision_chat import image_to_b64
 
     try:
-        return image_to_b64(image_ref)
+        ref = image_ref
+        allow_local = False
+        if _is_local_image_ref(ref):
+            if not local_roots:
+                logger.debug(f"topic-labeling: local image ref {ref!r} refused (not a file-source dataset)")
+                return None
+            from shared.live_sources import contained_local_file
+
+            path, reason = contained_local_file(ref, local_roots)
+            if path is None:
+                logger.warning(f"topic-labeling: local image ref {ref!r} refused: {reason}")
+                return None
+            ref, allow_local = f"file://{path}", True
+        return image_to_b64(ref, allow_local=allow_local)
     except Exception as e:
         logger.warning(f"topic-labeling: could not read image {image_ref}: {e}")
         return None
 
 
-def _build_vision_user_content(sample_items, provider, max_images=6):
+def _build_vision_user_content(sample_items, provider, max_images=6, local_roots=None):
     """Provider-specific multimodal user message (text + up to N images).
 
     Returns the message ``content`` value, or None if no image could be
@@ -136,7 +177,7 @@ def _build_vision_user_content(sample_items, provider, max_images=6):
     for it in sample_items.values():
         is_img = str(it.get("group", "")).startswith("image") and it.get("image")
         if is_img and len(images) < max_images:
-            enc = _image_to_b64(it["image"])
+            enc = _image_to_b64(it["image"], local_roots)
             if enc:
                 images.append(enc)
         line = f"Title: {it.get('title', '')}\n{it.get('text', '')}".strip()
@@ -201,11 +242,13 @@ def _is_semantically_similar(new_label, existing_labels):
     return False
 
 
-async def _llm_label_cluster(sample_texts, item_type, cluster_size, existing_labels=None):
+async def _llm_label_cluster(sample_texts, item_type, cluster_size, existing_labels=None, local_roots=None):
     """Single LLM call to label a cluster from representative samples.
 
     When *existing_labels* is provided the prompt instructs the LLM to pick a
     label that is semantically distinct from all previously assigned labels.
+    *local_roots* (``_local_image_roots``) says where this dataset's local
+    image refs may be read from; None means never.
     """
     item_type = item_type or "item"
 
@@ -253,7 +296,9 @@ async def _llm_label_cluster(sample_texts, item_type, cluster_size, existing_lab
         # to the text/title block for text-only models or if fetching fails.
         user_content = samples_block
         if _chat_supports_vision():
-            vision_content = _build_vision_user_content(sample_texts, get_chat_provider())
+            vision_content = _build_vision_user_content(
+                sample_texts, get_chat_provider(), local_roots=local_roots
+            )
             if vision_content is not None:
                 user_content = vision_content
 
@@ -333,6 +378,9 @@ async def extract_topics_topdown(
     topic_data = {}
     # Merge any prior labels (from parent/sibling levels) with this level's labels
     seen_labels = set(prior_labels) if prior_labels else set()
+    # Where sampled items' file:// image refs may be read from (file-source
+    # datasets only); None for a CSV / push / generated dataset.
+    local_roots = _local_image_roots(dataset_id)
 
     for cluster_id, info in sorted(cluster_info.items()):
         # Sample nearest items to centroid
@@ -350,7 +398,8 @@ async def extract_topics_topdown(
 
         # First attempt — pass existing labels so LLM knows what to avoid
         label = await _llm_label_cluster(sample_texts, item_type, info["size"],
-                                         existing_labels=seen_labels if seen_labels else None)
+                                         existing_labels=seen_labels if seen_labels else None,
+                                         local_roots=local_roots)
 
         # Re-prompt on exact duplicates OR semantic near-duplicates
         attempts = 0
@@ -363,7 +412,8 @@ async def extract_topics_topdown(
                 f"re-prompting (attempt {attempts}/{_MAX_RELABEL_ATTEMPTS})"
             )
             label = await _llm_label_cluster(sample_texts, item_type, info["size"],
-                                             existing_labels=seen_labels)
+                                             existing_labels=seen_labels,
+                                             local_roots=local_roots)
 
         # Final fallback — only disambiguate an EXACT duplicate. The topic map
         # is keyed by the label string, so two *distinct* labels (even if

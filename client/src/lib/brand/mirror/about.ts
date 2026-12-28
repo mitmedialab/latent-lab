@@ -60,7 +60,7 @@ export const MIRROR_ABOUT = {
                 name: 'Enrich',
                 body:
                     'The titles and descriptions the exports leave out are fetched: from the YouTube ' +
-                    'Data API, from TikTok’s public video pages and, for Netflix, from TMDB.',
+                    'Data API, from TikTok’s public oEmbed endpoint and, for Netflix, from TMDB.',
             },
             {
                 name: 'Harmonise',

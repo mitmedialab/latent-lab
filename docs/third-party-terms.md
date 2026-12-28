@@ -20,12 +20,19 @@ and rows keep their bare titles.
 | Source | Called from | Credential | What the terms require |
 |---|---|---|---|
 | **TMDB API** (`api.themoviedb.org`, images from `image.tmdb.org`) | `netflix_pipeline.py` | `TMDB_API_TOKEN` | Attribution to TMDB and the notice below wherever TMDB data is shown; no caching beyond what TMDB allows; no implying endorsement. See TMDB's API Terms of Use. |
-| **YouTube Data API v3** (`www.googleapis.com/youtube/v3`, thumbnails from `i.ytimg.com`) | `youtube_pipeline.py` | `YOUTUBE_API_KEY` | The YouTube API Services Terms of Service and Developer Policies apply to your API project: a privacy policy, limits on how long API data may be stored, and YouTube's branding guidelines. |
-| **TikTok** (`www.tiktok.com/oembed`, plus loading the public video page in a headless browser) | `tiktok_pipeline.py` | none | There is no key and no data licence here: oEmbed is a public endpoint and the page fetch is automated access to public pages. TikTok's Terms of Service restrict automated collection. Decide whether your use is acceptable before enabling this on a public deployment. |
+| **YouTube Data API v3** (`www.googleapis.com/youtube/v3`, thumbnails from `i.ytimg.com`) | `youtube_pipeline.py` | `YOUTUBE_API_KEY` | The YouTube API Services Terms of Service and Developer Policies apply to your API project, and they put obligations on you as the operator: publish a privacy policy that covers the YouTube data you handle, and keep API data no longer than the policies allow — the titles, descriptions and thumbnail URLs this pipeline fetches become part of the dataset and stay as long as it does, so meeting the retention limit (refreshing or deleting) is your job. YouTube's branding guidelines also apply. |
+| **TikTok oEmbed** (`www.tiktok.com/oembed`, one request per unique video id; no browser, no page scraping) | `tiktok_pipeline.py` | none | There is no key and no data licence here: oEmbed is the public endpoint websites use to embed a video, and this is automated use of it. TikTok's Terms of Service restrict automated collection. Decide whether your use is acceptable before enabling this on a public deployment. |
 
 A deployment that shows TMDB-sourced data must display:
 
 > This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+TMDB's terms also require the **TMDB logo** beside that sentence wherever TMDB
+data is shown. The client shows the sentence only (`tmdbNotice` in
+`client/src/lib/brand/mirror/about.ts`, rendered in the About sheet and the
+guide); the logo is not shipped yet, so a Mirror deployment has to add it
+(TMDB publishes the files on its logos & attribution page) before showing
+TMDB-sourced data to the public.
 
 Latent Lab and Algorithmic Mirror are not affiliated with, endorsed by, or
 sponsored by YouTube, TikTok or Netflix. All trademarks are the property of
@@ -56,4 +63,27 @@ Azure OpenAI, Anthropic, Cohere, Google, Hugging Face, or a local Ollama).
 The content of your datasets is sent to that provider under your account and
 its terms. With Ollama, nothing leaves the machine; note that some local
 model weights carry their own non-commercial or acceptable-use terms (see
-"Licensing notes" in the repository `README.md`).
+"Licensing notes" in the repository `README.md` and the next section).
+
+## Model weights and gated downloads
+
+Weights are not covered by the licences of the packages that load them. Two
+cases need an operator's attention:
+
+- **`nomic-ai/nomic-embed-vision-v1.5`** is the OCR parser's default
+  `VISION_EMBED_MODEL` (`ocr_parser_service/vision_embedder.py`), downloaded
+  from Hugging Face on first use when `PARSER_VISION_EMBEDS=true`. Its weights
+  are released under **CC-BY-NC-4.0**, a non-commercial licence. A commercial
+  deployment must point `VISION_EMBED_MODEL` at a model with suitable terms or
+  leave the parser's vision lane off (the "paired" lane in ADR-081).
+- **Gated tokenizers.** To count tokens for an Ollama chat model, the servers
+  try the matching Hugging Face tokenizer before falling back to tiktoken
+  (`OLLAMA_TO_HF_TOKENIZER` in `processing_server/utils/tokenizer.py`; the same
+  table in `shared/ai_client/providers/ollama_provider.py`). The `llama*`
+  entries point at `meta-llama/*` repositories and the `gemma*` entries at
+  `google/gemma-2b`, which are gated: the download succeeds only with a Hugging
+  Face token (`HF_TOKEN`, read by `huggingface_hub`) belonging to an account
+  that accepted the model's licence; otherwise the load fails with a warning
+  and the tiktoken approximation is used. Accepting those licences binds you
+  to Meta's and Google's terms, and the Llama / Gemma weights pulled through
+  Ollama carry the same terms.

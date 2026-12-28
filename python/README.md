@@ -36,6 +36,11 @@ Point the server at a LatentLab deployment. In your MCP host's config
 }
 ```
 
+`LATENTLAB_API_URL` must be `https://` unless it points at localhost: a plain
+`http://` URL to any other host is refused (the API key would travel in
+clear text) unless `LATENTLAB_ALLOW_INSECURE_HTTP=1` is set deliberately.
+
+
 Restart the host. A new tool group `latentlab_*` becomes available.
 
 ## MCP — auth (one-time per user)
@@ -47,7 +52,9 @@ The first call to any tool that needs auth runs the device-code flow:
 2. User signs in to the deployment, lands on `/device`, types the
    code, clicks "Approve."
 3. Server polls `POST /v1/auth/device/poll` and persists the
-   returned API key under `~/.latentlab/credentials.json`.
+   returned API key under `~/.config/latentlab/credentials.json`
+   (`$XDG_CONFIG_HOME/latentlab/credentials.json` when that variable is set),
+   mode 0600.
 
 After that, every tool reuses the saved key. Run
 `latentlab_logout` to forget it.
@@ -102,7 +109,7 @@ stored as a repo secret. To cut a release:
 
 1. Bump `version` in `pyproject.toml` (the installed `__version__` is
    read from package metadata, so there's only one place to edit).
-2. Commit on `dev`.
+2. Commit on `main`.
 3. Tag and push:
 
    ```bash

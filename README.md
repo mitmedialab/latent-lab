@@ -38,7 +38,7 @@ Latent Lab is a powerful platform for analyzing and visualizing high-dimensional
   <img alt="Latent Lab system architecture — surfaces (each entry point labeled with its credential), core runtime, and state & models" src="docs/img/architecture-light.png">
 </picture>
 
-Reading the diagram: solid lines are REST/HTTP, dashed is the bidirectional WebSocket (`:8765` — progress events down, re-cluster/UMAP commands up), dotted is the internal control HTTP API (`:8766`), and hollow pipes are shared disk volumes. Numbered badges trace the hero flow from upload to explorable map. Cerulean-accented groups are the opt-in v2 engine plane (`settings.engine="v2"`, ADR-068..072) — the legacy 12-step pipeline remains the default.
+Reading the diagram: solid lines are REST/HTTP, dashed is the bidirectional WebSocket (`:8765` — progress events down, re-cluster/UMAP commands up), dotted is the internal control HTTP API (`:8766`), and hollow pipes are shared disk volumes. Numbered badges trace the hero flow from upload to explorable map. Cerulean-accented groups are the v2 engine plane (ADR-068..072) — since ADR-078 the default for new datasets on the doors at parity (CSV / Google Sheets / SDK, partner push, Generate, local live folders), with the legacy 12-step pipeline beside it (`LATENTLAB_DEFAULT_ENGINE=legacy` or a dataset's `settings.engine` select it).
 
 **Interactive version:** open [`docs/architecture-diagram.html`](docs/architecture-diagram.html) in any browser — hovering a service isolates its connections (GitHub strips scripts from READMEs, so it can't run inline here). A print-ready vector PDF is at [`docs/architecture-figure.pdf`](docs/architecture-figure.pdf). Figures are re-rendered with `make render-arch`.
 
@@ -770,15 +770,18 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [uv](https://github.com/astral-sh/uv) | Python dependency installer at image build; provisions managed Python in Electron | MIT OR Apache-2.0 |
 | [pnpm](https://github.com/pnpm/pnpm) | Package manager for the web client | MIT |
 | [docling](https://github.com/docling-project/docling) | PDF/DOCX/PPTX layout parsing, table structure and chunking — **vendored** as a modified copy at `ocr_parser_service/custom_docling/` (upstream between v2.63.0 and v2.64.0, 163 files; see [`NOTICE`](NOTICE)) | MIT |
-| [Chromium](https://github.com/chromium/chromium) | Headless browser (via Playwright) for the TikTok algorithmic-mirror pipeline | BSD-3-Clause |
+| [Chromium](https://github.com/chromium/chromium) | Downloaded into the processing-server and generate-worker images by `playwright install chromium`; no code path launches it since the TikTok lookup moved to TikTok's oEmbed endpoint (removal candidate) | BSD-3-Clause |
+| [FFmpeg](https://github.com/FFmpeg/FFmpeg) | Playwright's own minimal build, downloaded beside Chromium by the same `playwright install chromium` step; nothing invokes it | **LGPL-2.1-or-later** |
+| [libvips](https://github.com/libvips/libvips) | Image processing library that the client's `sharp` dependency ships prebuilt (`@img/sharp-libvips-*`) for `next/image` thumbnail optimisation, in the client image and the desktop app's bundled client | **LGPL-3.0-or-later** (the prebuilt bundle) |
 | [Poppler](https://gitlab.freedesktop.org/poppler/poppler) | PDF rasterization for dataset thumbnails; invoked out-of-process by `pdf2image` | **GPL-2.0-or-later** |
 | [Git](https://github.com/git/git) | `clone` / `blame` / `rev-parse` driving live-URL git datasets and author-level chunking | **GPL-2.0** |
-| [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) | OCR engine installed in the parser image for scanned documents | Apache-2.0 |
+| [RapidOCR](https://github.com/RapidAI/RapidOCR) | OCR engine the vendored docling's automatic selection (`custom_docling/docling/models/auto_ocr_model.py`) uses for scanned pages on Linux; a core dependency of the vendored docling (`ocrmac` takes its place on macOS) | Apache-2.0 |
+| [Tesseract OCR](https://github.com/tesseract-ocr/tesseract) | Installed in the parser image (`tesseract-ocr`, `tesseract-ocr-eng`) but not selected by docling's automatic OCR path, which picks RapidOCR there | Apache-2.0 |
 | [NGINX](https://github.com/nginx/nginx) | Reverse proxy for the proxy deployment (`nginx/example.host.conf`) | BSD-2-Clause |
-| [Geist / Geist Mono](https://github.com/vercel/geist-font) | Client UI typefaces, loaded from the Google Fonts CDN | OFL-1.1 |
-| [Instrument Serif](https://github.com/Instrument/instrument-serif) | Display typeface for the Algorithmic Mirror brand, loaded from the Google Fonts CDN | OFL-1.1 |
-| [Instrument Sans](https://github.com/Instrument/instrument-sans) | Body and map-label typeface for the Algorithmic Mirror brand, loaded from the Google Fonts CDN | OFL-1.1 |
-| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | Monospace typeface for labels and readouts on the Algorithmic Mirror brand, loaded from the Google Fonts CDN | OFL-1.1 |
+| [Geist / Geist Mono](https://github.com/vercel/geist-font) | Client UI typefaces on every brand, loaded from the Google Fonts CDN (the default stylesheet link in `client/src/app/layout.tsx`; Algorithmic Mirror's own link in `client/src/lib/brand/registry.ts`) | OFL-1.1 |
+| [Cormorant Garamond](https://github.com/CatharsisFonts/Cormorant) | Headings and body copy of the platform's public landing (`--ll-serif` in `brand/platform/tokens.css`), loaded from the Google Fonts CDN | OFL-1.1 |
+| [Instrument Serif](https://github.com/Instrument/instrument-serif) | Requested by the default Google Fonts stylesheet link in `client/src/app/layout.tsx`, but no stylesheet references it any more (removal candidate) | OFL-1.1 |
+| Gridular (Mark Bloom, [CoType Foundry](https://www.cotypefoundry.com/)) | Headline and numeral typeface of the Algorithmic Mirror brand, bundled unmodified at `client/public/brand/mirror/fonts/Gridular-Regular.woff2`; the ND term is why the file is never modified or subset and the credit stays at the foot of the Mirror landing | **CC-BY-ND-4.0** |
 
 ### Backend packages (Python)
 
@@ -807,7 +810,7 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [google-cloud-storage](https://github.com/googleapis/google-cloud-python) | GCS bucket uploads/downloads for the cloud storage backend | Apache-2.0 |
 | [google-genai](https://github.com/googleapis/python-genai) | Gemini chat/embedding provider in the AI client abstraction | Apache-2.0 |
 | [gspread](https://github.com/burnash/gspread) | Reads Google Sheets for sheet-sourced dataset uploads | MIT |
-| [hdbscan](https://github.com/scikit-learn-contrib/hdbscan) | Density clustering for top-down topic mode and sub-clustering | MIT |
+| [hdbscan](https://github.com/scikit-learn-contrib/hdbscan) | Density clustering for top-down topic mode and sub-clustering | BSD-3-Clause |
 | [httpx](https://github.com/encode/httpx) | HTTP client for OCR parser calls, Azure OpenAI, and the MCP SDK | BSD-3-Clause |
 | [huggingface-hub](https://github.com/huggingface/huggingface_hub) | Downloads HF model weights and tokenizers for parsers and embedders | Apache-2.0 |
 | [lap](https://github.com/gatagat/lap) | Jonker-Volgenant assignment behind the /lapjv grid-snap layout endpoint | BSD-2-Clause |
@@ -816,7 +819,6 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [minio](https://github.com/minio/minio-py) | S3 client for the self-hosted object store holding uploads, thumbnails, embeddings | Apache-2.0 |
 | [mlx](https://github.com/ml-explore/mlx) | Apple-silicon GPU array backend for the native macOS parser's VLM captioning | MIT |
 | [mlx-vlm](https://github.com/Blaizzy/mlx-vlm) | Local Apple-Silicon vision-language captioning of images and PDF pages | MIT |
-| [notion-client](https://github.com/ramnes/notion-sdk-py) | Creates Notion pages from the /email-to-notion endpoint | MIT |
 | [numbers-parser](https://github.com/masaccio/numbers-parser) | Reads uploaded Apple Numbers (.numbers) exports, e.g. Netflix viewing history | MIT |
 | [numpy](https://github.com/numpy/numpy) | Core array math for embeddings, projections, clustering and topic geometry | BSD-3-Clause |
 | [ocrmac](https://github.com/straussmaximilian/ocrmac) | macOS Vision OCR backend the vendored docling parser selects on Apple hardware | MIT |
@@ -827,11 +829,12 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [pg8000](https://codeberg.org/tlocke/pg8000) | Pure-Python Postgres DBAPI driver behind every SQLAlchemy engine | BSD-3-Clause |
 | [pillow](https://github.com/python-pillow/Pillow) | Image decode/resize for thumbnails, sprite atlases and OCR handlers | MIT-CMU |
 | [pillow-heif](https://github.com/bigcat88/pillow_heif) | Registers the HEIC/HEIF opener so iPhone photos parse | BSD-3-Clause |
-| [playwright](https://github.com/Microsoft/playwright-python) | Headless Chromium scraping for the TikTok algorithmic-mirror pipeline | Apache-2.0 |
+| [playwright](https://github.com/Microsoft/playwright-python) | Imported by the app server (`playwright.async_api`) but never invoked, and the `install chromium` step that puts Chromium and ffmpeg into the processing-server and generate-worker images; the TikTok pipeline uses oEmbed now, so this is a removal candidate | Apache-2.0 |
 | [pydantic](https://github.com/pydantic/pydantic) | Request/response and settings models for FastAPI routes, auth schemas, and MCP tool args | MIT |
 | [pydantic-settings](https://github.com/pydantic/pydantic-settings) | Env-var-backed settings/accelerator config objects for the vendored Docling parser | MIT |
 | [pyjwt](https://github.com/jpadilla/pyjwt) | Mints/verifies NextAuth-compatible JWTs, WS tokens, and tenant RS256 SSO assertions | MIT |
 | [pymupdf](https://github.com/pymupdf/pymupdf) | OCR parser service only: text-extraction fallback for PDFs whose fonts PDFium cannot decode, and the scanned-PDF preflight before OCR | **AGPL-3.0-only** OR Artifex Commercial |
+| [pynndescent](https://github.com/lmcinnes/pynndescent) | Approximate nearest-neighbour graphs behind umap-learn's reduction (declared in both servers) | BSD-2-Clause |
 | [pypandoc](https://github.com/JessicaTegner/pypandoc) | Converts RTF documents to plain text for thumbnail/preview snippets | MIT |
 | [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) | PDFium page rendering/text extraction backend for the vendored Docling PDF parser, and the processing server's own PDF text fallback | Apache-2.0 OR BSD-3-Clause |
 | [pytest](https://github.com/pytest-dev/pytest) | Runs the `tests/` suite in CI and locally; installed ad hoc, not declared in any manifest | MIT |
@@ -860,7 +863,7 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [torch](https://github.com/pytorch/pytorch) | Tensor runtime for CLIP/SigLIP2 and nomic-embed-vision image embedding | BSD-3-Clause |
 | [tqdm](https://github.com/tqdm/tqdm) | Progress bars for pipeline loops: embedding, topics, dates, dataset removal | MPL-2.0 AND MIT |
 | [transformers](https://github.com/huggingface/transformers) | Loads HF CLIP/SigLIP2/nomic-vision models and AutoTokenizer for Ollama chunking | Apache 2.0 License |
-| [umap-learn](https://github.com/lmcinnes/umap) | UMAP reduction producing the 2D/3D embedding map coordinates | MIT |
+| [umap-learn](https://github.com/lmcinnes/umap) | UMAP reduction producing the 2D/3D embedding map coordinates | BSD-3-Clause |
 | [urllib3](https://github.com/urllib3/urllib3) | Pooled retrying HTTP transport injected into the S3 storage client | MIT |
 | [uvicorn](https://github.com/Kludex/uvicorn) | ASGI server running app-server, processing-server HTTP API, and OCR parser | BSD-3-Clause |
 | [watchdog](https://github.com/gorakhargosh/watchdog) | Filesystem observer powering live_folder dataset auto-sync watchers | Apache-2.0 |
@@ -876,6 +879,7 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [@deck.gl/react](https://github.com/visgl/deck.gl) | DeckGL React component and DeckGLRef used by lasso/bounding-box selection tools | MIT |
 | [@emotion/react](https://github.com/emotion-js/emotion) | Styling engine MUI components render through; never imported by our code | MIT |
 | [@emotion/styled](https://github.com/emotion-js/emotion) | styled() backend MUI's styled-engine uses for Tooltip/Table components | MIT |
+| [@mui/icons-material](https://github.com/mui/material-ui) | Material icon components on the platform's public landing (`brand/platform/Landing.tsx`, `AgentMcpPanel.tsx`) | MIT |
 | [@mui/material](https://github.com/mui/material-ui) | Tooltips across the toolbar/settings and the Table+Checkbox of the ListView | MIT |
 | [@radix-ui/react-slider](https://github.com/radix-ui/primitives) | Primitive behind the app's shared slider control (timeline/threshold inputs) | MIT |
 | [@radix-ui/react-tabs](https://github.com/radix-ui/primitives) | Primitive behind the shared tabs component used in side panels | MIT |
@@ -896,7 +900,6 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [@typescript-eslint/parser](https://github.com/typescript-eslint/typescript-eslint) | Type-aware ESLint parser for the client's TS/TSX lint pass | MIT |
 | [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react) | Enables JSX/Fast-Refresh transform for the Vitest component test suite | MIT |
 | [autoprefixer](https://github.com/postcss/autoprefixer) | Adds vendor prefixes to the Tailwind/PostCSS output for the client stylesheet | MIT |
-| [axios](https://github.com/axios/axios) | POSTs word/axis-label re-embedding requests from the semantic Graph page | MIT |
 | [class-variance-authority](https://github.com/joe-bell/cva) | Declares the shared Button's variant/size Tailwind class matrix | Apache-2.0 |
 | [classnames](https://github.com/JedWatson/classnames) | Conditional Tailwind class composition across upload, preview-table and UI primitives | MIT |
 | [d3](https://github.com/d3/d3) | Density-contour generation and convex hulls for the embedding map's cluster shapes | ISC |
@@ -943,21 +946,14 @@ no CLI or Dockerfile invokes them, and no live dependency requires them.
 
 | Component | What it would do | License | Declared in |
 |---|---|---|---|
-| [@mui/icons-material](https://github.com/mui/material-ui) | Would supply Material icon components; nothing in the client imports it | MIT | client |
-| [@next/font](https://github.com/vercel/next.js) | Would self-host and optimize web fonts; superseded by built-in next/font | MIT | client |
 | [@radix-ui/react-dialog](https://github.com/radix-ui/primitives) | Would provide the accessible modal primitive; app uses a hand-rolled modal instead | MIT | client |
 | [@tanstack/eslint-plugin-query](https://github.com/TanStack/query) | Would lint React Query hook usage; not registered in the ESLint config | MIT | client (dev) |
 | [@types/classnames](https://github.com/DefinitelyTyped/DefinitelyTyped) | Would type classnames, which already ships its own declarations | MIT | client |
 | [@types/date-fns](https://github.com/DefinitelyTyped/DefinitelyTyped) | Would type date-fns, which has shipped its own declarations since v2 | MIT | client |
-| [@types/jsonwebtoken](https://github.com/DefinitelyTyped/DefinitelyTyped) | Would type the jsonwebtoken sign/verify API for tenant/iframe SSO JWTs | MIT | client |
-| [@vercel/analytics](https://github.com/vercel/analytics) | Would report page-view and event analytics; nothing in the client imports it | MIT | client |
-| [deck.gl](https://github.com/visgl/deck.gl) | WebGL layer bundle for the embedding map; scoped @deck.gl/* used instead | MIT | client |
 | [eslint-config-prettier](https://github.com/prettier/eslint-config-prettier) | Would disable ESLint rules that conflict with Prettier formatting | MIT | client (dev) |
 | [eslint-plugin-next](https://www.npmjs.com/package/eslint-plugin-next) | Would add Next.js-specific lint rules (real rules ship as @next/eslint-plugin-next) | MIT | client (dev) |
 | [eslint-plugin-prettier](https://github.com/prettier/eslint-plugin-prettier) | Would surface Prettier formatting deviations as ESLint errors | MIT | client (dev) |
 | [flubber](https://github.com/veltman/flubber) | Would interpolate between SVG shapes for morphing animations; nothing in the client imports it | MIT | client |
-| [jsonwebtoken](https://github.com/auth0/node-jsonwebtoken) | Would sign/verify JWTs; the client uses jose for that instead | MIT | client |
-| [openai](https://github.com/openai/openai-node) | Would call the OpenAI API from the browser; all model calls go through the Python servers | Apache-2.0 | client |
 | [postinstall-postinstall](https://github.com/ds300/postinstall-postinstall) | Would keep patch-package's postinstall hook firing under Yarn installs | MIT | client |
 | [range-slider-input](https://github.com/n3r4zzurr0/range-slider-input) | Would supply the dual-handle range slider for the timeline / metadata range filters | MIT | client |
 | [react-loading-icons](https://github.com/dkress59/react-loading-icons) | Would render animated SVG spinners for processing/loading states | MIT | client |
@@ -976,7 +972,6 @@ no CLI or Dockerfile invokes them, and no live dependency requires them.
 | [nomic](https://github.com/nomic-ai/nomic) | Would be the Nomic Atlas API/dataset client; nothing here calls it — the project only names nomic-embed-* models served via Ollama/HuggingFace | Apache-2.0 | app_server, processing_server |
 | [pathlib](https://pypi.org/project/pathlib/) | PyPI backport of the stdlib pathlib module (Python 2 era) | MIT | processing_server |
 | [pinecone-client](https://github.com/pinecone-io/pinecone-python-client) | Would be the client for a hosted Pinecone vector index | Other/Proprietary | processing_server |
-| [psycopg2-binary](https://github.com/psycopg/psycopg2) | Would be the libpq C driver for Postgres; the code uses pg8000 instead | LGPL-3.0-or-later | app_server, processing_server |
 | [pydot](https://github.com/pydot/pydot) | Would render Graphviz DOT graphs (workflow/graph visualisation) | MIT | processing_server |
 | [python-jose](https://github.com/mpdavis/python-jose) | Would sign/verify the shared NextAuth JWTs; the backend uses PyJWT for that instead | MIT | app_server |
 | [rdflib](https://github.com/RDFLib/rdflib) | Would provide RDF graph parsing/serialization; nothing in the tree builds or reads RDF | BSD-3-Clause | processing_server |
@@ -987,6 +982,15 @@ no CLI or Dockerfile invokes them, and no live dependency requires them.
 | [unstructured-inference](https://github.com/Unstructured-IO/unstructured-inference) | Would run local layout-detection models for unstructured's PDF partitioning | Apache-2.0 | processing_server |
 | [unstructured-pytesseract](https://github.com/madmaze/pytesseract) | Would OCR scanned pages via Tesseract for the unstructured PDF path | Apache-2.0 | processing_server |
 | [xlrd](https://github.com/python-excel/xlrd) | Would read legacy .xls workbooks; .xls is delegated to the OCR parser instead | BSD-3-Clause | processing_server |
+
+**Removed in the open-source hardening change:** the umbrella `deck.gl` bundle
+and `@deck.gl/aggregation-layers` (the other scoped `@deck.gl/*` packages
+stay), `d3-array` and `d3-scale` with their `@types/*` (never imported),
+`@vercel/analytics`, the browser-side `openai` SDK, `jsonwebtoken` with
+`@types/jsonwebtoken`, `@next/font` and `axios` (with the semantic Graph page
+that was its only caller) from the client manifest, and `psycopg2-binary`
+(LGPL-3.0) from both server manifests — every database connection goes through
+`pg8000`.
 
 **The `unstructured` stack is the largest single block of dead weight.** All three
 roots (`unstructured`, `unstructured-inference`, `unstructured-pytesseract`) are
@@ -1020,8 +1024,22 @@ the exceptions worth tracking:
   is 0BSD.** Releases up to 6.x were LGPL-2.1-or-later; do not pin below 7.
 - **Poppler and Git are GPL**, but are invoked as separate processes rather than
   linked, which is the usual boundary for that distinction.
-- **`psycopg2-binary` is LGPL-3.0** and is in the unused table — the code uses
-  `pg8000` (BSD-3-Clause) for every database connection.
+- **`psycopg2-binary` (LGPL-3.0) is removed** from both server manifests in the
+  open-source hardening change — the code uses `pg8000` (BSD-3-Clause) for every
+  database connection.
+- **Two LGPL binaries ride along with dependencies:** the prebuilt libvips the
+  client's `sharp` installs (`@img/sharp-libvips-*`, LGPL-3.0-or-later, in the
+  client image and the desktop app's bundled client) and the ffmpeg build
+  `playwright install chromium` downloads into the processing-server and
+  generate-worker images (LGPL-2.1-or-later). Both are used, if at all, as
+  separate binaries; neither is listed in `electron-app/THIRD-PARTY-NOTICES.md`
+  yet.
+- **GPU builds pull NVIDIA software under NVIDIA's EULA**, not an open-source
+  license: `ocr_parser_service/Dockerfile.gpu` starts from the `nvidia/cuda`
+  cuDNN runtime image and installs CUDA PyTorch wheels, and
+  `--build-arg TORCH_VARIANT=cuda` on the server Dockerfiles installs PyTorch
+  wheels that bundle CUDA / cuDNN. The default (CPU-only) images contain none
+  of it.
 - The macOS `.dmg` bundles Homebrew-sourced PostgreSQL support libraries,
   including **`libreadline` (GPL-3.0)** and **`libintl` (LGPL-2.1)**. Every
   component a desktop build bundles, with the source locations those licenses
@@ -1030,9 +1048,16 @@ the exceptions worth tracking:
   which also ships inside the app.
 - Model weights pulled at runtime are **not** covered by the licenses above:
   Llama 3/3.1 and Gemma ship under Meta's and Google's own non-OSI terms with
-  acceptable-use and redistribution conditions, and `nomic-embed-vision-v1.5`
-  has historically been non-commercial. These download on first use only when
-  `AI_PROVIDER=ollama` or a local vision provider is selected.
+  acceptable-use and redistribution conditions; `nomic-ai/nomic-embed-vision-v1.5`
+  — the OCR parser's default `VISION_EMBED_MODEL`, used when
+  `PARSER_VISION_EMBEDS=true` — is **CC-BY-NC-4.0 (non-commercial)**; and the
+  tokenizer fallbacks for Ollama chat models (`processing_server/utils/tokenizer.py`,
+  `shared/ai_client/providers/ollama_provider.py`) map `llama*` / `gemma*` to
+  gated `meta-llama/*` and `google/gemma-*` Hugging Face repositories, which
+  download only with an accepted licence and a Hugging Face token (otherwise the
+  code falls back to tiktoken). These download on first use only when
+  `AI_PROVIDER=ollama` or a local vision provider is selected. See
+  [`docs/third-party-terms.md`](docs/third-party-terms.md).
 
 [`NOTICE`](NOTICE) records the vendored code and the copyleft software a
 deployment installs or bundles. The third-party APIs and data sources that the

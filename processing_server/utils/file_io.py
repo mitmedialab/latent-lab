@@ -43,10 +43,14 @@ def _read_path_bytes(
 ) -> Optional[bytes]:
     """Read file bytes from disk lazily, skipping if oversized.
 
-    Returns ``None`` for missing files, read errors, or files larger than
-    ``max_bytes`` (when ``max_bytes`` is non-zero).
+    Returns ``None`` for missing files, read errors, symbolic links (a link
+    in a watched folder can point anywhere on this machine), or files larger
+    than ``max_bytes`` (when ``max_bytes`` is non-zero).
     """
     try:
+        if os.path.islink(path):
+            logger.warning(f"Skipping {path}: symbolic links are not read")
+            return None
         if max_bytes and os.path.getsize(path) > max_bytes:
             logger.warning(
                 f"Skipping {path}: size exceeds MAX_FILE_BYTES_FOR_PROCESSING "

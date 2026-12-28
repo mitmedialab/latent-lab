@@ -54,6 +54,11 @@ reducer_association_table = Table(
 
 class Dataset(Base):
     __tablename__ = "dataset"
+    # One slug per dataset: it is the URL path segment and the storage key
+    # prefix. Named like the index migration b7c8d9e0f1a2 creates (``IF NOT
+    # EXISTS`` there), so a database made by create_all and one that was
+    # migrated carry the same index.
+    __table_args__ = (sa.Index("uq_dataset_slug", "slug", unique=True),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str]

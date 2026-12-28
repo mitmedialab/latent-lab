@@ -622,8 +622,12 @@ def test_utility_endpoints_require_sign_in(world, method, path, payload):
     assert r.status_code == 401
 
 
-def test_system_settings_readable_when_signed_in(world):
-    r = world["client"].get("/system-settings", headers=_h(world, "u1"))
+def test_system_settings_readable_by_admins_only(world):
+    # Deployment-wide configuration (masked provider keys, endpoint URLs):
+    # the AI Settings modal reads it in admin mode only; a user's own tier
+    # is GET /v1/auth/me/settings.
+    assert world["client"].get("/system-settings", headers=_h(world, "u1")).status_code == 403
+    r = world["client"].get("/system-settings", headers=_h(world, "admin"))
     assert r.status_code == 200
     body = r.json()
     # Masked keys only — never raw values.

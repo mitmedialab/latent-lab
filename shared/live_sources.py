@@ -541,6 +541,100 @@ def resolve_local_folder(source_url: str) -> str:
     )
 
 
+#: Where the Docker stacks mount ``DATASETS_PATH`` inside the processing
+#: server (``docker-compose*.yaml``). A legacy live-folder link stores the
+#: HOST path; readers inside the container map it back to the mount.
+CONTAINER_DATASETS_MOUNT = "/app/datasets"
+
+
+def _host_container_twins(path: str) -> list:
+    """``path`` plus its counterpart across the ``DATASETS_PATH`` ↔
+    ``CONTAINER_DATASETS_MOUNT`` mapping, when the environment names the
+    host path; just ``path`` otherwise."""
+    out = [path]
+    host_root = os.environ.get("DATASETS_PATH", "").strip()
+    if host_root:
+        host_root = os.path.expandvars(os.path.expanduser(host_root)).rstrip("/")
+    if host_root:
+        if path == host_root or path.startswith(host_root + "/"):
+            out.append(CONTAINER_DATASETS_MOUNT + path[len(host_root):])
+        elif path == CONTAINER_DATASETS_MOUNT or path.startswith(CONTAINER_DATASETS_MOUNT + "/"):
+            out.append(host_root + path[len(CONTAINER_DATASETS_MOUNT):])
+    return out
+
+
+def dataset_local_roots(dataset) -> list:
+    """The directories a dataset's items may legitimately point into with
+    ``file://`` refs, as realpaths — EMPTY for anything that is not a file
+    source (a CSV / sheet, a push stream, a Generate collection, a
+    multipart upload to object storage). A git / Drive dataset's working
+    tree; a ``folder`` source's allow-listed folder; a legacy live
+    folder's watched path together with its host / container twin. The
+    thumbnail renderer and the top-down labeller open a local ref only
+    inside one of these (``contained_local_file``); a ``file://`` that
+    arrived in a CSV cell has no root and is never opened."""
+    source_type = (getattr(dataset, "source_type", None) or "").strip()
+    data_type = (getattr(dataset, "data_type", None) or "").strip()
+    dataset_id = getattr(dataset, "id", None)
+    roots: list = []
+    if source_type in ("git", "gdrive"):
+        if dataset_id is not None:
+            roots.append(working_tree_path(dataset_id))
+    elif source_type == "folder":
+        try:
+            roots.append(resolve_local_folder(getattr(dataset, "source_url", None) or ""))
+        except ValueError:
+            pass
+    elif not source_type and data_type == "live_folder":
+        folder_path = (getattr(dataset, "folder_path", None) or "").strip()
+        if folder_path:
+            roots.extend(_host_container_twins(os.path.expanduser(folder_path)))
+    return [os.path.realpath(r) for r in roots if r]
+
+
+def contained_local_file(ref: Optional[str], roots) -> tuple:
+    """``(real path, None)`` when ``ref`` — a ``file://`` URL or a bare
+    path — names an existing regular file inside one of ``roots`` (symlinks
+    resolved, the host ↔ container mapping applied), else ``(None,
+    reason)``. Never raises; with no roots nothing is contained."""
+    text = str(ref or "").strip()
+    if not text:
+        return None, "empty ref"
+    path = text[len("file://"):] if text.startswith("file://") else text
+    if not path or "://" in path:
+        return None, "not a local file reference"
+    real_roots = [os.path.realpath(r) for r in (roots or []) if r]
+    if not real_roots:
+        return None, "this dataset has no local file root"
+    found = None
+    for candidate in _host_container_twins(os.path.expanduser(path)):
+        real = os.path.realpath(candidate)
+        if os.path.isfile(real):
+            found = real
+            break
+    if found is None:
+        return None, "no such file"
+    for root in real_roots:
+        try:
+            if os.path.commonpath([root, found]) == root:
+                return found, None
+        except ValueError:
+            continue
+    return None, "the file is outside the dataset's local roots"
+
+
+def public_http_link(value) -> Optional[str]:
+    """``value`` when it is an ``http://`` / ``https://`` URL — what a CSV
+    cell or a push payload may put in an item's link — else None. A
+    ``file://`` or any other scheme arriving in user data never becomes a
+    link the viewer opens or a worker is asked to read; file sources
+    build their own ``file://`` links from paths they walked."""
+    text = str(value or "").strip()
+    if text.lower().startswith(("http://", "https://")):
+        return text
+    return None
+
+
 def push_source_path(source_type: str, dataset_id: int) -> str:
     return os.path.join(live_sources_root(), source_type, str(dataset_id))
 

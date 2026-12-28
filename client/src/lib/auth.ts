@@ -6,8 +6,23 @@ import type { JWT } from 'next-auth/jwt'; // ADD THIS
 import type { JWTEncodeParams, JWTDecodeParams } from 'next-auth/jwt'; // ADD THIS
 import { BASE_URL } from '@/constants';
 
-// Create a TextEncoder for the secret
-const secret = new TextEncoder().encode(process.env.AUTH_SECRET || '');
+// The HMAC key every session token is signed with. Without AUTH_SECRET
+// the key would be the empty string — a token anyone can forge — so a
+// RUNNING server refuses to load this module instead. `next build` also
+// evaluates it (collecting page data) and a build has no secrets: the
+// Docker image is built without one and the desktop app generates its
+// AUTH_SECRET on first run (electron-app/native/setup.js), so the build
+// phase is the one exemption. The middleware's session gate fails closed
+// on the same condition (lib/sessionToken.ts).
+const AUTH_SECRET = process.env.AUTH_SECRET || '';
+if (!AUTH_SECRET && process.env.NEXT_PHASE !== 'phase-production-build') {
+    throw new Error(
+        'AUTH_SECRET is not set. The client cannot sign or verify sessions without it: ' +
+            'set AUTH_SECRET in the client environment (generate one with `openssl rand -hex 32`) ' +
+            'to the same value the app server uses.'
+    );
+}
+const secret = new TextEncoder().encode(AUTH_SECRET);
 
 declare module 'next-auth' {
     interface Session extends DefaultSession {

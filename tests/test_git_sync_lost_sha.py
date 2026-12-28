@@ -136,10 +136,11 @@ def test_lost_commit_is_fetched_and_the_sync_is_a_delta(monkeypatch, tmp_path):
 
     sha_fetches = [c for c in calls if c[0] == "fetch" and c[-1] == OLD]
     assert len(sha_fetches) == 1
-    # Shallow like the clone, and the remote URL carries the token only on
-    # the wire (never the stored remote name).
+    # Shallow like the clone; the URL in argv is the plain one (the token
+    # authenticates through the environment — test_git_sync_hardening.py).
     assert "--depth=1" in sha_fetches[0]
-    assert "secret-token" in sha_fetches[0][-2]
+    assert sha_fetches[0][-2] == "https://github.com/example/repo.git"
+    assert "secret-token" not in " ".join(sha_fetches[0])
 
 
 def test_unreachable_commit_falls_back_to_full_state(monkeypatch, tmp_path):

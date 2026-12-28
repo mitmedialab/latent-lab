@@ -73,7 +73,9 @@ async function start() {
   // Build environment for the client
   const env = { ...process.env, ...runtime.env };
   env.PORT = String(port);
-  env.HOSTNAME = '0.0.0.0';
+  // Loopback only: the app's own window is the one client of this server.
+  // On 0.0.0.0 every device on the LAN could reach the signed-in session.
+  env.HOSTNAME = '127.0.0.1';
 
   // Read .env for NEXT_PUBLIC_* and auth vars
   const envFile = paths.envFilePath();

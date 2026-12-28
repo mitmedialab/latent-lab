@@ -36,22 +36,34 @@ export function readSessionCookie(cookies: CookieReader): string | null {
     return null;
 }
 
+let warnedMissingSecret = false;
+
 /**
  * Whether the request carries a valid session. Verifies the HS256
  * signature with AUTH_SECRET, exactly as lib/auth.ts signed it.
  *
- * If AUTH_SECRET is missing from the environment we cannot verify
- * anything; rather than lock every user out of the app, fall back to
- * "a session cookie is present" and let the API reject it. A
- * misconfigured deployment then behaves as it did before this gate
- * existed instead of becoming unusable.
+ * If AUTH_SECRET is missing from the environment nothing can be verified
+ * — and nothing can have been signed either, since lib/auth.ts refuses to
+ * load without it — so the gate fails CLOSED: no request has a session.
+ * (It used to fall back to "a cookie is present", which let any
+ * `authjs.session-token` cookie through on a misconfigured deployment.)
+ * The misconfiguration is logged once so the operator sees it.
  */
 export async function hasValidSession(cookies: CookieReader): Promise<boolean> {
     const token = readSessionCookie(cookies);
     if (!token) return false;
 
     const secret = process.env.AUTH_SECRET;
-    if (!secret) return true;
+    if (!secret) {
+        if (!warnedMissingSecret) {
+            warnedMissingSecret = true;
+            console.error(
+                'AUTH_SECRET is not set: no session can be verified, so every gated route is refused. ' +
+                    'Set AUTH_SECRET in the client environment.'
+            );
+        }
+        return false;
+    }
 
     try {
         await jose.jwtVerify(token, new TextEncoder().encode(secret), {

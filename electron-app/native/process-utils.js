@@ -282,22 +282,60 @@ function isPortListening(port) {
   }
 }
 
-/** Kill all processes listening on a given port. */
+/**
+ * Of the processes listening on a port, the ones that are OURS: a row of the
+ * `ps -E` listing (pid + argv + environment) whose pid is a listener and
+ * that carries one of orphan-cleanup's fingerprints (the LATENTLAB_INSTANCE
+ * tag, or a path under the data root / app source / bundled bin), minus the
+ * excluded pids (ourselves and our ancestors). Pure; same selection rule as
+ * orphan-cleanup.selectOrphans, so a third-party program that happens to
+ * hold one of our preferred ports is never a candidate.
+ */
+function selectOwnedListeners(listenerPids, procs, fingerprints, excludedPids) {
+  const wanted = new Set((listenerPids || []).map((p) => parseInt(p, 10)).filter(Number.isFinite));
+  if (wanted.size === 0 || !Array.isArray(procs)) return [];
+  // Lazy: orphan-cleanup requires this module.
+  const { selectOrphans } = require('./orphan-cleanup');
+  return selectOrphans(
+    procs.filter((row) => row && wanted.has(row.pid)),
+    fingerprints,
+    excludedPids,
+  );
+}
+
+/**
+ * Kill the Latent Lab processes listening on a port (a stale server from a
+ * crashed run). Only processes orphan-cleanup would recognise as ours are
+ * signalled — this used to SIGKILL whatever held the port, which on a
+ * shared default (3000, 8000, 9000, 11434) is as likely to be the user's
+ * own dev server or Ollama.app. Returns the number killed.
+ */
 function killProcessesOnPort(port) {
+  let pids = [];
   try {
     const result = execSync(
       `lsof -ti :${port} -sTCP:LISTEN 2>/dev/null`,
       { encoding: 'utf-8', timeout: 5000 }
     ).trim();
-    if (result) {
-      const pids = result.split('\n').filter(Boolean);
-      for (const p of pids) {
-        try { process.kill(parseInt(p), 'SIGKILL'); } catch (_) {}
-      }
-      return pids.length;
-    }
-  } catch (_) {}
-  return 0;
+    pids = result ? result.split('\n').filter(Boolean) : [];
+  } catch (_) {
+    return 0;
+  }
+  if (pids.length === 0) return 0;
+
+  let fingerprints = [];
+  try { fingerprints = require('./orphan-cleanup').buildFingerprints(); } catch (_) {}
+  if (fingerprints.length === 0) return 0;
+  const procs = listAllProcessesWithEnv();
+  if (procs.length === 0) return 0;
+  const excluded = getAncestorPids(process.pid);
+  excluded.add(process.pid);
+
+  const ours = selectOwnedListeners(pids, procs, fingerprints, excluded);
+  for (const { pid } of ours) {
+    try { process.kill(pid, 'SIGKILL'); } catch (_) {}
+  }
+  return ours.length;
 }
 
 /** Gracefully stop a child process: SIGTERM then SIGKILL after timeout. */
@@ -373,6 +411,7 @@ module.exports = {
   waitForProcessOutput,
   isPortListening,
   killProcessesOnPort,
+  selectOwnedListeners,
   stopProcess,
   findCommand,
   findPython,

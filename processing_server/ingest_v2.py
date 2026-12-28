@@ -53,6 +53,7 @@ SKIP_NO_TEXT = "document without extractable text"
 SKIP_TOO_LARGE = "too large"
 SKIP_UNREADABLE = "not readable as text"
 SKIP_EMPTY = "empty"
+SKIP_SYMLINK = "symbolic link"
 
 
 def enqueue_source_sync(session, dataset_id: int):
@@ -167,6 +168,20 @@ def file_metadata(
 def _note_skip(skipped: Optional[dict], reason: str) -> None:
     if skipped is not None:
         skipped[reason] = skipped.get(reason, 0) + 1
+
+
+def _is_symlinked(adapter, identifier: str) -> bool:
+    """A file that is a symbolic link, or sits below one inside the source's
+    tree, is never read: a link in a watched folder or a synced repository
+    can point anywhere on the worker's disk. Checked against the adapter's
+    root when it has one (``work_tree`` / ``root_path``), else the file
+    alone."""
+    root = getattr(adapter, "work_tree", None) or getattr(adapter, "root_path", None)
+    if root:
+        from git_sync import symlink_in_path
+
+        return symlink_in_path(str(root), identifier)
+    return os.path.islink(identifier)
 
 
 def _read_text_file(identifier: str, native_id: str, size: int, skipped: Optional[dict]):
@@ -339,6 +354,10 @@ def _materialize_delivery(
     from utils.document_text import document_mime, needs_parser_service
 
     native_id = _relative_native_id(adapter, identifier)
+    if _is_symlinked(adapter, identifier):
+        logger.info(f"v2 sync: {native_id} skipped: {SKIP_SYMLINK}")
+        _note_skip(skipped, SKIP_SYMLINK)
+        return None
     # A source whose items are not plain files (Apple Mail messages,
     # ADR-082) reads them itself.
     custom = getattr(adapter, "materialize_delivery", None)

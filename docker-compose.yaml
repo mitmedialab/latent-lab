@@ -13,7 +13,7 @@ services:
     container_name: latentlab_postgres
     restart: always
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
@@ -378,7 +378,8 @@ services:
       - latentlab_network
 
   processing-server:
-    # Playwright launches chromium per TikTok video; its helper processes
+    # When Playwright launches chromium (the Generate worker's web fetch;
+    # TikTok captions come from oEmbed, not a browser) its helper processes
     # get reparented to PID 1 when the browser exits, and a bare python
     # PID 1 never reaps them — hundreds of zombies per Mirror build.
     # tini as PID 1 reaps them and forwards signals.
@@ -521,7 +522,7 @@ services:
       - LATENTLAB_APP=${LATENTLAB_APP:-platform}
     ports:
       - "8765:8765"
-      - "8766:8766"
+      - "127.0.0.1:8766:8766"
     volumes:
       - ./processing_server:/app
       - ./shared:/shared
@@ -534,7 +535,8 @@ services:
       - latentlab_network
 
   processing-server-cloud:
-    # Playwright launches chromium per TikTok video; its helper processes
+    # When Playwright launches chromium (the Generate worker's web fetch;
+    # TikTok captions come from oEmbed, not a browser) its helper processes
     # get reparented to PID 1 when the browser exits, and a bare python
     # PID 1 never reaps them — hundreds of zombies per Mirror build.
     # tini as PID 1 reaps them and forwards signals.
@@ -668,7 +670,7 @@ services:
       - LATENTLAB_APP=${LATENTLAB_APP:-platform}
     ports:
       - "8765:8765"
-      - "8766:8766"
+      - "127.0.0.1:8766:8766"
     volumes:
       - ./processing_server:/app
       - ./shared:/shared
@@ -684,7 +686,8 @@ services:
   # the generate_* job kinds (agentic dataset collection). No Ollama, no
   # parser, no torch. Set LATENTLAB_GENERATE_WORKERS=0 to disable.
   generate-worker:
-    # Playwright launches chromium per TikTok video; its helper processes
+    # When Playwright launches chromium (the Generate worker's web fetch;
+    # TikTok captions come from oEmbed, not a browser) its helper processes
     # get reparented to PID 1 when the browser exits, and a bare python
     # PID 1 never reaps them — hundreds of zombies per Mirror build.
     # tini as PID 1 reaps them and forwards signals.
@@ -753,7 +756,8 @@ services:
       - latentlab_network
 
   generate-worker-cloud:
-    # Playwright launches chromium per TikTok video; its helper processes
+    # When Playwright launches chromium (the Generate worker's web fetch;
+    # TikTok captions come from oEmbed, not a browser) its helper processes
     # get reparented to PID 1 when the browser exits, and a bare python
     # PID 1 never reaps them — hundreds of zombies per Mirror build.
     # tini as PID 1 reaps them and forwards signals.
@@ -894,7 +898,7 @@ services:
       - OLLAMA_NUM_PARALLEL=${OLLAMA_NUM_PARALLEL:-1}
       - OLLAMA_MAX_LOADED_MODELS=1
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama_models:/root/.ollama/models
       - ollama_cache:/root/.ollama

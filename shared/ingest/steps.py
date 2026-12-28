@@ -405,7 +405,13 @@ def _fetch_item_media(session: Session, item: Item, ref: str) -> Tuple[Optional[
     refuses: a ``file://`` ref on a file-source item (a watched folder's
     image, ADR-081 phase 3), read after the path is checked against the
     allowed source roots. Any other item's ``file://`` ref stays refused."""
-    if not str(ref or "").startswith("file://"):
+    ref_text = str(ref or "")
+    if ref_text.startswith("storage://"):
+        # An object of our own bucket: only under this dataset's own prefix.
+        from shared.ingest.media import fetch_media, storage_prefixes_for
+
+        return fetch_media(ref_text, storage_prefixes=storage_prefixes_for(item.dataset_id))
+    if not ref_text.startswith("file://"):
         return _fetch_media(ref)
     if not _is_file_source_item(session, item):
         return None, "local paths are not fetched for this source"

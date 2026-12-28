@@ -74,10 +74,14 @@ future "custom model" text field in the UI will plug in without backend
 changes. Large models may need `OLLAMA_CHAT_CTX` turned down to avoid OOM
 with `OLLAMA_NUM_PARALLEL > 1`.
 
-There is **no** dedicated HuggingFace Inference Endpoints provider in
-LatentLab today — if you need hosted HF endpoints specifically, file a
-ticket; adding a `HuggingFaceProvider` would be straightforward but is
-scoped out of ADR-049.
+A Hugging Face Inference provider does exist
+(`shared/ai_client/providers/huggingface_provider.py`, ADR-048 —
+`HUGGINGFACE_API_TOKEN` for the serverless Inference API,
+`HUGGINGFACE_ENDPOINT_URL` for a dedicated endpoint), but it implements
+**embeddings only**: its chat methods raise `NotImplementedError`. For a
+Hugging Face-hosted *chat* model use the Ollama `hf.co/…` route above, or
+pair the Hugging Face embedding provider with another chat provider through
+`CHAT_PROVIDER`.
 
 ## Configuring the pre-pulled set (ops)
 

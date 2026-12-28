@@ -265,3 +265,31 @@ def test_ingest_dedupe_by_id_within_batch(adapters):
     materialised = asyncio.run(adapter.materialize_items(["x:1"]))
     assert len(materialised) == 1
     assert materialised[0].text == "second"
+
+
+def test_only_http_urls_become_item_links(adapters):
+    """A partner's ``url`` is a string in a payload: only an http(s) URL
+    becomes the item's link (materialisation and ``link_for`` alike); a
+    file:// or other scheme is dropped and the row kept."""
+    ls, oa = adapters
+    items = _sample_items()
+    items[0]["url"] = "file:///etc/passwd"
+    items[1]["url"] = "javascript:alert(1)"
+    items.append({
+        "_id": "convex_id_c",
+        "dedupKey": "reddit:t3_cccc",
+        "text": "A plain post",
+        "url": "https://www.reddit.com/r/example3/comments/cccc/",
+        "activeCollected": True,
+        "sourceData": {"title": "plain"},
+        "source": "reddit",
+    })
+    ls.ingest_push_batch("push", 101, {"items": items})
+    adapter = oa.PushSourceAdapter(101)
+    materialised = asyncio.run(adapter.materialize_items(["reddit:t3_aaaa", "reddit:t3_bbbb", "reddit:t3_cccc"]))
+    by_id = {it.id: it for it in materialised}
+    assert set(by_id) == {"reddit:t3_aaaa", "reddit:t3_bbbb", "reddit:t3_cccc"}
+    assert by_id["reddit:t3_aaaa"].link is None and by_id["reddit:t3_bbbb"].link is None
+    assert by_id["reddit:t3_cccc"].link == "https://www.reddit.com/r/example3/comments/cccc/"
+    assert adapter.link_for("reddit:t3_aaaa") is None
+    assert adapter.link_for("reddit:t3_cccc") == "https://www.reddit.com/r/example3/comments/cccc/"

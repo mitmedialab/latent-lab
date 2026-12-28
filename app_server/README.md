@@ -4,7 +4,7 @@
 
 The **App Server** is the core API backend for LatentLab, built with **FastAPI**. It handles data processing, AI-powered analysis, dataset management, and user authentication.
 
-> **Important:** LatentLab is designed to run exclusively with Docker. We do not support running the application directly on the host system.
+> **Note:** In every Docker deployment mode this service runs in its own container (`make run dev` and the other modes). The macOS desktop app (`electron-app/`, ADR-024) runs the same code natively inside a managed Python venv — there is no separate code path. Starting it by hand outside those two orchestrators is not a supported workflow.
 
 ## Key Features
 

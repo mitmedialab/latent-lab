@@ -34,6 +34,13 @@ from shared.utils.logging import get_logger
 
 from .utils import verify_next_auth_jwt
 
+# See router.py: top-level when the server runs, package form in the
+# file-location test loaders.
+try:
+    from rate_limit import rate_limited
+except ModuleNotFoundError:  # pragma: no cover - test loaders only
+    from app_server.rate_limit import rate_limited
+
 logger = get_logger()
 router = APIRouter(prefix="/auth/device", tags=["device-auth"])
 
@@ -42,6 +49,10 @@ DEVICE_CODE_TTL_SECONDS = 15 * 60          # 15 min user-facing window
 POLL_INTERVAL_SECONDS = 5                  # what we tell the agent to wait
 DEFAULT_KEY_NAME = "Device-authorized client"
 DEFAULT_KEY_EXPIRY_DAYS = 365
+# A device-code row is dead a day after it expired (consumed, denied or never
+# approved alike): /start sweeps those so the table cannot grow without bound
+# under an anonymous flood.
+STALE_DEVICE_CODE_AGE = _dt.timedelta(days=1)
 
 
 # ---------------------------------------------------------------------------
@@ -111,6 +122,27 @@ def _resolve_session_user(request: Request, session: Session) -> User:
     return user
 
 
+def _sweep_stale_device_codes(session: Session) -> int:
+    """Delete device-code rows whose expiry is more than a day in the past.
+    Cheap (one indexed DELETE) and best-effort: a failure is logged, never
+    surfaced to the caller."""
+    cutoff = _now() - STALE_DEVICE_CODE_AGE
+    try:
+        deleted = (
+            session.query(DeviceCode)
+            .filter(DeviceCode.expires_at < cutoff)
+            .delete(synchronize_session=False)
+        )
+        session.commit()
+    except Exception as e:  # noqa: BLE001 - housekeeping must not fail /start
+        session.rollback()
+        logger.warning(f"device_code: stale-row sweep failed: {e}")
+        return 0
+    if deleted:
+        logger.info(f"device_code: swept {deleted} stale row(s)")
+    return int(deleted or 0)
+
+
 def _refresh_status_if_expired(row: DeviceCode, session: Session) -> None:
     """If a row is still ``pending`` past its expiry, flip it to
     ``expired`` so subsequent polls return a sensible status."""
@@ -174,7 +206,13 @@ class ApproveResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-@router.post("/start", response_model=StartResponse)
+@router.post(
+    "/start",
+    response_model=StartResponse,
+    # Anonymous row creation: 20 an hour per address is generous for a
+    # person setting up agents and a brake on a flood.
+    dependencies=[Depends(rate_limited("auth-device-start", 20, 60 * 60))],
+)
 def start_device_flow(
     body: StartRequest,
     request: Request,
@@ -182,6 +220,7 @@ def start_device_flow(
 ):
     """Initiate device authorization. Returns the codes the agent shows
     to the user, plus polling parameters."""
+    _sweep_stale_device_codes(session)
     now = _now()
     expires_at = now + _dt.timedelta(seconds=DEVICE_CODE_TTL_SECONDS)
 

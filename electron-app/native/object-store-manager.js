@@ -14,16 +14,20 @@ const path = require('path');
 const fs = require('fs');
 const paths = require('./paths');
 const { spawnService, stopProcess, waitForHttp, runWithTimeout, findCommand } = require('./process-utils');
+const storeCredentials = require('./store-credentials');
+const { readEnvFile } = require('./env-file');
 
 const portRegistry = require('./port-registry');
 
 const DEFAULT_PORT = 9000;
 const HEALTH_PATH = '/health';
-// Root credentials of the bundled store. Kept at the historical MinIO
-// defaults so an existing desktop .env (STORAGE_USER / STORAGE_PASSWORD) keeps
-// working; python-manager passes the same pair to the services.
-const STORAGE_USER = 'minioadmin';
-const STORAGE_PASSWORD = 'minioadmin';
+// Root credentials of the bundled store come from `.env` (STORAGE_USER /
+// STORAGE_PASSWORD, a random pair written by first-run setup —
+// native/store-credentials.js); python-manager passes the same pair to the
+// services. These two are only the historical MinIO defaults a `.env` that
+// sets neither falls back to.
+const STORAGE_USER = storeCredentials.DEFAULT_STORAGE_USER;
+const STORAGE_PASSWORD = storeCredentials.DEFAULT_STORAGE_PASSWORD;
 // STORAGE_NAME wins when the launcher's environment sets it, so the bucket
 // prepared here is the one the Python services are told to use.
 const BUCKET_NAME = process.env.STORAGE_NAME || 'latent-lab-dataset-bucket';
@@ -96,15 +100,18 @@ async function start() {
 
   _log(`[STORE] Starting Versity Gateway (data: ${dataDir})...`);
 
+  const creds = storeCredentials.storageCredentialsFromEnv(readEnvFile(paths.envFilePath()), { log: _log });
   const env = {
     ...process.env,
-    ROOT_ACCESS_KEY: STORAGE_USER,
-    ROOT_SECRET_KEY: STORAGE_PASSWORD,
+    ROOT_ACCESS_KEY: creds.user,
+    ROOT_SECRET_KEY: creds.password,
   };
 
+  // Loopback only: the store serves this Mac's own services and browser
+  // (public object URLs are http://localhost:<port>/...), never the LAN.
   _process = spawnService(
     bin,
-    ['--port', `:${getPort()}`, '--health', HEALTH_PATH, '--quiet', 'posix', dataDir],
+    ['--port', `127.0.0.1:${getPort()}`, '--health', HEALTH_PATH, '--quiet', 'posix', dataDir],
     { env },
     _log
   );

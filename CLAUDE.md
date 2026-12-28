@@ -1247,7 +1247,8 @@ rather than floating over it, so tile text can never run under them.
 ### Home screen look, and deleting several datasets at once
 
 **On the Mirror build the home screen is its own screen** (ADR-074
-addendum, after `mirror-design/mirror-home.html`): `HomeApp` returns
+addendum, after `mirror-design/mirror-home.html` — design handoff, not in
+this repository): `HomeApp` returns
 `components/brand/mirror/Home.tsx` when `ACTIVE_BRAND.slug === 'mirror'`
 and hands it the same list, polling, progress and handlers (presentation
 only). Glass tiles per mirror (a seeded sample-map preview, not the
@@ -1374,7 +1375,8 @@ the `parse_*` functions beside it, merged newest-first (`_sort_and_limit`,
 plain function call (so the sheet door's own gate never fires — ADR-074).
 Contract: 401 anonymous (before any parsing), 400 unsupported extension,
 422 parser failure (naming the platform and file) or nothing parseable,
-200 `true` + a `pending` dataset row with `notes="algorithmic_mirror_dataset"`.
+200 `{"status": "success", "slug", "dataset_id", "engine"}` + a `pending` dataset
+row with `notes="algorithmic_mirror_dataset"`.
 Netflix ships its CSV with a UTF-8 BOM (read as `utf-8-sig`, else the
 header is `\ufeffTitle` and every title is empty); Takeout puts the locale
 verb in JSON titles (`Watched …`, `Vous avez regardé …`, `… angesehen`,
@@ -1388,7 +1390,7 @@ HTML dates (`28 mai 2025`, `3 de junio de 2025`, `28. Mai 2025`,
 only after the English shapes fail. `max_<platform>_upload` < 1 is a 422.
 Processing side: `parallel_processor` runs
 `algorithmic_preprocessing_pipeline` (Enrich: YouTube Data API / TikTok
-headless-browser scrape / TMDB; Harmonise: one chat call per row) BEFORE
+oEmbed captions / TMDB; Harmonise: one chat call per row) BEFORE
 `process_queue`. It reports through the pipeline's own
 `send_progress_update` as steps `ENRICHING` / `HARMONIZING` (step 1 of 12
 with a `fraction`, so the tile shows "Fetching titles… · 312/2000 TikTok
@@ -1515,7 +1517,10 @@ modules:
   server-side), while `getToken` decrypts a JWE and defaults to the
   non-`__Secure-` cookie name — it returns null for every request, signed
   in or not. With no `AUTH_SECRET` in the client container the check
-  degrades to cookie presence rather than locking everyone out.
+  fails CLOSED (every gated route redirects to sign-in, one error is
+  logged) and `lib/auth.ts` refuses to load at all outside `next build`,
+  so a deployment that forgets the secret fails loudly instead of
+  accepting forged cookies.
 
 A gated request redirects to `/app?login=true&next=<path>`; `HomeApp`
 opens the login modal on `login=true` and routes to `next` (validated by
@@ -1824,7 +1829,8 @@ deployment). Tests: `brand/filescape/__tests__/{SignIn,Progress}.test.tsx`,
 `InfoModal/__tests__/InfoModal.test.tsx`.
 
 **Mirror map chrome.** The map view on a Mirror build is
-`mirror-design/mirror-map.html`: the map fills the screen and the engine
+`mirror-design/mirror-map.html` (design handoff, not in this repository):
+the map fills the screen and the engine
 chrome is replaced by a HUD of glass widgets
 (`components/brand/mirror/MapHud.tsx` + `.module.css`, mounted by
 `features/visualization.tsx` on Mirror only): the Gridular wordmark; zoom
@@ -1874,7 +1880,8 @@ Mirror: HUD, labels, chrome) and
 `components/brand/__tests__/platformChrome.test.tsx` (the default build).
 
 
-**Mirror design system (Nothing-style, `mirror-design/` mocks).**
+**Mirror design system (Nothing-style, `mirror-design/` mocks — design
+handoff, not in this repository).**
 `styles/brands/mirror.css` holds it: pure black, frosted-glass widgets
 (`--am-panel` rgba(28,28,28,.6), `--am-blur` blur(18px) saturate(1.2),
 `--am-edge` inner 1px), platforms YouTube `#FF3E8E` / TikTok `#6FE09A` /

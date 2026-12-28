@@ -180,3 +180,21 @@ def _queue_clock_trails_database(monkeypatch):
     monkeypatch.setattr(
         queue, "_utcnow", lambda: real_utcnow() - datetime.timedelta(seconds=1)
     )
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiters():
+    """The app server's in-process rate limiters (``app_server/rate_limit.py``)
+    keep their sliding windows in module state, so a file that exercises the
+    login / password-reset / device endpoints many times would hit its own
+    429 after a dozen tests in the same process. Each test starts with empty
+    windows; the limiter's own tests set their state up explicitly."""
+    yield
+    import sys as _sys
+    for _name in ("rate_limit", "app_server.rate_limit"):
+        _mod = _sys.modules.get(_name)
+        if _mod is not None and hasattr(_mod, "reset_all"):
+            try:
+                _mod.reset_all()
+            except Exception:  # pragma: no cover - never fail a test on cleanup
+                pass

@@ -1101,16 +1101,29 @@ def get_data_from_folder(dataset, new_files=None, progress=None):
                 else:
                     files.append(f)
         else:
-            # List files directly from filesystem
+            # List files directly from filesystem. Symbolic links are never
+            # followed or read: a link inside the watched folder can point
+            # anywhere on this machine (os.walk does not descend into a
+            # linked directory, but it lists it and lists linked files).
             files = []
-            for root, _, filenames in os.walk(dataset.folder_path):
+            skipped_links = 0
+            for root, dirs, filenames in os.walk(dataset.folder_path, followlinks=False):
+                linked_dirs = [d for d in dirs if os.path.islink(os.path.join(root, d))]
+                for d in linked_dirs:
+                    dirs.remove(d)
+                skipped_links += len(linked_dirs)
                 for filename in filenames:
                     if not filename.startswith("."):  # Skip hidden files
                         file_path = os.path.join(root, filename)
+                        if os.path.islink(file_path):
+                            skipped_links += 1
+                            continue
                         # Store relative path from folder root
                         rel_path = os.path.relpath(file_path, dataset.folder_path)
                         files.append(rel_path)
             logger.info(f"Found {len(files)} files in local folder: {dataset.folder_path}")
+            if skipped_links:
+                logger.info(f"Skipped {skipped_links} symbolic link(s) under {dataset.folder_path}")
 
         # ADR-059: apply per-dataset exclude_extensions to the bulk
         # walk above (and to the new_files reconciliation branch). The

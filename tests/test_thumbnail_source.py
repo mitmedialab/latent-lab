@@ -5,7 +5,8 @@ is unchanged.
 
 thumbnail.py pulls in pdf2image / PIL / pypandoc / shared.* at import
 time, none of which are in the unit-test image, so we stub them before
-loading the module.
+loading the module (``shared.live_sources``, which the renderer's local-file
+containment check needs, is the real module — it is stdlib-only).
 """
 
 from __future__ import annotations
@@ -40,13 +41,26 @@ def _load_thumbnail(monkeypatch):
         ImageFont=types.SimpleNamespace(),
     )
     stub("pypandoc", convert_text=lambda *a, **k: "")
-    stub("requests", get=lambda *a, **k: None)
     stub("sqlalchemy", select=lambda *a, **k: None, update=lambda *a, **k: None)
 
     for k in list(sys.modules.keys()):
         if k == "shared" or k.startswith("shared."):
             monkeypatch.delitem(sys.modules, k, raising=False)
     stub("shared")
+    ls_spec = importlib.util.spec_from_file_location(
+        "shared.live_sources", os.path.join(REPO_ROOT, "shared", "live_sources.py")
+    )
+    ls_mod = importlib.util.module_from_spec(ls_spec)
+    monkeypatch.setitem(sys.modules, "shared.live_sources", ls_mod)
+    ls_spec.loader.exec_module(ls_mod)
+    # Remote fetches must never run in these tests.
+    stub(
+        "shared.safe_http",
+        safe_get=lambda *a, **k: (_ for _ in ()).throw(AssertionError("safe_get must not run")),
+        SafeHttpError=AssertionError,
+        ResponseTooLarge=AssertionError,
+        UnsafeUrl=AssertionError,
+    )
     stub("shared.utils")
     stub("shared.utils.logging", get_logger=lambda: logging.getLogger("t"))
     stub("shared.database", get_database=lambda: None, Object=object, Dataset=object)
@@ -126,13 +140,8 @@ def test_storage_key_reads_via_authenticated_client(monkeypatch):
         calls["open"] = path
         return fake
 
-    def fake_requests_get(*a, **k):
-        calls["requests"] = True
-        raise AssertionError("requests.get must not run when storage has the object")
-
     t.get_file = fake_get_file
     t.Image.open = fake_open
-    t.requests.get = fake_requests_get
 
     result = t.generate_individual_thumbnail_in_memory(
         file_path=None,
@@ -146,7 +155,6 @@ def test_storage_key_reads_via_authenticated_client(monkeypatch):
     assert calls["get_file"] == "data/s/content/x.png"
     # Rendered from a materialized temp file carrying the storage_key suffix.
     assert calls.get("open", "").endswith(".png")
-    assert "requests" not in calls
 
 
 def test_storage_miss_falls_back_to_file_path(monkeypatch, tmp_path):
@@ -167,13 +175,8 @@ def test_storage_miss_falls_back_to_file_path(monkeypatch, tmp_path):
         calls["open"] = path
         return fake
 
-    def fake_requests_get(*a, **k):
-        calls["requests"] = True
-        return None
-
     t.get_file = fake_get_file
     t.Image.open = fake_open
-    t.requests.get = fake_requests_get
 
     result = t.generate_individual_thumbnail_in_memory(
         file_path=f"file://{real}",
@@ -181,9 +184,9 @@ def test_storage_miss_falls_back_to_file_path(monkeypatch, tmp_path):
         dataset_slug="s",
         file_type="image/png",
         storage_key="data/s/content/missing.png",
+        local_roots=[str(tmp_path)],  # the file is inside the dataset's roots
     )
 
     assert result is fake
     assert calls["get_file"] == "data/s/content/missing.png"  # storage was attempted
-    assert calls["open"] == str(real)                          # then fell back to file_path
-    assert "requests" not in calls
+    assert calls["open"] == os.path.realpath(str(real))        # then fell back to file_path

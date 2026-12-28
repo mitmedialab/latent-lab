@@ -1,3 +1,7 @@
+// The vertex and fragment shaders below are modified copies of deck.gl's
+// IconLayer shaders (an outline colour and rounded corners are added).
+// deck.gl is MIT licensed, Copyright (c) vis.gl contributors —
+// https://github.com/visgl/deck.gl. See NOTICE at the repository root.
 import { IconLayer } from '@deck.gl/layers';
 import { UNIT } from '@deck.gl/core';
 import type { IconLayerProps } from '@deck.gl/layers';

@@ -13,9 +13,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field, field_validator
 
+from rate_limit import rate_limited
+from shared.utils.logging import get_logger
+
+logger = get_logger()
 router = APIRouter()
 
 TELEMETRY_EVENTS_PATH = Path(
@@ -61,7 +65,13 @@ class EventBatch(BaseModel):
         return v
 
 
-@router.post("/telemetry-events", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/telemetry-events",
+    status_code=status.HTTP_204_NO_CONTENT,
+    # Anonymous append-only sink: a batch a second per address is far more
+    # than the kiosk client sends and bounds what one visitor can write.
+    dependencies=[Depends(rate_limited("telemetry-events", 60, 60))],
+)
 def ingest_telemetry_events(batch: EventBatch) -> Response:
     """Append a batch of telemetry events to a daily per-visitor JSONL file.
 
@@ -76,9 +86,10 @@ def ingest_telemetry_events(batch: EventBatch) -> Response:
     try:
         target_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
+        logger.error(f"telemetry events path {target_dir} not writable: {exc}")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"telemetry events path not writable: {exc}",
+            detail="telemetry events path not writable",
         ) from exc
 
     target = target_dir / f"{batch.visitor_id}.jsonl"

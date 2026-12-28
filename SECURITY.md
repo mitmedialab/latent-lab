@@ -37,10 +37,32 @@ safe deployment:
 - **Set `LATENTLAB_ENCRYPTION_KEYS`.** Secrets at rest (provider API keys,
   tenant HMAC secrets, source tokens) are encrypted with it. Without it, a
   development fallback key that is public in this repository is used, and
-  non-development deployments refuse to start.
+  non-development deployments refuse to start: a deployment is
+  non-development when `DB_LOCAL` is not `true` (cloud database) or when
+  `LATENTLAB_ENV=production` is set, which the self-hosted production
+  compose stacks do.
 - **Set a strong `AUTH_SECRET`** (`openssl rand -hex 32`) and keep it identical
   in the app server and the client.
 - **Never commit `.env` files or credentials.** The repository's `.gitignore`
   excludes them; keep it that way.
 - **Uploaded content is sent to the AI provider you configure.** Use a local
   provider (Ollama) if the data must not leave the host.
+- **Set `AUTH_SECRET` identically on the app server, the client and the
+  processing server.** Besides signing sessions, it derives the
+  service-to-service token the Next.js server presents to the app server's
+  user-directory routes and the app server presents to the processing
+  server's control routes (`shared/auth/internal_token.py`).
+- **Register the first administrator before exposing the deployment.**
+  `BOOTSTRAP_ADMIN_EMAIL` promotes whoever first signs up with that
+  address.
+- **Close self-registration when the deployment is not meant for the
+  public:** `LATENTLAB_ALLOW_REGISTRATION=false`.
+- **Publish only what browsers need.** The compose files bind PostgreSQL and
+  the processing server's control API to `127.0.0.1`; the object store's
+  port stays published because browsers fetch thumbnails from it (every
+  object in the bucket is anonymously readable by design, so do not put
+  anything there that the dataset's access rules should protect without
+  reviewing `shared/storage/bootstrap.py` first).
+- **Keep `pull_request` CI off self-hosted runners.** The workflows route
+  fork pull requests to GitHub-hosted runners; keep that gate when editing
+  `runs-on`.

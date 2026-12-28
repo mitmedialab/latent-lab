@@ -54,7 +54,7 @@ services:
   processing-server:
     ports:
       - "8765:8765"
-      - "8766:8766"
+      - "127.0.0.1:8766:8766"
     environment:
       - AI_PROVIDER=${AI_PROVIDER:-openai}
 
@@ -73,7 +73,7 @@ services:
 
   postgres:
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
 
   object-store:
     ports:

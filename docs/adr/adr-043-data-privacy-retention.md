@@ -6,6 +6,18 @@ Proposed
 ## Date
 2026-02-19
 
+
+> **Status note (December 2026).** This ADR is a point-in-time audit snapshot
+> of 2026-02-19 and is kept as written. Since then: `DELETE /v1/auth/me` lets a
+> signed-in user delete their own account (sessions, OAuth accounts and the
+> user row; owned datasets are not deleted with it), password reset (ADR-063)
+> revokes the user's database sessions, secret settings, tenant credentials and
+> per-dataset source tokens are encrypted at rest (ADR-057), and uploads are
+> private unless an administrator publishes them (ADR-077). Still as described:
+> the OAuth `access_token` / `refresh_token` columns are plaintext, JWTs expire
+> after 30 days with no revocation list, and there is no audit logging,
+> retention TTL or PII detection.
+
 ## Context
 LatentLab processes user-uploaded data that may contain personally identifiable information (PII). Users expect the ability to delete their data and accounts. Regulatory frameworks (GDPR, CCPA) require data minimization, right to erasure, and transparent data handling.
 

@@ -3,7 +3,7 @@
 // jsdom's TextEncoder returns a Uint8Array from another realm, which
 // jose rejects; the middleware runs on the Edge runtime, not in a DOM,
 // so node is both the correct and the working environment here.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as jose from 'jose';
 
 import { hasValidSession, readSessionCookie } from './sessionToken';
@@ -70,9 +70,21 @@ describe('hasValidSession', () => {
         await expect(hasValidSession(cookies({ 'authjs.session-token': expired }))).resolves.toBe(false);
     });
 
-    it('degrades to cookie presence when AUTH_SECRET is unset, rather than locking everyone out', async () => {
+    it('fails closed when AUTH_SECRET is unset: no cookie can be a session', async () => {
         delete process.env.AUTH_SECRET;
-        await expect(hasValidSession(cookies({ 'authjs.session-token': 'anything' }))).resolves.toBe(true);
-        await expect(hasValidSession(cookies({}))).resolves.toBe(false);
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            // A cookie nobody could have signed is not a session — this used
+            // to pass on presence alone.
+            await expect(hasValidSession(cookies({ 'authjs.session-token': 'anything' }))).resolves.toBe(false);
+            const signed = await sign();
+            await expect(hasValidSession(cookies({ 'authjs.session-token': signed }))).resolves.toBe(false);
+            await expect(hasValidSession(cookies({}))).resolves.toBe(false);
+            // The misconfiguration is reported, once.
+            expect(error).toHaveBeenCalledTimes(1);
+            expect(error.mock.calls[0][0]).toMatch(/AUTH_SECRET is not set/);
+        } finally {
+            error.mockRestore();
+        }
     });
 });

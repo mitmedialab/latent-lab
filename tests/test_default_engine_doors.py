@@ -859,6 +859,8 @@ def test_live_url_user_pin_v2_plus_author_chunking_falls_back_to_legacy(world):
 # ===========================================================================
 
 def test_system_settings_publish_the_default_engine(world, monkeypatch):
+    # GET /system-settings is the deployment tier: admin only.
+    _user(world, role="admin")
     r = world["client"].get("/system-settings")
     assert r.status_code == 200, r.text
     assert r.json()["default_engine"] == "v2"  # the built-in default

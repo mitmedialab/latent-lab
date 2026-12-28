@@ -88,6 +88,29 @@ def _oauth_client() -> tuple[str, str]:
     return cid, secret
 
 
+class _FileTooLarge(Exception):
+    """A Drive download that passed the per-file byte cap mid-stream."""
+
+
+def _max_file_bytes() -> int:
+    """Per-file byte cap for a Drive sync: ``GDRIVE_MAX_FILE_BYTES``, else
+    the processing server's own read cap (``MAX_FILE_BYTES_FOR_PROCESSING``,
+    256 MB — a larger file is never read anyway, so nothing that reached
+    the map before is lost). A listed file whose ``size`` is above it is
+    left out of the sync; a download that passes it (an export has no
+    size up front) is abandoned. Before this a Drive folder could pull an
+    unbounded file onto the worker's disk."""
+    raw = os.environ.get("GDRIVE_MAX_FILE_BYTES", "").strip()
+    if raw.isdigit() and int(raw) > 0:
+        return int(raw)
+    try:
+        from utils.file_io import MAX_FILE_BYTES_FOR_PROCESSING
+
+        return int(MAX_FILE_BYTES_FOR_PROCESSING)
+    except Exception:  # loaded outside the processing server (tests)
+        return 256 * 1024 * 1024
+
+
 def _sanitize_filename(name: str) -> str:
     """Make a Drive file name safe to use as a single path segment."""
     name = (name or "untitled").strip().replace("/", "_").replace("\\", "_")
@@ -112,6 +135,7 @@ class GDriveSourceAdapter:
         self.refresh_token = refresh_token
         self.export_native = export_native
         self.is_processable = is_processable
+        self.max_file_bytes = _max_file_bytes()
         # Lazily-built, self-refreshing google-auth Credentials. Held for
         # the adapter's lifetime so a long sync refreshes one token rather
         # than minting a fresh one that then ages out mid-download.
@@ -464,6 +488,7 @@ class GDriveSourceAdapter:
         # BFS over folders so we don't recurse unbounded in Python.
         pending = [self.folder_id]
         seen_folders: set[str] = set()
+        oversized = 0
         while pending:
             folder = pending.pop()
             if folder in seen_folders:
@@ -475,7 +500,7 @@ class GDriveSourceAdapter:
                     "q": f"'{folder}' in parents and trashed=false",
                     "fields": (
                         "nextPageToken,"
-                        "files(id,name,mimeType,modifiedTime,md5Checksum)"
+                        "files(id,name,mimeType,modifiedTime,md5Checksum,size)"
                     ),
                     "pageSize": 1000,
                     "supportsAllDrives": "true",
@@ -495,6 +520,13 @@ class GDriveSourceAdapter:
                     target = self._resolve_target(item)
                     if target is None:
                         continue
+                    # Drive reports ``size`` for binary files (not for native
+                    # Docs, which are exported); skip anything over the cap
+                    # before a byte of it is downloaded.
+                    size = item.get("size")
+                    if size is not None and str(size).isdigit() and int(size) > self.max_file_bytes:
+                        oversized += 1
+                        continue
                     filename, export_mime = target
                     version = item.get("md5Checksum") or item.get(
                         "modifiedTime", ""
@@ -513,6 +545,7 @@ class GDriveSourceAdapter:
         logger.info(
             f"gdrive[{self.dataset_id}]: listing complete — "
             f"{len(out)} processable file(s) across {len(seen_folders)} folder(s)"
+            + (f"; {oversized} over {self.max_file_bytes} bytes left out" if oversized else "")
         )
         return out
 
@@ -528,10 +561,25 @@ class GDriveSourceAdapter:
             url, params=params, stream=True,
         ) as resp:
             tmp = dest_abs + ".tmp"
-            with open(tmp, "wb") as f:
-                for chunk in resp.iter_content(chunk_size=1 << 16):
-                    if chunk:
+            written = 0
+            try:
+                with open(tmp, "wb") as f:
+                    for chunk in resp.iter_content(chunk_size=1 << 16):
+                        if not chunk:
+                            continue
+                        written += len(chunk)
+                        if written > self.max_file_bytes:
+                            raise _FileTooLarge(
+                                f"{entry.get('name') or entry['id']} exceeds "
+                                f"{self.max_file_bytes} bytes"
+                            )
                         f.write(chunk)
+            except _FileTooLarge:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
             os.replace(tmp, dest_abs)
 
     def _sync_to_disk_blocking(
@@ -573,7 +621,13 @@ class GDriveSourceAdapter:
             if not changed and not os.path.exists(dest_abs):
                 changed = True
             if changed:
-                self._download_blocking(e, dest_abs)
+                try:
+                    self._download_blocking(e, dest_abs)
+                except _FileTooLarge as exc:
+                    # Left out of the manifest: a previous version on disk is
+                    # removed with the other deletions below.
+                    logger.warning(f"gdrive[{self.dataset_id}]: {exc}; left out of the sync")
+                    continue
                 downloaded += 1
                 try:
                     bytes_total += os.path.getsize(dest_abs)

@@ -12,6 +12,7 @@ import { useVisualizationDataStore } from '@/stores/useVisualizationDataStore';
 import { undoAgentActions } from '@/lib/applyUiActions';
 import ToolbarPanel, { toolbarPanelStyles } from '../ToolbarPanel';
 import styles from './Qa.module.css';
+import { isLocalFileLink, openExternalLink, safeHref } from '@/utils/safeHref';
 
 type Source = QaSearchResult['sources'][number];
 
@@ -166,12 +167,22 @@ function renderAnswerWithCitations(
                 </a>
             );
         }
+        // Object.link is dataset data: only an http(s) URL becomes a link
+        // (utils/safeHref); anything else keeps the title as plain text.
+        const href = safeHref(cite.link);
+        if (!href) {
+            return (
+                <span key={key} className={styles.citeLink}>
+                    {cite.title}
+                </span>
+            );
+        }
         return (
             <a
                 key={key}
                 className={styles.citeLink}
                 title="Open document"
-                href={cite.link}
+                href={href}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => onCiteEvent(cite.object_id, cite.title)}
@@ -301,11 +312,15 @@ const Qa = ({
     // Open a cited document's source. Mirrors SelectionPanel's title link:
     // live-folder files go through the Electron bridge (or a browser tab),
     // everything else is a normal http(s) link handled inline via <a href>.
+    // The link is dataset data, so it is never passed to window.open
+    // unchecked (utils/safeHref): a local file goes through the desktop
+    // IPC, which validates the path; an http(s) link opens in a new tab;
+    // anything else is not opened.
     const openDocument = (link: string) => {
-        if (window.electronAPI) {
+        if (window.electronAPI && isLocalFileLink(link)) {
             window.electronAPI.openFile(link.replace('file://', ''));
         } else {
-            window.open(link, '_blank');
+            openExternalLink(link);
         }
     };
 
@@ -542,22 +557,25 @@ const Qa = ({
                             {pair.sources.length > 0 && (
                                 <div className={styles.sourcesSection}>
                                     <span className={styles.sourcesLabel}>Sources</span>
-                                    {pair.sources.slice(0, 3).map((source) => (
-                                        <div key={source.id} className={styles.sourceChip}>
-                                            <span className={styles.sourceTitle}>
-                                                {source.link ? (
-                                                    <a href={source.link} target="_blank" rel="noopener noreferrer">
-                                                        {source.title}
-                                                    </a>
-                                                ) : (
-                                                    source.title
-                                                )}
-                                            </span>
-                                            <span className={styles.sourceSimilarity}>
-                                                {Math.round(source.similarity * 100)}%
-                                            </span>
-                                        </div>
-                                    ))}
+                                    {pair.sources.slice(0, 3).map((source) => {
+                                        const sourceHref = safeHref(source.link);
+                                        return (
+                                            <div key={source.id} className={styles.sourceChip}>
+                                                <span className={styles.sourceTitle}>
+                                                    {sourceHref ? (
+                                                        <a href={sourceHref} target="_blank" rel="noopener noreferrer">
+                                                            {source.title}
+                                                        </a>
+                                                    ) : (
+                                                        source.title
+                                                    )}
+                                                </span>
+                                                <span className={styles.sourceSimilarity}>
+                                                    {Math.round(source.similarity * 100)}%
+                                                </span>
+                                            </div>
+                                        );
+                                    })}
                                 </div>
                             )}
                             {/* Gray note of the view changes this answer

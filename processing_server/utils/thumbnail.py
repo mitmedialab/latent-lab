@@ -5,9 +5,10 @@ from PIL import Image, ImageDraw, ImageFont
 from urllib.parse import urlparse
 import os
 import json
-import requests
+import mimetypes
 import tempfile
 import concurrent.futures
+from typing import Optional
 from sqlalchemy import update
 from shared.database import get_database, Object, Dataset
 from shared.utils.logging import get_logger
@@ -77,6 +78,114 @@ def load_image_from_storage(storage_key: str) -> Image.Image:
 
 
 PDF_THUMBNAIL_MAX_PX = 512
+
+
+def _env_number(name: str, default, cast):
+    raw = os.environ.get(name, "").strip()
+    try:
+        value = cast(raw) if raw else default
+    except ValueError:
+        value = default
+    return value if value > 0 else default
+
+
+# Remote thumbnail sources (a CSV row's image / link URL, a public storage
+# URL) are fetched through the SSRF guard in ``shared.safe_http`` with these
+# bounds; the old unbounded ``requests.get`` would download anything the
+# URL named, from anywhere the worker could reach.
+THUMBNAIL_FETCH_TIMEOUT = _env_number("THUMBNAIL_FETCH_TIMEOUT", 30.0, float)
+THUMBNAIL_FETCH_MAX_BYTES = _env_number("THUMBNAIL_FETCH_MAX_BYTES", 50 * 1024 * 1024, int)
+
+_MAGIC_TYPES = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+    (b"BM", "image/bmp"),
+    (b"II*\x00", "image/tiff"),
+    (b"MM\x00*", "image/tiff"),
+    (b"%PDF", "application/pdf"),
+    (b"{\\rtf", "application/rtf"),
+)
+
+
+def _sniff_file_type(path: str) -> Optional[str]:
+    """The MIME type a file's leading bytes prove (the raster images PIL
+    opens, PDF, RTF), else None."""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(16)
+    except OSError:
+        return None
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    for magic, mime in _MAGIC_TYPES:
+        if head.startswith(magic):
+            return mime
+    return None
+
+
+def _file_type_from_file(path: str) -> Optional[str]:
+    """What a LOCAL file is, decided from the file itself — its magic
+    bytes, else its extension — never from a caller-supplied label: the
+    ``group`` column the legacy pipeline hands in is the ingest's MIME
+    guess for folder files but user data for a CSV row. None when the
+    file is not something a tile can be rendered from."""
+    sniffed = _sniff_file_type(path)
+    if sniffed:
+        return sniffed
+    guess = None
+    try:
+        from shared.utils.file_types import get_mime_for_extension
+
+        guess = get_mime_for_extension(path)
+    except Exception:  # the table is optional here
+        guess = None
+    guess = guess or mimetypes.guess_type(path)[0]
+    if guess and (
+        guess.startswith(("text/", "image/")) or guess in ("application/pdf", "application/rtf")
+    ):
+        return guess
+    return None
+
+
+def _default_local_roots() -> list:
+    """The roots a local thumbnail source may sit under when the caller
+    names none: the folder allowlist and the git / Drive working trees
+    (the same set ``shared.live_sources.local_source_file`` accepts)."""
+    from shared.live_sources import allowed_folder_roots, repos_root
+
+    return list(allowed_folder_roots()) + [repos_root()]
+
+
+def _local_thumbnail_roots(dataset) -> list:
+    """Where THIS dataset's ``file://`` thumbnail sources may be read from:
+    its file-source roots (``shared.live_sources.dataset_local_roots`` —
+    empty for a CSV) plus the directory the parser's extracted images are
+    written to (``utils/data.py``, ``_thumb_path``)."""
+    from shared.live_sources import dataset_local_roots
+
+    roots = dataset_local_roots(dataset)
+    roots.append(os.path.realpath(f"tmp/{dataset.slug}_extracted_images"))
+    return roots
+
+
+def _local_ref_refusal(dataset, item: dict) -> Optional[str]:
+    """Why a ``file://`` thumbnail source may NOT be opened for ``item``,
+    or None when it may. A CSV / sheet row's ``link`` is user data and is
+    never read from disk; a ``_thumb_path`` was set by the folder / live
+    ingest from a path it walked (or a parser image it saved); a legacy
+    live-folder dataset's own file links are its watched files. The
+    renderer then additionally holds the path inside the dataset's roots
+    (``_local_thumbnail_roots``)."""
+    data_type = getattr(dataset, "data_type", None) or ""
+    if data_type == "csv":
+        return "a CSV row's link is never read from disk"
+    if item.get("_thumb_path"):
+        return None
+    if data_type == "live_folder":
+        return None
+    return f"a {data_type or 'unknown'} dataset's link is never read from disk"
 
 
 def render_pdf_page(file_path: str, page_num: int = 1, max_px: int = PDF_THUMBNAIL_MAX_PX):
@@ -335,7 +444,10 @@ def generate_texture_atlas_from_images(
 
 
 
-def generate_individual_thumbnail_in_memory(file_path: str, object_id: int, dataset_slug: str, file_type: str, page_num=1, storage_key: str = None):
+def generate_individual_thumbnail_in_memory(
+    file_path: str, object_id: int, dataset_slug: str, file_type: str, page_num=1,
+    storage_key: str = None, local_roots=None,
+):
     """Generate individual thumbnail in memory without uploading to storage yet.
 
     When ``storage_key`` is provided the source bytes are read directly from
@@ -345,6 +457,13 @@ def generate_individual_thumbnail_in_memory(file_path: str, object_id: int, data
     unauthenticated HTTP GET of a hard-coded public URL. If the object is not
     in storage (live-folder ``file://`` items, parser-extracted images on local
     disk, external links) we fall back to rendering from ``file_path``.
+
+    A ``file://`` source is opened only when its real path is inside one of
+    ``local_roots`` (the dataset's file-source roots; by default the folder
+    allowlist and the working trees, as ``local_source_file`` accepts), and
+    its type is read from the file (magic bytes, then extension) — ``file_type``
+    is not trusted for a local file. An ``http(s)://`` source goes through the
+    SSRF guard with a timeout and a byte cap.
     """
     if not file_path and not storage_key:
         logger.debug(f"No file path provided for object_id: {object_id}")
@@ -352,6 +471,8 @@ def generate_individual_thumbnail_in_memory(file_path: str, object_id: int, data
 
     # Track if we need to clean up a temporary file
     temp_file_to_cleanup = None
+    # True once file_path names a temp file this function wrote itself.
+    own_temp_file = False
 
     # Prefer an authenticated read from our own object storage. Materialize the
     # bytes to a temp file and route through the local-file branch below.
@@ -367,6 +488,7 @@ def generate_individual_thumbnail_in_memory(file_path: str, object_id: int, data
                 tmp_file.write(data_bytes)
                 temp_file_to_cleanup = tmp_file.name
             file_path = f"file://{temp_file_to_cleanup}"
+            own_temp_file = True
             logger.debug(f"Loaded thumbnail source from storage: {storage_key}")
         else:
             logger.debug(
@@ -384,44 +506,70 @@ def generate_individual_thumbnail_in_memory(file_path: str, object_id: int, data
         local_path = file_path[7:]  # Remove 'file://' prefix
         logger.debug(f"Using local file: {local_path}")
 
-        # Remap host path to container path if running inside Docker
-        # e.g. /Users/you/Desktop/folder/file.pdf -> /app/datasets/folder/file.pdf
-        if not os.path.isfile(local_path):
-            datasets_path = os.getenv("DATASETS_PATH", "")
-            if datasets_path and local_path.startswith(datasets_path):
-                container_path = "/app/datasets" + local_path[len(datasets_path):]
-                logger.debug(f"Remapped host path to container path: {container_path}")
-                if os.path.isfile(container_path):
-                    local_path = container_path
-                else:
-                    logger.debug(f"Container path not found either: {container_path}")
-                    return None
-            else:
-                logger.debug(f"Local file not found: {local_path}")
+        if own_temp_file:
+            # Bytes we just materialised from our own object store.
+            if not os.path.isfile(local_path):
                 return None
+            file_type = _sniff_file_type(local_path) or file_type
+        else:
+            # A path from an item's row: only a file inside the dataset's
+            # local roots (the host → container remap of a legacy live
+            # folder's link happens inside the check), and only as what the
+            # file itself says it is.
+            from shared.live_sources import contained_local_file
+
+            roots = list(local_roots) if local_roots is not None else _default_local_roots()
+            resolved, reason = contained_local_file(local_path, roots)
+            if resolved is None:
+                logger.warning(
+                    f"Refusing local thumbnail source for object {object_id}: {reason} ({local_path})"
+                )
+                return None
+            derived_type = _file_type_from_file(resolved)
+            if derived_type is None:
+                logger.debug(f"Local file {resolved} is not a type a tile is rendered from")
+                return None
+            if isinstance(file_type, str) and file_type and file_type != derived_type:
+                logger.debug(
+                    f"Thumbnail type for {resolved} read from the file ({derived_type}), "
+                    f"not the row ({file_type})"
+                )
+            local_path, file_type = resolved, derived_type
 
         file_path = local_path  # Use local path for processing
-        
+
     elif file_path.startswith(("http://", "https://")):
-        # Cloud storage URL - download to temp file
-        logger.debug(f"Downloading cloud storage file: {file_path}")
+        # A remote file (public storage URL, a CSV row's link): fetched
+        # through the SSRF guard, bounded in time and size.
+        logger.debug(f"Downloading remote file: {file_path}")
         try:
-            response = requests.get(file_path)
-            response.raise_for_status()
-            
+            from shared import safe_http
+
+            status, _headers, body = safe_http.safe_get(
+                file_path, timeout=THUMBNAIL_FETCH_TIMEOUT, max_bytes=THUMBNAIL_FETCH_MAX_BYTES
+            )
+            if status != 200:
+                raise RuntimeError(f"HTTP {status}")
+
             # Create temporary file with proper extension
             suffix = os.path.splitext(urlparse(file_path).path)[1]
             with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp_file:
-                tmp_file.write(response.content)
+                tmp_file.write(body)
                 temp_file_to_cleanup = tmp_file.name  # Track temp file for cleanup
                 file_path = tmp_file.name
                 logger.debug(f"Downloaded to temp file: {file_path}")
-                
+            # What the bytes prove wins over what the row claimed.
+            file_type = _sniff_file_type(file_path) or file_type
+
         except Exception as e:
-            logger.error(f"Failed to download cloud storage file: {e}")
+            logger.error(f"Failed to download remote file: {e}")
             return None
     else:
         logger.warning(f"Unsupported file path format: {file_path}")
+        return None
+
+    if not isinstance(file_type, str) or not file_type:
+        logger.debug(f"No usable file type for thumbnail source {file_path}")
         return None
 
     try:
@@ -733,6 +881,10 @@ def generate_thumbnails_for_dataset(
     # Phase 1: DB lookups (must be on main thread) — build a work list
     work_items = []  # [(file_path, primary_id, chunk_ids, file_type), ...]
 
+    # Where this dataset's file:// sources may be read from (empty for a CSV).
+    local_roots = _local_thumbnail_roots(dataset)
+    stats["local_ref_refused"] = 0
+
     with next(get_database()) as session:
         for i, item in enumerate(raw_data):
             logger.debug(f"Processing item {i+1}/{len(raw_data)}: {item.get('title', 'No title')}")
@@ -741,6 +893,13 @@ def generate_thumbnails_for_dataset(
             if not file_path:
                 stats["no_link"] += 1
                 continue
+
+            if str(file_path).startswith("file://"):
+                refusal = _local_ref_refusal(dataset, item)
+                if refusal:
+                    logger.debug(f"Skipping local thumbnail source for {item.get('title', '?')!r}: {refusal}")
+                    stats["local_ref_refused"] += 1
+                    continue
 
             file_type = item.get("group", "")
 
@@ -795,7 +954,9 @@ def generate_thumbnails_for_dataset(
 
     def _gen_thumb(args):
         fp, skey, primary_id, _, ftype = args
-        return generate_individual_thumbnail_in_memory(fp, primary_id, dataset_slug, ftype, storage_key=skey)
+        return generate_individual_thumbnail_in_memory(
+            fp, primary_id, dataset_slug, ftype, storage_key=skey, local_roots=local_roots
+        )
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=THUMB_WORKERS) as executor:
         results_iter = executor.map(_gen_thumb, work_items)
@@ -934,27 +1095,40 @@ def is_valid_image_url(url: str) -> bool:
     return True
 
 
-def download_and_validate_image(url: str, timeout: int = 10) -> Image.Image:
+def download_and_validate_image(url: str, timeout: int = 10, max_bytes: int = None) -> Image.Image:
     """
     Download an image from URL and validate it's a proper image.
     Returns PIL Image object or None if invalid.
+
+    The URL comes from a CSV cell, so it goes through the SSRF guard
+    (``shared.safe_http``: public addresses only, pinned connection, every
+    redirect re-checked) with a byte cap (``THUMBNAIL_FETCH_MAX_BYTES``).
     """
     try:
-        # Download image with timeout
+        from shared import safe_http
+
         headers = {
             'User-Agent': 'Mozilla/5.0 (compatible; LatentLab/1.0)'
         }
-        response = requests.get(url, timeout=timeout, headers=headers)
-        response.raise_for_status()
-        
+        try:
+            status, resp_headers, body = safe_http.safe_get(
+                url, timeout=timeout, max_bytes=max_bytes or THUMBNAIL_FETCH_MAX_BYTES, headers=headers
+            )
+        except safe_http.SafeHttpError as e:
+            logger.debug(f"Refused image URL {url}: {e}")
+            return None
+        if status != 200:
+            logger.debug(f"URL {url} answered HTTP {status}")
+            return None
+
         # Check content type
-        content_type = response.headers.get('content-type', '').lower()
+        content_type = (resp_headers.get('content-type') or '').lower()
         if not content_type.startswith('image/'):
             logger.debug(f"URL {url} returned non-image content-type: {content_type}")
             return None
         
         # Try to open as image
-        img_data = io.BytesIO(response.content)
+        img_data = io.BytesIO(body)
         img = Image.open(img_data)
         
         # Validate image can be processed
@@ -971,9 +1145,6 @@ def download_and_validate_image(url: str, timeout: int = 10) -> Image.Image:
         logger.debug(f"Successfully downloaded and validated image from {url}: {img.size}")
         return img
         
-    except requests.exceptions.RequestException as e:
-        logger.debug(f"Failed to download image from {url}: {e}")
-        return None
     except Exception as e:
         logger.debug(f"Failed to process image from {url}: {e}")
         return None

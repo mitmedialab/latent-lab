@@ -60,8 +60,9 @@ typed tools whose names start with `latentlab_`.
 1. `latentlab_login`
 2. `latentlab_create_live_url_dataset` with `name`, `source_url`
    (https://github.com/...), `source_ref` (branch),
-   `source_type='git'`. The user must have `GITHUB_TOKEN` set on the
-   deployment side for private repos.
+   `source_type='git'`. For a private repository pass the user's own
+   access token as `auth_token`; it is stored encrypted on the dataset,
+   and the deployment reads no server-wide `GITHUB_TOKEN`.
 3. `latentlab_wait_for_processing` for the initial clone.
 4. `latentlab_dataset_url` for the human URL.
 

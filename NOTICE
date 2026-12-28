@@ -17,8 +17,8 @@ docling
   Upstream:  https://github.com/docling-project/docling
   Notes:     A modified copy of the docling package, taken from upstream
              between the 2.63.0 and 2.64.0 releases and changed for the OCR
-             parser service. Upstream's tests/ and docs/ directories are not
-             included.
+             parser service; its version carries the `+latentlab` label.
+             Upstream's tests, docs, CI and packaging files are not included.
 
 deck.gl (patch only)
   Location:  client/patches/@deck.gl+core+9.0.23.patch
@@ -54,15 +54,89 @@ Poppler — GPL-2.0-or-later; Git — GPL-2.0
   Source:    https://gitlab.freedesktop.org/poppler/poppler,
              https://github.com/git/git
 
-psycopg2-binary — LGPL-3.0-or-later
-  Used by:   nothing; it is declared in the app-server and processing-server
-             manifests but not imported (the code uses pg8000).
-  Source:    https://github.com/psycopg/psycopg2
-
 The desktop builds' complete list of bundled components, with the source
 locations required by the GNU licenses, is electron-app/THIRD-PARTY-NOTICES.md,
 which also ships inside each app bundle. The full dependency inventory is the
 "Third-Party Components" section of README.md.
+
+================================================================================
+Material outside the MIT grant
+================================================================================
+
+The MIT License covers Latent Lab's code. The following files are in the
+repository for the project's own deployments and are not relicensed by it;
+rights remain with their owners, and a fork should replace them.
+
+Names and logos
+  "Latent Lab", "filescape" and "Algorithmic Mirror", their marks, and the
+  MIT, MIT Media Lab and Viral Communications marks
+  (client/src/components/brand/platform/assets/media_lab_logo.png,
+  viral_comm_logo.png) are trademarks of their respective owners.
+
+Partner logos
+  client/src/components/brand/platform/assets/{bp,comcast,dell,Deloitte,dsta,hp}.png
+  are trademarks of the respective companies, displayed on the Latent Lab
+  landing page. Nothing in this repository's license conveys a right to use
+  them.
+
+Photographs
+  client/public/brand/mirror/people/*.jpg are portraits of the people
+  credited on the Algorithmic Mirror landing page. All rights reserved by
+  the photographers and subjects.
+
+Gridular typeface
+  client/public/brand/mirror/fonts/Gridular-Regular.woff2
+  Gridular by Mark Bloom, CoType Foundry, distributed under CC BY-ND 4.0
+  (https://creativecommons.org/licenses/by-nd/4.0/), credited on the Mirror
+  landing page. The file is redistributed unmodified and must not be
+  modified or subset.
+
+================================================================================
+Derived and bundled third-party code
+================================================================================
+
+deck.gl IconLayer shaders
+  Location:  client/src/components/Visualization/layers/RoundedIconLayer.ts
+  License:   MIT — Copyright (c) vis.gl contributors
+  Notes:     The layer's vertex and fragment shaders are modified copies of
+             deck.gl's IconLayer shaders (an outline colour is added).
+
+Icon glyphs (via react-icons and @mui/icons-material)
+  Font Awesome Free — CC BY 4.0 (icons), https://fontawesome.com/license/free
+  Game Icons — CC BY 3.0, https://game-icons.net (the `GiTransform` glyph)
+  Material Icons — Apache-2.0, https://github.com/google/material-design-icons
+  Ionicons, Phosphor, Feather, Lucide, Heroicons, Bootstrap Icons, css.gg —
+  MIT / ISC. react-icons strips the per-icon license headers, so the
+  attribution the CC BY glyphs require is recorded here.
+
+libvips (bundled with the `sharp` npm package as @img/sharp-libvips-*)
+  License:   LGPL-3.0-or-later
+  Used by:   the client Docker image and the desktop builds (Next.js image
+             optimisation).
+  Source:    https://github.com/libvips/libvips
+
+ffmpeg (bundled by Playwright)
+  License:   LGPL-2.1-or-later (Playwright's build)
+  Used by:   the processing-server and generate-worker Docker images, which
+             install Playwright's chromium.
+  Source:    https://github.com/microsoft/playwright
+
+RapidOCR and its ONNX models (via the vendored docling)
+  License:   Apache-2.0 (the models derive from PaddleOCR, Apache-2.0)
+  Used by:   the OCR parser service; this is the OCR engine docling's auto
+             selection picks on Linux.
+  Source:    https://github.com/RapidAI/RapidOCR
+
+NVIDIA CUDA / cuDNN (GPU builds only)
+  License:   NVIDIA CUDA EULA and cuDNN SLA (proprietary, redistributable
+             under their terms)
+  Used by:   ocr_parser_service/Dockerfile.gpu and any image built with
+             TORCH_VARIANT=cuda. The default CPU images contain none of it.
+
+Model weights downloaded at run time are not stored in this repository;
+their licenses (including the non-commercial nomic-embed-vision model the
+parser's PARSER_VISION_EMBEDS option defaults to, and the gated Llama /
+Gemma tokenizers) are listed in docs/third-party-terms.md.
 
 ================================================================================
 Third-party services and data sources

@@ -63,7 +63,7 @@ def views(*ids):
 
 
 def test_video_id_from_any_link(mod):
-    assert mod.video_id("https://www.tiktokv.com/share/video/7339142717907176705/") == "7339142717907176705"
+    assert mod.video_id("https://www.tiktokv.com/share/video/7000000000000000042/") == "7000000000000000042"
     assert mod.video_id("https://www.tiktok.com/@someone/video/7000000000000000001?lang=en") == "7000000000000000001"
     assert mod.video_id("https://example.com/") == ""
 
