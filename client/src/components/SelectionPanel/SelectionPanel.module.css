@@ -153,6 +153,14 @@
     display: none;
 }
 
+/* TMDB attribution under a Netflix item (Mirror); see TmdbAttribution.tsx. */
+.attribution {
+    margin: 0 8px 8px;
+    font-size: 11px;
+    line-height: 1.5;
+    opacity: 0.85;
+}
+
 .groupBubble {
     color: white;
     border-radius: 5px;

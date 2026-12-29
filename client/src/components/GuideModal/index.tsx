@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useBrand } from '@/lib/brand/BrandProvider';
 import { getGuide, type GuideSection, type GuideTab } from '@/lib/brand/guide';
 import styles from './GuideModal.module.css';
+import TmdbAttribution from '@/components/brand/mirror/TmdbAttribution';
 
 export type { GuideTab };
 
@@ -155,6 +156,11 @@ export default function GuideModal({
                     <Section section={section} />
                 </div>
 
+                {guide.attribution === 'tmdb' && (
+                    <p className={styles.footnote}>
+                        <TmdbAttribution />
+                    </p>
+                )}
                 {guide.footnote && <p className={styles.footnote}>{guide.footnote}</p>}
 
                 <button

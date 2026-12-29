@@ -30,7 +30,10 @@ const GROUP = [0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 3];
 
 type Step =
     | { kind: 'text'; text: string }
-    | { kind: 'stat'; n: number; text: string; quote: string; who: string }
+    // `quote` / `who` are optional: the participants' own words stay off the
+    // public page until the study's approval explicitly covers quoting
+    // minors; the counts remain.
+    | { kind: 'stat'; n: number; text: string; quote?: string; who?: string }
     | { kind: 'paper' };
 
 const STEPS: Step[] = [
@@ -63,29 +66,21 @@ const STEPS: Step[] = [
         kind: 'stat',
         n: 22,
         text: 'recognized themselves in the mirror',
-        quote: "It's interesting because I knew the algorithm and that it was there and influencing me, but I didn't realize that it could be taken and mirrored to such an extent.",
-        who: 'Participant, age 14',
     },
     {
         kind: 'stat',
         n: 19,
         text: 'saw their interests had shifted over time',
-        quote: 'I feel like my online consumption often plays a role in character development as well.',
-        who: 'Participant, age 13',
     },
     {
         kind: 'stat',
         n: 15,
         text: 'wanted to watch their tastes form and fade',
-        quote: 'They should let you see your own data and let you control it and look around in it.',
-        who: 'Participant, age 16',
     },
     {
         kind: 'stat',
         n: 11,
         text: 'recognized the trade-off between control and convenience',
-        quote: "We are using specific platforms for specific purposes. I wouldn't want my Netflix shared. Don't want them to mix up.",
-        who: 'Participant, age 14',
     },
     { kind: 'paper' },
 ];
@@ -444,16 +439,18 @@ export default function MirrorLanding({
                                                 <p className={styles.txt}>
                                                     {s.text}
                                                 </p>
-                                                <blockquote
-                                                    className={styles.quote}
-                                                >
-                                                    <p>{s.quote}</p>
-                                                    <span
-                                                        className={styles.cap}
+                                                {s.quote && (
+                                                    <blockquote
+                                                        className={styles.quote}
                                                     >
-                                                        {s.who}
-                                                    </span>
-                                                </blockquote>
+                                                        <p>{s.quote}</p>
+                                                        <span
+                                                            className={styles.cap}
+                                                        >
+                                                            {s.who}
+                                                        </span>
+                                                    </blockquote>
+                                                )}
                                             </>
                                         )}
                                         {s.kind === 'paper' && (

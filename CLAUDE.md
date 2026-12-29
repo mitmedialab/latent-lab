@@ -1260,7 +1260,14 @@ and `runDeleteDataset` / `runBulkDelete` so Mirror can confirm inline. The
 about sheet on Mirror is its
 own story in the landing's words (`lib/brand/mirror/about.ts`: what it
 is, the five stages, the three exports, privacy, links, the TMDB notice +
-disclaimer). The platform renders byte-identically; filescape keeps the
+disclaimer). The TMDB notice is rendered by
+`components/brand/mirror/TmdbAttribution.tsx` (About sheet, guide footnote,
+and under Netflix rows in the selection panel): TMDB's terms want their logo
+beside the sentence, the logo file is TMDB's and is not in the repository, so
+`next.config.js` sets `NEXT_PUBLIC_TMDB_LOGO` only when a deployment has
+placed the official SVG at `client/public/brand/mirror/tmdb.svg`
+(`docs/third-party-terms.md`). The landing's study results carry counts but
+no participant quotations (the quoted participants were 13 to 16). The platform renders byte-identically; filescape keeps the
 platform's screen and behaviour in its own material and words (see
 "filescape app chrome" under Branded deployments);
 `HomeApp/__tests__/HomeApp.brandChrome.test.tsx` pins all three.
