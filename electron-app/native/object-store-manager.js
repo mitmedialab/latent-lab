@@ -5,7 +5,7 @@
  * S3-compatible server whose objects are plain files under the data
  * directory (<data>/<bucket>/<key>). The Python services talk to it through
  * the same OBJECT_STORAGE_TYPE=minio code path as the Docker stacks, and they
- * create the bucket and its public-read policy themselves at start-up
+ * create the bucket (private — ADR-083) themselves at start-up
  * (shared/storage/bootstrap.py); ensureBucket() below runs that same module
  * early so first-run setup surfaces a storage problem before the servers do.
  */
@@ -108,7 +108,8 @@ async function start() {
   };
 
   // Loopback only: the store serves this Mac's own services and browser
-  // (public object URLs are http://localhost:<port>/...), never the LAN.
+  // (the Python services read it with credentials; browsers get every
+  // object from the app server — ADR-083), never the LAN.
   _process = spawnService(
     bin,
     ['--port', `127.0.0.1:${getPort()}`, '--health', HEALTH_PATH, '--quiet', 'posix', dataDir],
@@ -126,7 +127,7 @@ async function start() {
 }
 
 /**
- * Create the bucket and its public-read policy by running the services' own
+ * Create the (private) bucket by running the services' own
  * bootstrap module in the backend venv. The servers repeat this at start-up,
  * so a missing venv (first run, before setup created it) is not an error.
  */

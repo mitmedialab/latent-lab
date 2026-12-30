@@ -1,11 +1,13 @@
-"""The self-hosted object store, end to end (ADR-076).
+"""The self-hosted object store, end to end (ADR-076, private since ADR-083).
 
 Runs ``shared.storage`` — the bootstrap and every operation in
 ``operations.py`` — against a REAL S3-compatible server, the way the services
-use it, plus the one thing the services never call but browsers rely on: an
-anonymous GET of ``generate_public_url``'s link. CI points this at a
-``versity/versitygw`` service container (tests.yml, job ``object-store``);
-locally, start the dev stack's store and export the endpoint:
+use it, plus what the services never call but the security of a private
+dataset rests on: an anonymous GET of an object's URL is refused, and a
+bucket an older release left anonymously readable is made private again at
+the next start. CI points this at a ``versity/versitygw`` service container
+(tests.yml, job ``object-store``); locally, start the dev stack's store and
+export the endpoint:
 
     docker compose --profile local-storage -f docker-compose.yaml up -d object-store
     TEST_S3_ENDPOINT=localhost:9000 pytest tests/test_object_store_live.py
@@ -53,10 +55,6 @@ def ops():
     client.remove_bucket(bucket)
 
 
-def _get(url):
-    return urllib.request.urlopen(url, timeout=10)
-
-
 def test_bootstrap_is_idempotent(ops):
     from shared.storage import bootstrap
     assert bootstrap.ensure_bucket() is True
@@ -100,18 +98,56 @@ def test_non_ascii_and_spaced_keys(ops):
         assert ops.get_file(key) == b"1", key
 
 
-def test_public_url_is_readable_anonymously_but_bucket_is_not(ops):
-    url = ops.generate_public_url("data/demo/converted_data.csv")
-    assert url.startswith("http://") and "/data/demo/converted_data.csv" in url
-    assert _get(url).read() == b"title,text\nA,hello\n"
-    bucket_url = url.split("/data/demo/")[0] + "/"
-    with pytest.raises(urllib.error.HTTPError) as listing:
-        _get(bucket_url)
-    assert listing.value.code == 403
-    req = urllib.request.Request(url.replace("converted_data.csv", "intruder.txt"), data=b"x", method="PUT")
-    with pytest.raises(urllib.error.HTTPError) as put:
-        urllib.request.urlopen(req, timeout=10)
-    assert put.value.code == 403
+def _object_url(key):
+    """The plain URL of an object — what a browser would have been handed
+    before ADR-083 — on the store under test."""
+    return f"http://{ENDPOINT}/{os.environ['STORAGE_NAME']}/{key}"
+
+
+def _anonymous_status(url, method="GET", data=None):
+    req = urllib.request.Request(url, data=data, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+
+
+def test_nothing_in_the_bucket_is_readable_listable_or_writable_anonymously(ops):
+    # the dataset CSV, a tile and an atlas: every key a private dataset owns
+    assert ops.upload_file(b"\x89PNG\r\n\x1a\nfake", "thumbnails/demo/atlas_0.png", "image/png")
+    for key in ("data/demo/converted_data.csv", "thumbnails/demo/1.png", "thumbnails/demo/atlas_0.png"):
+        assert ops.file_exists(key), key                       # the services read it with credentials …
+        assert _anonymous_status(_object_url(key)) == 403, key  # … a browser cannot
+    bucket_url = _object_url("")
+    assert _anonymous_status(bucket_url) == 403                                      # no listing
+    assert _anonymous_status(_object_url("data/demo/intruder.txt"), "PUT", b"x") == 403  # no writes
+
+
+def test_bootstrap_makes_a_bucket_left_anonymously_readable_private_again(ops):
+    """A deployment upgraded from a release before ADR-083 carries the
+    anonymous-read policy that release applied; the first start removes it."""
+    import json
+
+    import shared.storage.connector as connector
+    from shared.storage import bootstrap
+
+    client = connector.get_connector().get_storage_client()
+    bucket = os.environ["STORAGE_NAME"]
+    client.set_bucket_policy(bucket, json.dumps({
+        "Version": "2012-10-17",
+        "Statement": [{
+            "Effect": "Allow", "Principal": "*", "Action": ["s3:GetObject"],
+            "Resource": [f"arn:aws:s3:::{bucket}/*"],
+        }],
+    }))
+    url = _object_url("data/demo/converted_data.csv")
+    assert _anonymous_status(url) == 200  # the old state, reproduced
+    assert bootstrap.ensure_bucket() is True
+    assert _anonymous_status(url) == 403
+    assert bootstrap.ensure_bucket() is True  # and it stays that way
+    assert _anonymous_status(url) == 403
+    assert ops.get_file("data/demo/converted_data.csv") == b"title,text\nA,hello\n"  # credentials still read
 
 
 def test_delete(ops):

@@ -2,14 +2,18 @@
 
 Every self-hosted stack (Docker and the desktop app) runs its own S3-compatible
 object store — Versity Gateway, bundled and started by the deployment — and the
-services expect one bucket (``STORAGE_NAME``) whose objects anyone can READ by
-plain URL (``generate_public_url`` hands those links to browsers) but nobody can
-list or write without the root credentials. This module creates that bucket and
-sets that policy. It is idempotent, so every service calls it at start-up and
+services expect one bucket (``STORAGE_NAME``) that only they can read, list or
+write, with the root credentials. Nothing in the bucket is reachable by plain
+URL: browsers get a dataset's tiles, atlases and uploaded files from the app
+server, which checks the dataset's access rules first (ADR-083). This module
+creates that bucket and makes sure it is private: a bucket a previous release
+left with the anonymous-read policy of ADR-076 has that policy removed on the
+next start. It is idempotent, so every service calls it at start-up and
 ``python -m shared.storage.bootstrap`` runs it by hand (the migration runbook).
 
-Cloud deployments (``OBJECT_STORAGE_TYPE=gcp``) manage their bucket themselves;
-for them this is a no-op.
+Cloud deployments (``OBJECT_STORAGE_TYPE=gcp``) manage their bucket themselves
+— it must not grant ``allUsers`` anything (see the deployment runbook); for
+them this is a no-op.
 """
 
 from __future__ import annotations
@@ -31,36 +35,84 @@ SELF_HOSTED_TYPES = ("minio", "s3")
 
 WAIT_ENV = "LATENTLAB_OBJECT_STORE_WAIT"
 
+# What the S3 API answers when a bucket carries no policy at all — the state
+# this module leaves every bucket in.
+NO_POLICY_CODES = ("NoSuchBucketPolicy",)
 
-def public_read_policy(bucket: str) -> dict:
-    """Anonymous GetObject on every key, nothing else — the equivalent of
-    ``mc anonymous set download``. Listing and writing stay root-only."""
-    return {
-        "Version": "2012-10-17",
-        "Statement": [
-            {
-                "Effect": "Allow",
-                "Principal": "*",
-                "Action": ["s3:GetObject"],
-                "Resource": [f"arn:aws:s3:::{bucket}/*"],
-            }
-        ],
-    }
+
+def _is_wildcard_principal(principal) -> bool:
+    """``Principal: "*"`` in any of the spellings S3 accepts."""
+    if principal == "*":
+        return True
+    if isinstance(principal, dict):
+        return any(_is_wildcard_principal(v) for v in principal.values())
+    if isinstance(principal, (list, tuple)):
+        return any(_is_wildcard_principal(v) for v in principal)
+    return False
+
+
+def anonymous_statements(policy) -> list:
+    """The statements of a bucket policy that grant ANY action to anyone
+    (``Effect: Allow`` with a wildcard principal) — what made the bucket's
+    objects readable by plain URL before ADR-083."""
+    if not isinstance(policy, dict):
+        return []
+    statements = policy.get("Statement") or []
+    if isinstance(statements, dict):
+        statements = [statements]
+    return [
+        s for s in statements
+        if isinstance(s, dict)
+        and str(s.get("Effect", "")).lower() == "allow"
+        and _is_wildcard_principal(s.get("Principal"))
+    ]
+
+
+def grants_anonymous_access(policy) -> bool:
+    return bool(anonymous_statements(policy))
 
 
 def is_self_hosted() -> bool:
     return get_storage_type() in SELF_HOSTED_TYPES
 
 
+def _current_policy(client, bucket: str):
+    """The bucket's policy as a dict, or None when it has none."""
+    try:
+        raw = client.get_bucket_policy(bucket)
+    except Exception as exc:  # noqa: BLE001 — the SDK's S3Error carries .code
+        if getattr(exc, "code", None) in NO_POLICY_CODES:
+            return None
+        raise
+    if not raw:
+        return None
+    return json.loads(raw) if isinstance(raw, (str, bytes, bytearray)) else raw
+
+
+def _make_private(client, bucket: str) -> bool:
+    """Remove a policy that grants anonymous access. Returns True when one
+    was removed. A policy that grants nobody anonymous access (an operator's
+    own) is left alone."""
+    policy = _current_policy(client, bucket)
+    if policy is None or not grants_anonymous_access(policy):
+        return False
+    client.delete_bucket_policy(bucket)
+    logger.warning(
+        f"Removed the anonymous-access policy from bucket {bucket!r}: objects are "
+        "served by the app server under each dataset's access rules (ADR-083)"
+    )
+    return True
+
+
 def _prepare(client, bucket: str) -> None:
     if not client.bucket_exists(bucket):
         client.make_bucket(bucket)
         logger.info(f"Created bucket {bucket!r}")
-    client.set_bucket_policy(bucket, json.dumps(public_read_policy(bucket)))
+    _make_private(client, bucket)
 
 
 def ensure_bucket(wait_seconds: float | None = None) -> bool:
-    """Create ``STORAGE_NAME`` and apply the public-read policy.
+    """Create ``STORAGE_NAME`` and make sure nobody can read it anonymously.
 
     ``wait_seconds`` (default: ``LATENTLAB_OBJECT_STORE_WAIT``, else 0) is how
     long to keep retrying while the store is still coming up. With a wait, a
@@ -84,7 +136,7 @@ def ensure_bucket(wait_seconds: float | None = None) -> bool:
         attempt += 1
         try:
             _prepare(client, bucket)
-            logger.info(f"Object store ready: bucket {bucket!r}, anonymous read on objects")
+            logger.info(f"Object store ready: bucket {bucket!r}, private (no anonymous access)")
             return True
         except Exception as exc:  # noqa: BLE001 — any transport or S3 error
             if time.monotonic() >= deadline:

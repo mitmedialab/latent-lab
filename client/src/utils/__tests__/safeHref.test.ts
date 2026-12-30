@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { isFileUrl, isLocalFileLink, openExternalLink, safeHref } from '../safeHref';
+import { BASE_URL } from '@/constants';
+import {
+    datasetFileHref,
+    datasetLinkHref,
+    isDatasetFilePath,
+    isFileUrl,
+    isLocalFileLink,
+    openExternalLink,
+    safeHref,
+} from '../safeHref';
 
 describe('safeHref', () => {
     it('passes http and https links through, trimmed', () => {
@@ -86,5 +95,60 @@ describe('openExternalLink', () => {
         expect(openExternalLink('file:///Users/me/doc.pdf')).toBe(false);
         expect(openExternalLink(undefined)).toBe(false);
         expect(open).not.toHaveBeenCalled();
+    });
+});
+
+describe('stored-file links (ADR-083)', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('resolves a dataset file path against the API base', () => {
+        expect(datasetFileHref('/dataset/demo/files/a%20b.pdf')).toBe(`${BASE_URL}/dataset/demo/files/a%20b.pdf`);
+        expect(datasetFileHref('  /dataset/demo/files/x.txt ')).toBe(`${BASE_URL}/dataset/demo/files/x.txt`);
+        expect(isDatasetFilePath('/dataset/demo/files/x.txt')).toBe(true);
+    });
+
+    it('accepts nothing but the one-segment slug and filename shape', () => {
+        for (const bad of [
+            '/dataset/demo/files/',
+            '/dataset/demo/files/a/b.txt',
+            '/dataset/demo/thumbnail/1.png',
+            '/dataset/demo/files/x.txt?sig=1',
+            '/dataset//files/x.txt',
+            'dataset/demo/files/x.txt',
+            'https://example.com/dataset/demo/files/x.txt',
+            '/etc/passwd',
+            '',
+            undefined,
+            null,
+            7,
+        ]) {
+            expect(datasetFileHref(bad), String(bad)).toBeNull();
+            expect(isDatasetFilePath(bad), String(bad)).toBe(false);
+        }
+    });
+
+    it('datasetLinkHref prefers the API path and falls back to safeHref', () => {
+        expect(datasetLinkHref('/dataset/demo/files/x.txt')).toBe(`${BASE_URL}/dataset/demo/files/x.txt`);
+        expect(datasetLinkHref('https://example.com/doc')).toBe('https://example.com/doc');
+        expect(datasetLinkHref('javascript:alert(1)')).toBeNull();
+        expect(datasetLinkHref('/etc/passwd')).toBeNull();
+        expect(datasetLinkHref('file:///Users/me/doc.pdf', 'electron')).toBe('file:///Users/me/doc.pdf');
+    });
+
+    it('a dataset file path is not a local file, even though it starts with a slash', () => {
+        expect(isLocalFileLink('/dataset/demo/files/x.txt')).toBe(false);
+        expect(isLocalFileLink('/Users/me/doc.pdf')).toBe(true);
+        expect(isLocalFileLink('file:///Users/me/doc.pdf')).toBe(true);
+    });
+
+    it('openExternalLink opens the resolved API URL for a dataset file path', () => {
+        const open = vi.fn();
+        vi.stubGlobal('open', open);
+        expect(openExternalLink('/dataset/demo/files/x.txt')).toBe(true);
+        expect(open).toHaveBeenCalledWith(`${BASE_URL}/dataset/demo/files/x.txt`, '_blank', 'noopener,noreferrer');
+        expect(openExternalLink('/etc/passwd')).toBe(false);
+        expect(open).toHaveBeenCalledTimes(1);
     });
 });

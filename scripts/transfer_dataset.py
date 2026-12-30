@@ -18,7 +18,9 @@ Legacy engine (the 12-step pipeline):
   object.sisters / reduced_object.sisters / centroid_embedding.sister_group_id
   (re-numbered above the target's highest — the centroid table keys on them),
   object.image (``/dataset/{slug}/thumbnail/{object_id}.png``), object.link
-  (the public ``data/{slug}/content/…`` URL of folder datasets),
+  (a folder dataset's ``/dataset/{slug}/files/{name}`` path — ADR-083; a link
+  straight into the source bucket, as releases before it wrote, becomes that
+  path on the target),
   cluster_label.parent_label_id + member_object_ids, concept
   exemplar_spec.object_ids, reducer.projection_variant_metadata.
 
@@ -91,6 +93,26 @@ COPIED_FROM_KEY = "copied_from"
 WIRE_ID_OFFSET = 10**12  # v2 items on the legacy wire: item.id + 10^12
 THUMB_RE = re.compile(r"^/dataset/(?P<slug>[^/]+)/thumbnail/(?P<name>\d+\.png)$")
 ATLAS_KEY_RE = re.compile(r"^(?P<id>\d+)\.png$")
+# A folder dataset's stored-file link (ADR-083) and the shape releases before
+# it wrote: a URL straight into the bucket, any host. Same patterns as
+# shared/storage/content_links.py (this script imports nothing from shared).
+CONTENT_LINK_RE = re.compile(r"^/dataset/(?P<slug>[^/]+)/files/(?P<name>[^/]+)$")
+LEGACY_CONTENT_LINK_RE = re.compile(r"^https?://[^/]+/[^/]+/data/(?P<slug>[^/]+)/content/(?P<name>[^/?#]+)(?:[?#].*)?$")
+
+
+def reslug_content_link(link: str, src_slug: str, target_slug: str) -> str:
+    """``link`` for the copy: a stored-file path or a legacy bucket URL of the
+    SOURCE dataset becomes the stored-file path under the target slug (the
+    objects are copied under it); any other link is returned unchanged."""
+    m = CONTENT_LINK_RE.match(link)
+    if m and m.group("slug") == src_slug:
+        return f"/dataset/{target_slug}/files/{m.group('name')}"
+    m = LEGACY_CONTENT_LINK_RE.match(link)
+    if m and m.group("slug") == src_slug:
+        from urllib.parse import quote, unquote
+
+        return f"/dataset/{target_slug}/files/{quote(unquote(m.group('name')), safe='')}"
+    return link
 
 LEGACY_TABLES = (
     "alembic_version", "users", "dataset", "reducer", "reducer_association_table", "object", "topic",
@@ -172,7 +194,8 @@ class Log:
 
 class Bucket:
     name: str
-    public_base: str  # ends with '/'; object.link of folder datasets starts with it
+    public_base: str  # ends with '/'; the URL base of the bucket's objects — what
+    # object.link of a folder dataset began with before ADR-083 (legacy rows)
 
     def list(self, prefix: str) -> Iterator[tuple[str, int]]:
         raise NotImplementedError
@@ -903,10 +926,10 @@ class Transfer:
                 sister_map[v] = sister_base + len(sister_map) + 1
             return sister_map[v]
 
-        # objects
-        link_from = src.bucket.public_base + f"data/{src_slug}/"
-        link_to = dst.bucket.public_base + f"data/{target_slug}/"
-        rewrite_links = link_from != link_to
+        # objects — a folder dataset's links name its stored files and carry
+        # the slug (``/dataset/<slug>/files/<name>``, ADR-083); a legacy link
+        # straight into the bucket is rewritten to that path too, because no
+        # bucket is readable by URL any more.
         done = 0
         for page in iter_pages(sc, obj_s, obj_s.c.dataset_id == sid, opts.batch_size):
             out = []
@@ -915,8 +938,8 @@ class Transfer:
                 p["dataset_id"] = new_id
                 if "sisters" in p:
                     p["sisters"] = map_sister(p.get("sisters"))
-                if rewrite_links and isinstance(p.get("link"), str) and p["link"].startswith(link_from):
-                    p["link"] = link_to + p["link"][len(link_from):]
+                if isinstance(p.get("link"), str):
+                    p["link"] = reslug_content_link(p["link"], src_slug, target_slug)
                 out.append(p)
             new = insert_returning_ids(dc, obj_d, out)
             for r, n in zip(page, new):

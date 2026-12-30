@@ -22,7 +22,7 @@ Core FastAPI application with comprehensive endpoints:
 - `/upload/*` - File uploads and Google Sheets integration
 - `/dataset/{id}/generate` - AI-powered data generation
 - `/dataset/{id}/qa-search` - Natural language search
-- Atlas and thumbnail serving
+- Atlas, thumbnail and uploaded-file serving under each dataset's access rules (the object store is private, ADR-083)
 
 ### Modern API (v1)
 ```

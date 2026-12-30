@@ -88,10 +88,16 @@ def _seed_source(dep: td.Deployment, slug: str = "demo") -> int:
         s.execute(reducer_association_table.insert(), [{"dataset_id": ds.id, "reducer_id": r1.id}, {"dataset_id": ds.id, "reducer_id": r2.id}])
         objs = []
         for i in range(4):
+            # The ingest links a stored file by its app-server path (ADR-083);
+            # the last object carries the shape releases before that wrote —
+            # a URL straight into the source bucket — to pin its rewrite.
+            link = (
+                f"{dep.bucket.public_base}data/{slug}/content/t{i}.txt" if i == 3
+                else f"/dataset/{slug}/files/t{i}.txt"
+            )
             o = Object(
                 identifier=f"doc{i}", title=f"t{i}", text=f"x{i}", embedding=[float(i), 1.0], group="g",
-                sisters=1 if i < 2 else 2, dataset_id=ds.id,
-                link=f"{dep.bucket.public_base}data/{slug}/content/t{i}.txt",
+                sisters=1 if i < 2 else 2, dataset_id=ds.id, link=link,
             )
             objs.append(o)
         s.add_all(objs)
@@ -233,8 +239,12 @@ def test_copy_rewrites_every_id_and_key(world):
     assert [o["sisters"] for o in new_objs] == [11, 11, 12, 12]
     # thumbnail URLs → new slug + new ids; the one object without a thumbnail stays None
     assert [o["image"] for o in new_objs] == [f"/dataset/demo/thumbnail/{o['id']}.png" for o in new_objs[:3]] + [None]
-    # content links → the target store's public base
-    assert new_objs[0]["link"] == "https://store.test/dst-bucket/data/demo/content/t0.txt"
+    # content links → the stored-file path under the target slug; a legacy
+    # link into the source bucket becomes that path too (no bucket is
+    # readable by URL any more)
+    assert new_objs[0]["link"] == "/dataset/demo/files/t0.txt"
+    assert src_objs[3]["link"] == "https://store.test/src-bucket/data/demo/content/t3.txt"
+    assert new_objs[3]["link"] == "/dataset/demo/files/t3.txt"
 
     # reduced objects / topics point at target ids only
     new_reducers = {r["reducer_id"] for r in _rows(dst, "reducer_association_table", dataset_id=res.target_id)}
@@ -329,7 +339,8 @@ def test_slug_collision_gets_a_suffix(tmp_path):
     assert res.target_slug == "demo-2"
     objs = _rows(dst, "object", dataset_id=res.target_id)
     assert objs[0]["image"] == f"/dataset/demo-2/thumbnail/{objs[0]['id']}.png"
-    assert objs[0]["link"].endswith("/data/demo-2/content/t0.txt")
+    assert objs[0]["link"] == "/dataset/demo-2/files/t0.txt"
+    assert objs[3]["link"] == "/dataset/demo-2/files/t3.txt"
     assert dst.bucket.get("data/demo-2/converted_data.csv") is not None
     assert dst.bucket.get(f"thumbnails/demo-2/{objs[0]['id']}.png") is not None
     # a second copy of the same source is NOT made: the stamp is found first
@@ -436,7 +447,8 @@ def test_shared_bucket_keeps_data_and_merges_atlas(tmp_path):
     assert sorted(k for k, _ in dst.bucket.list("data/demo/")) == before_data  # not duplicated
     objs_src = _rows(src, "object", dataset_id=sid)
     objs_dst = _rows(dst, "object", dataset_id=res.target_id)
-    assert objs_dst[0]["link"] == objs_src[0]["link"]  # same bucket, same slug: links untouched
+    assert objs_dst[0]["link"] == objs_src[0]["link"]  # same slug: stored-file paths untouched
+    assert objs_dst[3]["link"] == "/dataset/demo/files/t3.txt"  # the legacy bucket URL still becomes the path
     atlas = json.loads(dst.bucket.get("thumbnails/demo/atlas_metadata.json"))
     old_keys = {f"{o['id']}.png" for o in objs_src[:3]}
     new_keys = {f"{o['id']}.png" for o in objs_dst[:3]}

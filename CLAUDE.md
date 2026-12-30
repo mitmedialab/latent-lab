@@ -694,13 +694,30 @@ MinIO SDK; `s3` is accepted as a synonym), `gcp`. The self-hosted stacks run
 service `object-store` in compose, a bundled binary in Electron — after MinIO's
 community edition was archived upstream (ADR-076). Objects are plain files
 under the data directory (`<bucket>/<key>`). `shared/storage/bootstrap.py`
-creates `STORAGE_NAME` and sets anonymous `GetObject` on it; every service
-calls it at start-up (waiting `LATENTLAB_OBJECT_STORE_WAIT` seconds for a
-store that is still booting), and `python -m shared.storage.bootstrap` runs it
-by hand. `generate_public_url` relies on that policy: it hands browsers plain
-`http://STORAGE_HOST/<bucket>/<key>` links. The one POSIX-backend rule to keep
-in mind: a key cannot be both a file and a prefix (`a/b` and `a/b/c` cannot
-coexist — the store answers `ObjectParentIsFile`).
+creates `STORAGE_NAME` and keeps it PRIVATE (ADR-083): no bucket policy, and
+a bucket an older release left anonymously readable has that policy removed
+at the next start (one WARNING). Every service calls it at start-up (waiting
+`LATENTLAB_OBJECT_STORE_WAIT` seconds for a store that is still booting), and
+`python -m shared.storage.bootstrap` runs it by hand. Nothing in the bucket is
+readable by plain URL — a GCS bucket must carry no `allUsers` binding either —
+so every object a browser sees goes through the app server under the
+dataset's access rules: tiles and atlases at `/dataset/{slug}/thumbnail/…` and
+`/dataset/{slug}/atlas/…` (a private dataset's atlas URLs carry the signed
+`?sig=` capability, because deck.gl fetches without cookies), and a folder
+dataset's uploaded files at `GET /dataset/{slug}/files/{filename}`, which is
+what the legacy ingest writes as `object.link` (`shared/storage/content_links.py`
+— `content_link`, `parse_content_link` for that path and the legacy
+`http://<store>/<bucket>/data/<slug>/content/<file>` URL, `normalize_object_link`
+for a legacy link on its way to the browser; migration `c8d9e0f1a2b3` rewrites
+stored legacy links; `scripts/transfer_dataset.py` re-slugs them). The client
+resolves that path against the API base (`utils/safeHref.ts`:
+`datasetLinkHref`), ahead of the desktop app's local-file check. The compose
+stacks publish the store's 9000 on `127.0.0.1` only. The one POSIX-backend
+rule to keep in mind: a key cannot be both a file and a prefix (`a/b` and
+`a/b/c` cannot coexist — the store answers `ObjectParentIsFile`). Tests:
+`tests/test_storage_bootstrap.py`, `tests/test_object_store_live.py`,
+`tests/test_content_links.py`, the stored-content section of
+`tests/test_app_server_security_fixes.py`.
 
 ### Live Source Registry (URL-sourced datasets)
 

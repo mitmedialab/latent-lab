@@ -89,8 +89,9 @@ def _env_number(name: str, default, cast):
     return value if value > 0 else default
 
 
-# Remote thumbnail sources (a CSV row's image / link URL, a public storage
-# URL) are fetched through the SSRF guard in ``shared.safe_http`` with these
+# Remote thumbnail sources (a CSV row's image / link URL; our own bucket is
+# never read this way, only by key) go through the SSRF guard in
+# ``shared.safe_http`` with these
 # bounds; the old unbounded ``requests.get`` would download anything the
 # URL named, from anywhere the worker could reach.
 THUMBNAIL_FETCH_TIMEOUT = _env_number("THUMBNAIL_FETCH_TIMEOUT", 30.0, float)

@@ -89,7 +89,7 @@ info "Checking app-server logs for the object-store bootstrap..."
 if ! docker compose $COMPOSE_FILES logs $APP_SERVER_SERVICE | grep -q "Object store ready"; then
     fail "Object-store bootstrap message not found in '${APP_SERVER_SERVICE}' logs."
 fi
-success "Bucket was created and made publicly readable."
+success "Bucket was created (private; objects are served by the app server)."
 
 echo ""
 info "------------------------------------------------"

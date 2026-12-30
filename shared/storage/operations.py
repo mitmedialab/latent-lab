@@ -283,10 +283,11 @@ def upload_csv(csv_string: str, destination_file_name: str) -> bool:
             bucket = client.bucket(bucket_name)
             blob = bucket.blob(destination_file_name)
             # Dataset CSVs are rewritten in place (Mirror enrichment, append,
-            # reprocess) and read straight back. On a publicly readable
-            # bucket Cloud Storage caches objects with no Cache-Control, and
-            # a read right after an overwrite can return the old version.
-            # no-store keeps them uncached.
+            # reprocess) and read straight back. Cloud Storage caches objects
+            # that carry no Cache-Control (observed on the formerly public
+            # bucket: a read right after an overwrite returned the old
+            # version), so they are stored uncacheable. Kept on the private
+            # bucket too; it costs nothing.
             blob.cache_control = "no-store"
             blob.upload_from_string(data=csv_string, content_type="text/csv")
             logger.info(f"Uploaded CSV to GCP: {destination_file_name}")
@@ -398,26 +399,4 @@ def upload_pickle(python_object: Any, destination_file_name: str) -> bool:
             return True
         except Exception as e:
             logger.error(f"Failed to upload pickle to GCP {destination_file_name}: {e}")
-            return False 
-
-
-def generate_public_url(file_path: str) -> str:
-    """Generate a public URL for accessing a file in storage."""
-    storage_type = get_storage_type()
-    bucket_name = get_bucket_name()
-    
-    if storage_type == 'minio':
-        # Self-hosted S3 store: a plain link, readable anonymously thanks to
-        # the bucket policy shared/storage/bootstrap.py applies
-        storage_host = os.environ.get("STORAGE_HOST", "localhost:9000")
-        ssl_mode = os.environ.get("STORAGE_SSL_MODE", "false").lower() == "true"
-        protocol = "https" if ssl_mode else "http"
-        
-        return f"{protocol}://{storage_host}/{bucket_name}/{file_path}"
-            
-    elif storage_type == 'gcp':
-        # GCP Cloud Storage public URL
-        return f"https://storage.googleapis.com/{bucket_name}/{file_path}"
-    
-    else:
-        raise ValueError(f"Unsupported storage type: {storage_type}") 
+            return False

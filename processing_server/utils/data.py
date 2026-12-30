@@ -4,7 +4,6 @@ import sys
 import re
 import gc
 from pathlib import Path
-from urllib.parse import quote
 from striprtf.striprtf import rtf_to_text
 
 # from transformers import CLIPTokenizer, GPT2Tokenizer
@@ -38,12 +37,12 @@ from .file_io import (
 )
 from .frontmatter import frontmatter_date_string, resolve_date_keys
 
+from shared.storage.content_links import content_link
 from shared.storage.operations import (
     get_file,
     list_files_in_folder,
     get_file_with_metadata,
     get_file_metadata_only,
-    generate_public_url,
 )
 from shared.storage import get_storage_client
 
@@ -1388,22 +1387,23 @@ def get_data_from_folder(dataset, new_files=None, progress=None):
                 logger.warning(f"Could not find matching file for item: {filename}")
                 link = None
         else:
-            # For regular folder datasets, generate cloud storage links.
-            # Prefer the full cloud_key (storage path) so the URL matches the
-            # actual object location; fall back to the GCP Blob's name or the
-            # bare filename if neither is available.
+            # For regular folder datasets the file is an object of this
+            # deployment's bucket, data/<slug>/content/<filename>, and the
+            # link is the app-server path that serves it under the dataset's
+            # access rules (ADR-083) — never a URL into the bucket, which is
+            # private. The name comes from the storage key when the listing
+            # carried one (it is what the object is actually stored as), else
+            # from the GCP Blob, else from the item itself.
             cloud_key = item.get("cloud_key")
             cloud_blob = item.get("content")
             if cloud_key:
-                file_path = quote(cloud_key)
+                stored_name = str(cloud_key).rsplit("/", 1)[-1]
             elif cloud_blob is not None and not isinstance(cloud_blob, bytes):
-                file_path = quote(cloud_blob.name)  # GCP Blob fallback
+                stored_name = str(cloud_blob.name).rsplit("/", 1)[-1]  # GCP Blob fallback
             else:
-                file_path = quote(filename)
-            logger.debug(f"file_path: {file_path}")
-            # Public link for this deployment's storage backend and bucket
-            # (STORAGE_NAME / OBJECT_STORAGE_TYPE).
-            link = generate_public_url(file_path)
+                stored_name = filename
+            link = content_link(dataset.slug, stored_name)
+            logger.debug(f"content link: {link}")
 
         text = ""
         image_url = None

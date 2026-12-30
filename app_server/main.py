@@ -84,7 +84,12 @@ from shared.storage.operations import (
     file_exists,
     upload_file,
     list_files_in_folder,
-    generate_public_url,
+)
+from shared.storage.content_links import (
+    content_storage_key,
+    is_legacy_store_link,
+    normalize_object_link,
+    parse_content_link,
 )
 from shared.database.utils import (
     get_projects_topic_assignment,
@@ -162,7 +167,7 @@ from shared.auth.repositories.user_repository import UserRepository
 from sqlalchemy.orm import Session
 from sqlalchemy import select, or_, inspect, text, func
 from sqlalchemy.exc import SQLAlchemyError
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 # Thumbnail/Atlas utility functions
 def get_atlas_key(dataset_slug: str, atlas_index: int) -> str:
@@ -189,8 +194,8 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# Self-hosted object store: make sure the bucket exists and its objects are
-# publicly readable before the first upload (no-op on GCS). The wait is
+# Self-hosted object store: make sure the bucket exists, and is private,
+# before the first upload (no-op on GCS; ADR-083). The wait is
 # LATENTLAB_OBJECT_STORE_WAIT — the compose stacks and the desktop launcher
 # set it, so a store still booting is waited for; tests leave it at 0.
 from shared.storage.bootstrap import ensure_bucket as _ensure_object_store_bucket  # noqa: E402
@@ -3084,6 +3089,9 @@ def get_object_data(
 
     keys = ["id", "title", "text", "link", "image", "group", "datasetId"]
     result = dict(zip(keys, (getattr(obj, key, None) for key in keys)))
+    # A folder dataset ingested before ADR-083 links its files straight into
+    # the bucket, which is private now: hand the browser the API path.
+    result["link"] = normalize_object_link(result.get("link"))
 
     # Resolve thumbnail URL: use the object's own image if set (primary chunks
     # get their image updated during thumbnail generation), otherwise find the
@@ -5237,7 +5245,7 @@ def qa_search(
                     "id": obj.id,
                     "title": obj.title,
                     "text": obj.text,
-                    "link": obj.link,
+                    "link": normalize_object_link(obj.link),
                     "similarity": similarity,
                 }
             )
@@ -7494,6 +7502,97 @@ def serve_thumbnail_image(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+# ── Stored content files (ADR-083) ──
+#
+# A folder upload's files live in the deployment's bucket under
+# data/<slug>/content/<filename>, and nothing in the bucket is readable by
+# plain URL any more: an object's link is the path GET /dataset/{slug}/files/
+# {filename} below, served under the same access rules as the dataset's
+# tiles — a reader's session or API key, or the signed capability the gated
+# /atlas route hands out, so a private dataset's files open from the same
+# browser that opened its map and from nowhere else.
+#
+# The files are user uploads served from the app server's own origin (the
+# site's origin behind the proxy), so only types a browser renders without
+# running anything are shown inline; HTML, SVG, XML and everything unknown
+# come down as attachments, and ``nosniff`` keeps text/plain text.
+INLINE_CONTENT_TYPES = frozenset({
+    "application/pdf",
+    "text/plain", "text/csv", "text/markdown",
+    "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp",
+    "image/tiff", "image/avif",
+})
+INLINE_CONTENT_PREFIXES = ("audio/", "video/")
+
+
+def _content_disposition(filename: str, content_type: str) -> str:
+    inline = content_type in INLINE_CONTENT_TYPES or content_type.startswith(INLINE_CONTENT_PREFIXES)
+    kind = "inline" if inline else "attachment"
+    ascii_name = filename.encode("ascii", "replace").decode("ascii").replace('"', "")
+    return f"{kind}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
+
+
+def _stored_content_response(dataset, filename: str) -> Response:
+    """The bytes of ``data/<slug>/content/<filename>`` as a response typed
+    from the name; 404 when the dataset has no such file. The caller has
+    checked the dataset's access rules."""
+    if (
+        not filename or filename in (".", "..") or "/" in filename
+        or "\\" in filename or any(ch in filename for ch in "\x00\r\n")
+    ):
+        raise HTTPException(status_code=404, detail="File not found")
+    file_data = get_file(content_storage_key(dataset.slug, filename))
+    if not file_data:
+        raise HTTPException(status_code=404, detail="File not found")
+    content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    visibility = "public" if dataset.public else "private"
+    return Response(
+        content=file_data,
+        media_type=content_type,
+        headers={
+            "Cache-Control": f"{visibility}, max-age=3600",
+            "Content-Disposition": _content_disposition(filename, content_type),
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+def _own_content_file(dataset, link) -> Optional[str]:
+    """The stored filename ``link`` names when it is one of THIS dataset's
+    content files — the API path the ingest writes, or the legacy URL into
+    the bucket — else None. A link naming another dataset's prefix is data,
+    not a file this dataset may serve."""
+    parsed = parse_content_link(link)
+    if parsed is None or parsed[0] != dataset.slug:
+        return None
+    return parsed[1]
+
+
+@app.get("/dataset/{dataset_slug}/files/{filename}")
+def serve_dataset_file(
+    dataset_slug: str,
+    filename: str,
+    request: Request,
+    current_user = Depends(get_current_user),
+    session: Session = Depends(get_database),
+):
+    """An uploaded file of a folder dataset, under the dataset's access rules."""
+    try:
+        dataset = DatasetTable().get_record_by_slug(session, dataset_slug)
+        if not dataset:
+            raise HTTPException(status_code=404, detail="Dataset not found")
+        # Public datasets serve to anyone; private ones to a reader (the
+        # selection panel's link and the overlay's <iframe> carry the session
+        # cookie) or to the signed capability, exactly like the tiles.
+        _require_thumbnail_access(dataset, current_user, request)
+        return _stored_content_response(dataset, filename)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error serving file {filename!r} for dataset {dataset_slug}: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error")
+
+
 def _serve_local_file_link(link: str, dataset):
     """FileResponse for a ``file://`` item link — only when ``dataset`` is a
     local file source (legacy live folder; v2 folder / git / gdrive) AND the
@@ -7546,8 +7645,14 @@ def serve_object_content(
                 raise HTTPException(status_code=404, detail="Object not found")
             if link.startswith("file://"):
                 return _serve_local_file_link(link, dataset)
-            from urllib.parse import urlparse
-
+            own_file = _own_content_file(dataset, link)
+            if own_file is not None:
+                return _stored_content_response(dataset, own_file)
+            if is_legacy_store_link(link):
+                # A URL into the (private) bucket for some OTHER dataset's
+                # file: nothing this dataset may serve, and a redirect to
+                # the bucket could only 403.
+                raise HTTPException(status_code=404, detail="No content file available for this item")
             if urlparse(link).scheme in ("http", "https"):
                 from starlette.responses import RedirectResponse
 
@@ -7566,44 +7671,47 @@ def serve_object_content(
         if obj.link and obj.link.startswith("file://") and _dataset_local_tree(dataset) is not None:
             return _serve_local_file_link(obj.link, dataset)
 
-        # For storage-backed datasets, try to find the file in object storage
-        slug = dataset.slug
-        # Try the link field as a storage key, or construct from title
-        storage_key = None
+        # Storage-backed (folder) datasets: the link names one of the
+        # dataset's own stored files — the API path the ingest writes, or
+        # the URL into the bucket that rows ingested before ADR-083 carry —
+        # and the bytes come from storage here. The bucket is private, so a
+        # redirect to it would only ever 403; only a genuinely external
+        # http(s) link is redirected.
+        own_file = _own_content_file(dataset, obj.link) if obj.link else None
+        if own_file is not None:
+            return _stored_content_response(dataset, own_file)
+
+        candidates = []
         if obj.link:
-            # link might be a full URL or a storage path
-            from urllib.parse import urlparse
+            if is_legacy_store_link(obj.link):
+                # A URL into the (private) bucket for some OTHER dataset's
+                # file is data, not a file this dataset may serve — and a
+                # redirect to the bucket could only 403.
+                raise HTTPException(status_code=404, detail="Content file not found")
             parsed = urlparse(obj.link)
             if parsed.scheme in ('http', 'https'):
-                # External URL — redirect to it
                 from starlette.responses import RedirectResponse
+
                 return RedirectResponse(url=obj.link)
-            elif not parsed.scheme or parsed.scheme == '':
-                storage_key = obj.link
+            if not parsed.scheme:
+                # A bare storage key or filename: only under THIS dataset's
+                # own content prefix (the link is dataset data, and the
+                # bucket holds every dataset's files).
+                prefix = content_storage_key(dataset.slug, "")
+                if obj.link.startswith(prefix):
+                    candidates.append(obj.link[len(prefix):])
+                elif "/" not in obj.link:
+                    candidates.append(obj.link)
 
-        # Try common storage paths
-        if not storage_key:
-            # Try to find the file in content folder
-            for ext in ['', '.pdf', '.png', '.jpg', '.jpeg']:
-                candidate = f"data/{slug}/content/{obj.title}{ext}"
-                file_data = get_file(candidate)
-                if file_data:
-                    storage_key = candidate
-                    break
+        # The file may be stored under the object's title.
+        for ext in ['', '.pdf', '.png', '.jpg', '.jpeg']:
+            candidates.append(f"{obj.title}{ext}")
 
-        if storage_key:
-            file_data = get_file(storage_key)
-            if file_data:
-                import mimetypes
-                content_type, _ = mimetypes.guess_type(storage_key)
-                return Response(
-                    content=file_data,
-                    media_type=content_type or "application/octet-stream",
-                    headers={
-                        "Cache-Control": "public, max-age=3600",
-                        "Access-Control-Allow-Origin": "*",
-                    }
-                )
+        for name in candidates:
+            if not name or "/" in name or name in (".", ".."):
+                continue
+            if get_file(content_storage_key(dataset.slug, name)):
+                return _stored_content_response(dataset, name)
 
         raise HTTPException(status_code=404, detail="Content file not found")
 

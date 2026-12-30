@@ -12,7 +12,7 @@ import { useVisualizationDataStore } from '@/stores/useVisualizationDataStore';
 import { undoAgentActions } from '@/lib/applyUiActions';
 import ToolbarPanel, { toolbarPanelStyles } from '../ToolbarPanel';
 import styles from './Qa.module.css';
-import { isLocalFileLink, openExternalLink, safeHref } from '@/utils/safeHref';
+import { datasetLinkHref, isLocalFileLink, openExternalLink } from '@/utils/safeHref';
 
 type Source = QaSearchResult['sources'][number];
 
@@ -167,9 +167,10 @@ function renderAnswerWithCitations(
                 </a>
             );
         }
-        // Object.link is dataset data: only an http(s) URL becomes a link
+        // Object.link is dataset data: a stored file's API path (resolved
+        // against the app server, ADR-083) or an http(s) URL becomes a link
         // (utils/safeHref); anything else keeps the title as plain text.
-        const href = safeHref(cite.link);
+        const href = datasetLinkHref(cite.link);
         if (!href) {
             return (
                 <span key={key} className={styles.citeLink}>
@@ -558,7 +559,7 @@ const Qa = ({
                                 <div className={styles.sourcesSection}>
                                     <span className={styles.sourcesLabel}>Sources</span>
                                     {pair.sources.slice(0, 3).map((source) => {
-                                        const sourceHref = safeHref(source.link);
+                                        const sourceHref = datasetLinkHref(source.link);
                                         return (
                                             <div key={source.id} className={styles.sourceChip}>
                                                 <span className={styles.sourceTitle}>
