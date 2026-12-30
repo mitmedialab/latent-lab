@@ -163,7 +163,10 @@ function createMainWindow(clientPort) {
     return { action: 'deny' };
   });
   // Navigation stays on the local client; anything else leaves the window.
-  mainWindow.webContents.on('will-navigate', (event, url) => {
+  // The URL is read off the event: Electron 45 deprecates the listener's
+  // separate `url` argument (`Event<WebContentsWillNavigateEventParams>`).
+  mainWindow.webContents.on('will-navigate', (event) => {
+    const url = event.url;
     if (windowPolicy.classifyNavigation(url, origins) === 'allow') return;
     event.preventDefault();
     openUrlOutsideWindow(url, origins);

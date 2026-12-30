@@ -2,13 +2,17 @@
  * electron-builder `afterPack` hook — runs once the bundle is assembled, BEFORE
  * electron-builder's own signing pass and before the DMG is built.
  *
- * It has to be `afterPack`, not `afterSign`: app-builder-lib 25 calls
+ * It has to be `afterPack`, not `afterSign`: app-builder-lib 25 and 26 call
  * `afterSign` only when signing actually happened ("skipping afterSign hook
  * as no signing occurred, perhaps you intended afterPack?" —
  * platformPackager.js, doSignAfterPack), which is precisely the case this
- * hook exists for. Running before the signing pass is harmless the other
- * way round: when a Developer ID identity is configured, electron-builder
- * re-signs with `--force` over the ad-hoc seal and notarizes as usual.
+ * hook exists for. electron-builder 26 resolves a bare relative hook path
+ * against the directory it runs in and refuses a `./`-prefixed one that
+ * leaves the project root (app-builder-lib util/resolve.js), so this file
+ * stays under electron-app/ and the npm scripts run from there. Running
+ * before the signing pass is harmless the other way round: when a Developer
+ * ID identity is configured, electron-builder re-signs with `--force` over
+ * the ad-hoc seal and notarizes as usual.
  *
  * When no signing identity is configured, electron-builder skips signing
  * entirely. But the Electron it packages arrives ad-hoc signed by the Electron
