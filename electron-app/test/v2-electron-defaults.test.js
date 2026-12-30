@@ -167,3 +167,121 @@ test('the real env template carries the line applyBrandChatModel replaces', () =
   const template = require('fs').readFileSync(require('path').join(__dirname, '..', '..', 'env.electron.template'), 'utf8');
   assert.match(applyBrandChatModel(template, 'filescape'), /^CHAT_MODEL=gemma3:4b$/m);
 });
+
+// ---------------------------------------------------------------------------
+// Relocation of the bundled server (ADR-083): the manager refuses a bundle
+// whose compiled-in directories would resolve outside the app, and stops a
+// running server that reports such directories.
+
+const reloc = require('../native/pg-relocation');
+const { verifyBundledRelocation, verifyResolvedPaths, bundledPgsqlDir } = require('../native/postgres-manager');
+
+const HB = reloc.homebrewDirs('16.13');
+
+function fakePostgres(strings) {
+  return Buffer.concat(strings.map((s) => Buffer.from(`${s}\0`, 'latin1')));
+}
+
+/** A bundle whose postgres carries the given strings (and the real directory layout). */
+function makeRelocationBundle(postgresStrings) {
+  const binDir = makeBundle(true);
+  const postgres = path.join(binDir, 'pgsql', 'bin', 'postgres');
+  fs.writeFileSync(postgres, fakePostgres(postgresStrings));
+  return binDir;
+}
+
+const RELOCATED_STRINGS = [reloc.RELOCATED.BINDIR, reloc.RELOCATED.SHAREDIR, reloc.RELOCATED.PKGLIBDIR, reloc.RELOCATED.LOCALEDIR];
+
+test('verifyBundledRelocation is a no-op without a bundled server', () => {
+  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'latentlab-nobundle-test-'));
+  assert.deepEqual(verifyBundledRelocation(binDir), { bundled: false });
+  assert.equal(bundledPgsqlDir(binDir), null);
+});
+
+test('verifyBundledRelocation passes a bundle whose server relocates into the bundle', () => {
+  const binDir = makeRelocationBundle(RELOCATED_STRINGS);
+  assert.deepEqual(verifyBundledRelocation(binDir), { bundled: true, pgsqlDir: path.join(binDir, 'pgsql') });
+});
+
+test('verifyBundledRelocation refuses the old /tmp-symlink build and an unpatched bottle, naming the fix', () => {
+  for (const strings of [
+    [HB.BINDIR, '/tmp/.latentlab-pg-share', '/tmp/.latentlab-pg-lib'],
+    [HB.BINDIR, HB.SHAREDIR, HB.PKGLIBDIR],
+  ]) {
+    assert.throws(
+      () => verifyBundledRelocation(makeRelocationBundle(strings)),
+      (err) =>
+        err instanceof Error &&
+        /outside the app bundle/.test(err.message) &&
+        /Refusing to start/.test(err.message) &&
+        /download-binaries\.sh pgsql/.test(err.message),
+    );
+  }
+});
+
+test('verifyResolvedPaths accepts a server that reports the bundle directories and never stops it', async () => {
+  const binDir = makeRelocationBundle(RELOCATED_STRINGS);
+  const pgsqlDir = path.join(binDir, 'pgsql');
+  let stops = 0;
+  const resolved = await verifyResolvedPaths(pgsqlDir, {
+    query: async () =>
+      `${JSON.stringify({
+        BINDIR: path.join(pgsqlDir, 'bin'),
+        SHAREDIR: path.join(pgsqlDir, 'share', 'postgresql@16'),
+        PKGLIBDIR: path.join(pgsqlDir, 'lib', 'postgresql'),
+      })}\n`,
+    stopServer: async () => { stops += 1; },
+    retryDelayMs: 0,
+  });
+  assert.equal(resolved.PKGLIBDIR, path.join(pgsqlDir, 'lib', 'postgresql'));
+  assert.equal(stops, 0);
+});
+
+test('verifyResolvedPaths stops a server whose $libdir resolved elsewhere and refuses to go on', async () => {
+  const binDir = makeRelocationBundle(RELOCATED_STRINGS);
+  const pgsqlDir = path.join(binDir, 'pgsql');
+  let stops = 0;
+  await assert.rejects(
+    verifyResolvedPaths(pgsqlDir, {
+      query: async () =>
+        JSON.stringify({
+          BINDIR: path.join(pgsqlDir, 'bin'),
+          SHAREDIR: path.join(pgsqlDir, 'share', 'postgresql@16'),
+          PKGLIBDIR: '/tmp/.latentlab-pg-lib',
+        }),
+      stopServer: async () => { stops += 1; },
+      retryDelayMs: 0,
+    }),
+    (err) =>
+      /PKGLIBDIR is \/tmp\/\.latentlab-pg-lib, expected .*lib\/postgresql/.test(err.message) &&
+      /The server was stopped/.test(err.message),
+  );
+  assert.equal(stops, 1);
+});
+
+test('verifyResolvedPaths treats an unreadable answer as a failure, after retrying, and still stops the server', async () => {
+  const binDir = makeRelocationBundle(RELOCATED_STRINGS);
+  const pgsqlDir = path.join(binDir, 'pgsql');
+  let queries = 0;
+  let stops = 0;
+  await assert.rejects(
+    verifyResolvedPaths(pgsqlDir, {
+      query: async () => { queries += 1; throw new Error('psql: connection refused'); },
+      stopServer: async () => { stops += 1; throw new Error('pg_ctl: not running'); },
+      retryDelayMs: 0,
+    }),
+    /could not read pg_config\(\) from the server: psql: connection refused/,
+  );
+  assert.equal(queries, 5);
+  assert.equal(stops, 1);
+
+  // A reply that is not the JSON object (a proxy page, an error line) fails the same way.
+  await assert.rejects(
+    verifyResolvedPaths(pgsqlDir, {
+      query: async () => 'FATAL:  role "latentlab" does not exist',
+      stopServer: async () => {},
+      retryDelayMs: 0,
+    }),
+    /unexpected pg_config\(\) output/,
+  );
+});
