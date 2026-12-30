@@ -83,8 +83,6 @@ _STUB_NAMES = [
     "transformers",
     "PIL",
     "PIL.Image",
-    "playwright",
-    "playwright.async_api",
     "lap",
     "notion_client",
 ]

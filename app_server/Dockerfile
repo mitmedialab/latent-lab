@@ -30,8 +30,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.6.13 /uv /uvx /bin/
 # Copy the shared directory
 COPY /shared /shared/
 
-# Copy pyproject.toml and uv.lock if they exist
-COPY /app_server/pyproject.toml /app_server/uv.lock* /app/
+# Copy the manifest. There is no lockfile: the install below resolves the
+# manifest's pins at build time (the same way the Electron launcher does).
+COPY /app_server/pyproject.toml /app/
 
 # Set the working directory to /app
 WORKDIR /app
@@ -52,10 +53,8 @@ RUN uv pip install -e /shared
 # Install dependencies
 RUN uv pip install -r pyproject.toml
 
-# NOTE: no `playwright install` here. app_server imports the playwright
-# package but never launches a browser, so the ~1GB of browser binaries the
-# old image shipped were dead weight. If a future feature needs one, add:
-#   RUN playwright install chromium
+# No browser in this image: nothing in the app server launches one (the
+# unused `playwright` import and dependency are gone).
 
 # ---------------------------------------------------------------------------
 # Runtime stage

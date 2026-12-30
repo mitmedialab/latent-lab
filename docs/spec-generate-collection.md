@@ -37,7 +37,7 @@ file references are to that state.
  postgres ◀── generation_* tables, job rows (kind=generate_*), dataset_event feed
    ▲
    │ claim(kinds=['generate_collect','generate_probe'])       SKIP LOCKED
- generate-worker (new container, no ports, N replicas, Playwright runtime)
+ generate-worker (new container, no ports, N replicas, httpx — no browser)
    │  collectors → List[ItemDelivery]
    │  upsert_batch(snapshot=True) → persist_raw_batch → schedule_batch_followups
    ▼
@@ -310,8 +310,9 @@ builder maps it through `schema_hint` into `ItemDelivery`. robots.txt
 and SSRF enforcement lives inside `web_fetch.collect`; caps are
 enforced by the builder around `emit`.
 
-v1 palette (ADR-073 §3): `web_search`, `web_fetch` (httpx in-chat;
-Playwright chromium rendering in the worker), `open_data`,
+v1 palette (ADR-073 §3): `web_search`, `web_fetch` (httpx, in-chat and in
+the worker — the Playwright rendering lane once planned here was never
+built, and the browser runtime has since left the image), `open_data`,
 `data_provider`. Adding a collector = spec + impl module; the agent
 discovers the palette at runtime via `list_collectors`, so honesty
 tracks deployment reality.
@@ -443,8 +444,8 @@ and, mirroring the worker-loop guards: claims where the dataset row
 is gone → `purge_v2_dataset` + skip.
 
 Dockerfile: derived from `processing_server/Dockerfile` (multi-stage,
-CPU torch not needed — trim to httpx/playwright/chromium +
-`/shared`); mounts no volumes; env: DB_*, storage,
+CPU torch not needed — trim to httpx + `/shared`; no browser); mounts no
+volumes; env: DB_*, storage,
 `LATENTLAB_ENCRYPTION_KEYS`, caps, collector keys.
 
 ---

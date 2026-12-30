@@ -117,8 +117,9 @@ class ParallelDatasetProcessor:
 
     # How many datasets the poller runs at once (0 = no limit, the historical
     # behaviour). Each dataset is its own task with its own embedding / LLM
-    # thread pools — and, for Algorithmic Mirror, its own Chromium — so on a
-    # small box a backlog of pending datasets started all at once is an OOM.
+    # thread pools (and, for Algorithmic Mirror, its enrichment fetches), so
+    # on a small box a backlog of pending datasets started all at once is an
+    # OOM.
     # The rest stay 'pending' (oldest first) until a slot frees up.
     MAX_CONCURRENT_DATASETS = _env_int("LATENTLAB_MAX_CONCURRENT_DATASETS", 0)
 

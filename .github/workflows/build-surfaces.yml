@@ -302,7 +302,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Free runner disk space
-        # torch + chromium images need more than the default runner leaves.
+        # The torch images need more than the default runner leaves.
         # GitHub-hosted only: these paths are preinstalled SDKs on GitHub's
         # throwaway VM; on a self-hosted machine they would be someone's.
         if: runner.environment == 'github-hosted'

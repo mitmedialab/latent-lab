@@ -734,7 +734,10 @@ Everything below was cross-referenced against the source tree rather than read o
 the manifests: each package was checked for real imports or invocation (including
 indirect use via CLI entry points, runtime drivers, framework-required extras,
 plugin registration and type-only consumption), and ambiguous cases were resolved
-against the `uv.lock` / `pnpm-lock.yaml` reverse-dependency graphs. Licenses and
+against the `pnpm-lock.yaml` reverse-dependency graph and, for Python, the
+resolver's view of each service's `pyproject.toml` (the services install straight
+from their manifests; the stale `uv.lock` files that once sat beside them have
+been removed). Licenses and
 repository links come from PyPI/npm registry metadata and upstream `LICENSE` files,
 normalized to SPDX identifiers.
 
@@ -770,8 +773,6 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [uv](https://github.com/astral-sh/uv) | Python dependency installer at image build; provisions managed Python in Electron | MIT OR Apache-2.0 |
 | [pnpm](https://github.com/pnpm/pnpm) | Package manager for the web client | MIT |
 | [docling](https://github.com/docling-project/docling) | PDF/DOCX/PPTX layout parsing, table structure and chunking — **vendored** as a modified copy at `ocr_parser_service/custom_docling/` (upstream between v2.63.0 and v2.64.0, 163 files; see [`NOTICE`](NOTICE)) | MIT |
-| [Chromium](https://github.com/chromium/chromium) | Downloaded into the processing-server and generate-worker images by `playwright install chromium`; no code path launches it since the TikTok lookup moved to TikTok's oEmbed endpoint (removal candidate) | BSD-3-Clause |
-| [FFmpeg](https://github.com/FFmpeg/FFmpeg) | Playwright's own minimal build, downloaded beside Chromium by the same `playwright install chromium` step; nothing invokes it | **LGPL-2.1-or-later** |
 | [libvips](https://github.com/libvips/libvips) | Image processing library that the client's `sharp` dependency ships prebuilt (`@img/sharp-libvips-*`) for `next/image` thumbnail optimisation, in the client image and the desktop app's bundled client | **LGPL-3.0-or-later** (the prebuilt bundle) |
 | [Poppler](https://gitlab.freedesktop.org/poppler/poppler) | PDF rasterization for dataset thumbnails; invoked out-of-process by `pdf2image` | **GPL-2.0-or-later** |
 | [Git](https://github.com/git/git) | `clone` / `blame` / `rev-parse` driving live-URL git datasets and author-level chunking | **GPL-2.0** |
@@ -829,7 +830,6 @@ Services, binaries and vendored source that ship or run as part of a deployment.
 | [pg8000](https://codeberg.org/tlocke/pg8000) | Pure-Python Postgres DBAPI driver behind every SQLAlchemy engine | BSD-3-Clause |
 | [pillow](https://github.com/python-pillow/Pillow) | Image decode/resize for thumbnails, sprite atlases and OCR handlers | MIT-CMU |
 | [pillow-heif](https://github.com/bigcat88/pillow_heif) | Registers the HEIC/HEIF opener so iPhone photos parse | BSD-3-Clause |
-| [playwright](https://github.com/Microsoft/playwright-python) | Imported by the app server (`playwright.async_api`) but never invoked, and the `install chromium` step that puts Chromium and ffmpeg into the processing-server and generate-worker images; the TikTok pipeline uses oEmbed now, so this is a removal candidate | Apache-2.0 |
 | [pydantic](https://github.com/pydantic/pydantic) | Request/response and settings models for FastAPI routes, auth schemas, and MCP tool args | MIT |
 | [pydantic-settings](https://github.com/pydantic/pydantic-settings) | Env-var-backed settings/accelerator config objects for the vendored Docling parser | MIT |
 | [pyjwt](https://github.com/jpadilla/pyjwt) | Mints/verifies NextAuth-compatible JWTs, WS tokens, and tenant RS256 SSO assertions | MIT |
@@ -1027,13 +1027,13 @@ the exceptions worth tracking:
 - **`psycopg2-binary` (LGPL-3.0) is removed** from both server manifests in the
   open-source hardening change — the code uses `pg8000` (BSD-3-Clause) for every
   database connection.
-- **Two LGPL binaries ride along with dependencies:** the prebuilt libvips the
+- **One LGPL binary rides along with a dependency:** the prebuilt libvips the
   client's `sharp` installs (`@img/sharp-libvips-*`, LGPL-3.0-or-later, in the
-  client image and the desktop app's bundled client) and the ffmpeg build
-  `playwright install chromium` downloads into the processing-server and
-  generate-worker images (LGPL-2.1-or-later). Both are used, if at all, as
-  separate binaries; neither is listed in `electron-app/THIRD-PARTY-NOTICES.md`
-  yet.
+  client image and the desktop app's bundled client), loaded as a shared
+  library; it is not listed in `electron-app/THIRD-PARTY-NOTICES.md` yet. The
+  ffmpeg build that `playwright install chromium` used to download into the
+  processing-server and generate-worker images is gone with the browser: the
+  unused `playwright` dependency was removed and no server image installs one.
 - **GPU builds pull NVIDIA software under NVIDIA's EULA**, not an open-source
   license: `ocr_parser_service/Dockerfile.gpu` starts from the `nvidia/cuda`
   cuDNN runtime image and installs CUDA PyTorch wheels, and

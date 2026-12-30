@@ -46,12 +46,6 @@ def pipeline(monkeypatch):
     monkeypatch.setitem(sys.modules, "utils", utils_pkg)
     monkeypatch.setitem(sys.modules, "utils.data", utils_data)
 
-    pw = types.ModuleType("playwright")
-    pw_async = types.ModuleType("playwright.async_api")
-    pw_async.async_playwright = None  # never reached: process_tiktok_df_async is stubbed below
-    monkeypatch.setitem(sys.modules, "playwright", pw)
-    monkeypatch.setitem(sys.modules, "playwright.async_api", pw_async)
-
     for name in list(sys.modules):
         if name == "algorithmic_mirror" or name.startswith("algorithmic_mirror."):
             monkeypatch.delitem(sys.modules, name)

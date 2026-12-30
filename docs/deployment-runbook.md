@@ -533,9 +533,12 @@ The client builds with `output: 'standalone'`. Two consumers:
   `processing_server/Dockerfile`) are multi-stage and default to
   **CPU-only PyTorch** (`TORCH_VARIANT=cpu`, ~200 MB torch). Restore GPU
   wheels with `docker build --build-arg TORCH_VARIANT=cuda ...`.
-- The processing-server installs **only the chromium** Playwright engine
-  at the fixed path `/ms-playwright`; the app-server deliberately ships
-  no browsers.
+- No server image installs a browser. The processing-server and
+  generate-worker images used to `playwright install chromium` (Chromium
+  plus Playwright's LGPL ffmpeg build) for a browser no code path launched;
+  the `playwright` dependency and those steps are gone.
+- Every image installs straight from its service's `pyproject.toml`
+  (`uv pip install -r pyproject.toml`); there is no `uv.lock`.
 - `.local` Dockerfile variants are single-stage and used by the `dev`
   compose paths.
 - No CI publishes Docker images anywhere — all image builds are local

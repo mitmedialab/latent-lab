@@ -21,10 +21,11 @@ COPY --from=ghcr.io/astral-sh/uv:0.6.13 /uv /uvx /bin/
 # Set the working directory to /app
 WORKDIR /app
 
-# Copy shared package, pyproject.toml and uv.lock for dependency installation
+# Copy the shared package and the manifest for dependency installation (no
+# lockfile: the install resolves the manifest's pins at build time)
 COPY shared /shared/
 COPY ./shared/badproxy /etc/apt/apt.conf.d/99fixbadproxy
-COPY app_server/pyproject.toml app_server/uv.lock /app/
+COPY app_server/pyproject.toml /app/
 
 # Set environment variable to use system Python by default
 ENV UV_SYSTEM_PYTHON=1

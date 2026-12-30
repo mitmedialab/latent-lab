@@ -1,7 +1,7 @@
 """P0 endpoint authorization + v2 upload branch, tested against the REAL app.
 
 Imports the actual FastAPI application (app_server/main.py) with heavy,
-auth-irrelevant libraries stubbed (torch/transformers/PIL/playwright/lap/
+auth-irrelevant libraries stubbed (torch/transformers/PIL/lap/
 notion — none participate in authorization), backed by a dedicated scratch
 Postgres carrying the full legacy schema + the v2 schema. Requests go
 through FastAPI's TestClient with real NextAuth-compatible JWTs, so the
@@ -74,8 +74,6 @@ _STUB_NAMES = [
     "transformers",
     "PIL",
     "PIL.Image",
-    "playwright",
-    "playwright.async_api",
     "lap",
     "notion_client",
 ]

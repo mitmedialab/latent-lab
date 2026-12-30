@@ -75,7 +75,6 @@ dependencies = [
     "pandas>=2.1.0",
     "pg8000==1.29.6",
     "pillow==11.1.0",
-    "playwright",
     "protobuf==4.23.2",
     "pyarrow==19.0.1",
     "pyasn1==0.4.8",

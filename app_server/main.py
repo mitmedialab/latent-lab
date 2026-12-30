@@ -38,7 +38,6 @@ from PIL import Image
 import openai
 import asyncio
 from pathlib import Path
-from playwright.async_api import async_playwright
 from asyncio import Semaphore
 
 from bs4 import BeautifulSoup
