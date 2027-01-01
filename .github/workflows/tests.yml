@@ -42,7 +42,7 @@ jobs:
     runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && 'ubuntu-latest' || (vars.CI_RUNNER || 'ubuntu-latest') }}
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Python 3.10 via uv rather than actions/setup-python: setup-python only
       # has prebuilt interpreters for GitHub's own Ubuntu images and fails on
@@ -53,7 +53,7 @@ jobs:
       # jobs and teams use; --seed puts pip in it so the install steps below
       # are unchanged. uv keeps the downloaded interpreter in its own cache,
       # so later jobs on the same runner skip the download.
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Create a Python 3.10 virtualenv
         run: |
           uv venv --python 3.10 --seed .venv
@@ -64,7 +64,7 @@ jobs:
       # the gated tests in tests/test_vision_factory.py run for real instead
       # of being skipped.
       - name: Detect vision-factory changes
-        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: changes
         with:
           filters: |
@@ -162,7 +162,7 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Python 3.10 via uv rather than actions/setup-python: setup-python only
       # has prebuilt interpreters for GitHub's own Ubuntu images and fails on
@@ -173,7 +173,7 @@ jobs:
       # jobs and teams use; --seed puts pip in it so the install steps below
       # are unchanged. uv keeps the downloaded interpreter in its own cache,
       # so later jobs on the same runner skip the download.
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Create a Python 3.10 virtualenv
         run: |
           uv venv --python 3.10 --seed .venv
@@ -233,7 +233,7 @@ jobs:
           - 9000  # host port chosen by Docker; see the postgres note above
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Python 3.10 via uv rather than actions/setup-python: setup-python only
       # has prebuilt interpreters for GitHub's own Ubuntu images and fails on
@@ -244,7 +244,7 @@ jobs:
       # jobs and teams use; --seed puts pip in it so the install steps below
       # are unchanged. uv keeps the downloaded interpreter in its own cache,
       # so later jobs on the same runner skip the download.
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Create a Python 3.10 virtualenv
         run: |
           uv venv --python 3.10 --seed .venv
