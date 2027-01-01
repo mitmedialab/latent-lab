@@ -83,7 +83,7 @@ dependencies = [
     "markdown==3.7",
     "markdown-it-py==3.0.0",
     "markupsafe==2.1.5",
-    "marshmallow==3.21.3",
+    "marshmallow==3.26.2",
     "matplotlib==3.9.2",
     "mdurl==0.1.2",
     "minio==7.2.9",
