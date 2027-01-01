@@ -9,13 +9,14 @@ Proposed
 
 > **Status note (December 2026).** This ADR is a point-in-time audit snapshot
 > of 2026-02-19 and is kept as written; its "current state" is no longer
-> current. Six GitHub Actions workflows exist under `.github/workflows/`:
+> current. Five GitHub Actions workflows exist under `.github/workflows/`:
 > `tests.yml` (pytest, plus the pgvector-Postgres-backed suites one process per
 > file), `mirror-upload.yml`, `build-surfaces.yml` (client type-check / ESLint /
 > vitest, the five brand × surface builds each with a smoke run, the Docker
 > images, the Electron unit tests and the DMGs), `release-filescape.yml`,
-> `publish-latentlab.yml` (PyPI Trusted Publishing) and
-> `rebuild-deployment.yml`. The test suite is the ~150-file `tests/` pytest
+> `publish-latentlab.yml` (PyPI Trusted Publishing); the deploy workflow
+> (`rebuild-deployment.yml`) moved to the private operations repository
+> before this repository went public. The test suite is the ~150-file `tests/` pytest
 > tree plus the client's vitest and the desktop app's `node:test` suites, run
 > locally with `make test [unit|database|mirror|client|all]`; the
 > `test-infra` / `test-api` / `test-e2e` targets and the layered layout of
