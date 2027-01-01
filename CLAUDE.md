@@ -752,8 +752,9 @@ composes with the allowlist exactly as for git.
 
 **Full-state syncs on the legacy engine.** A pull-mode adapter that has
 lost its sync point — a fresh `--depth=1` clone after the repos volume was
-pruned (the "Rebuild deployment" workflow's `docker system prune --volumes`
-does that on every run), or a token the remote no longer has — answers
+pruned (a `docker system prune --volumes` during a server rebuild does
+that; the operations repository's Rebuild deployment workflow keeps the
+named volumes for this reason), or a token the remote no longer has — answers
 `fetch_changes` with the ENTIRE tree as `new_files` and `full_state=True`.
 The git sync first tries to recover: `GitRepoSync._try_fetch_commit`
 fetches the lost `last_synced_sha` by id (shallow, like the clone; GitHub
@@ -2389,10 +2390,10 @@ The packaged desktop app targets end users who may not have Docker installed. Ru
   preinstalled SDKs is gated on `runner.environment == 'github-hosted'`.
   The Lab's runners are Debian with Docker, git and node but no `curl`,
   `wget` or `gh`: `client/scripts/smoke-surface.sh` probes with Node's
-  `fetch`, the Docker smoke-run probes from a `curlimages/curl` sidecar
-  on the container's network, and `rebuild-deployment.yml` looks the
-  branch up with `git ls-remote` — keep new host-side HTTP checks to
-  those three tools.
+  `fetch` and the Docker smoke-run probes from a `curlimages/curl` sidecar
+  on the container's network — keep new host-side HTTP checks to those
+  two tools. The deploy workflow ("Rebuild deployment") lives in the
+  private operations repository, not here.
   The macOS `dmg` / release jobs run on GitHub's `macos-15` unless the
   repository variable `MAC_RUNNER` names the label of a self-hosted Mac
   (registered with `--no-default-labels --labels mac-builder`, since the
