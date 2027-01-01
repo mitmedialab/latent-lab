@@ -115,12 +115,6 @@ libvips (bundled with the `sharp` npm package as @img/sharp-libvips-*)
              optimisation).
   Source:    https://github.com/libvips/libvips
 
-ffmpeg (bundled by Playwright)
-  License:   LGPL-2.1-or-later (Playwright's build)
-  Used by:   the processing-server and generate-worker Docker images, which
-             install Playwright's chromium.
-  Source:    https://github.com/microsoft/playwright
-
 RapidOCR and its ONNX models (via the vendored docling)
   License:   Apache-2.0 (the models derive from PaddleOCR, Apache-2.0)
   Used by:   the OCR parser service; this is the OCR engine docling's auto

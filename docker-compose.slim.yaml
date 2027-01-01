@@ -7,7 +7,7 @@
 #     Chat + embeddings are expected to go through an API provider
 #     (OpenAI / Azure OpenAI / Anthropic) instead.
 #   - Builds the production Dockerfiles, which now default to CPU-only
-#     PyTorch, a single (or no) playwright browser, and multi-stage builds
+#     PyTorch, no browser, and multi-stage builds
 #     that drop compilers from the runtime images. Expect roughly 1.5-2GB
 #     for app-server / processing-server instead of ~7GB.
 #   - Exposes ports for direct access (like docker-compose.prod-local.yaml).

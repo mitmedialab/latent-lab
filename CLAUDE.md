@@ -2133,12 +2133,17 @@ default to **CPU-only PyTorch wheels** (`--index-url
 https://download.pytorch.org/whl/cpu`, ~200MB) instead of the default PyPI
 wheels that bundle CUDA/cuDNN (~2.5GB); pass `--build-arg TORCH_VARIANT=cuda`
 to restore GPU wheels. The prod Dockerfiles are multi-stage (compilers and
-the uv cache stay in the builder stage), the processing-server installs only
-the chromium playwright browser (the only engine the code launches), and the
-app-server ships no browsers at all (it imports playwright but never launches
-one). `docker-compose.slim.yaml` composes these into a deployment without the
-Ollama container for API-provider setups: `make run slim`. Expect roughly
-1.5–2GB per server image instead of ~7GB.
+the uv cache stay in the builder stage), and no server image installs a
+browser: the `playwright` dependency, the app server's unused import and the
+`playwright install chromium` steps (Chromium plus Playwright's LGPL ffmpeg
+build, with the GTK / X11 libraries it needed) are gone — TikTok captions
+come from TikTok's oEmbed endpoint and the Generate worker fetches with
+httpx. Every image installs straight from its service's `pyproject.toml`
+(`uv pip install -r pyproject.toml`, as the Electron launcher does); there is
+no `uv.lock` — the lockfiles the builds never read were removed (ADR-022
+status note). `docker-compose.slim.yaml` composes these into a deployment
+without the Ollama container for API-provider setups: `make run slim`.
+Expect roughly 1.5–2GB per server image instead of ~7GB.
 
 ### Memory limits
 

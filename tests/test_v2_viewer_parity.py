@@ -83,7 +83,7 @@ def _permissive_module(name):
 
 _STUB_NAMES = [
     "torch", "torch.nn", "torch.nn.functional", "transformers", "PIL", "PIL.Image",
-    "playwright", "playwright.async_api", "lap", "notion_client",
+    "lap", "notion_client",
 ]
 
 

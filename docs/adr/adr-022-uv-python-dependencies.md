@@ -3,6 +3,17 @@
 ## Status
 Accepted
 
+> **Status note (December 2026).** The Dockerfiles never ran `uv sync
+> --frozen`: every image, and the Electron launcher's `python-manager.js`,
+> installs with `uv pip install -r pyproject.toml`, resolving the manifest's
+> pins at build time, and `app_server/uv.lock` / `processing_server/uv.lock`
+> had lagged their manifests for months (they still pinned `aiohttp 3.8.4`
+> and `cryptography 41.0.1`). The two lockfiles were deleted in the
+> dependency clean-up that followed the pre-publication hardening (which had
+> already dropped the vendored docling's). The manifests, with their explicit
+> pins, are the single source of truth; a lockfile-driven install would have
+> to be adopted end to end (Dockerfiles, Electron, CI) to be worth a lockfile.
+
 ## Date
 2026-02-19
 

@@ -1,7 +1,7 @@
 # generate-worker (ADR-073 §7.2): multi-stage build modeled on
 # processing_server/Dockerfile — dependencies compiled in the "builder"
-# stage, runtime ships only site-packages + app code + the chromium
-# browser (no compilers, no uv cache). Build context is the repo root.
+# stage, runtime ships only site-packages + app code (no compilers, no uv
+# cache). Build context is the repo root.
 #
 # Differences from the processing-server image, on purpose:
 # - No torch/torchvision (no TORCH_VARIANT): this worker never runs local
@@ -10,10 +10,12 @@
 #   working trees.
 # - No exposed ports and no entrypoint.sh: main.py carries its own
 #   wait-for-DB retry loop.
-# Playwright chromium IS installed (future JS rendering for web_fetch).
+# - No browser: web_fetch is plain HTTP (httpx). The `playwright install
+#   chromium` step once kept here "for future JS rendering" shipped ~400 MB
+#   of Chromium plus Playwright's LGPL ffmpeg build that nothing launched.
 
 # ---------------------------------------------------------------------------
-# Builder stage: compile/install all Python dependencies + chromium
+# Builder stage: compile/install all Python dependencies
 # ---------------------------------------------------------------------------
 FROM python:3.10-slim-bookworm AS builder
 
@@ -33,8 +35,8 @@ COPY --from=ghcr.io/astral-sh/uv:0.6.13 /uv /uvx /bin/
 # Copy the shared directory
 COPY /shared /shared/
 
-# Copy pyproject.toml and uv.lock if they exist
-COPY /generate_worker/pyproject.toml /generate_worker/uv.lock* /app/
+# Copy the manifest (no lockfile: the install resolves its pins at build time)
+COPY /generate_worker/pyproject.toml /app/
 
 # Set the working directory to /app
 WORKDIR /app
@@ -48,12 +50,6 @@ RUN uv pip install -e /shared
 # Install dependencies
 RUN uv pip install -r pyproject.toml
 
-# Install the playwright browser to a fixed path so it can be copied between
-# stages (the default is under /root/.cache, which is easy to lose). Only
-# chromium is launched by the code.
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
-RUN playwright install chromium
-
 # ---------------------------------------------------------------------------
 # Runtime stage
 # ---------------------------------------------------------------------------
@@ -63,45 +59,16 @@ RUN echo "Acquire::http::Pipeline-Depth 0;" > /etc/apt/apt.conf.d/99custom && \
     echo "Acquire::http::No-Cache true;" >> /etc/apt/apt.conf.d/99custom && \
     echo "Acquire::BrokenProxy    true;" >> /etc/apt/apt.conf.d/99custom
 
-# Runtime system dependencies: chromium's shared libraries only — no
-# build-essential, no poppler, no git.
+# Runtime system dependencies: only the CA bundle for the collectors' HTTPS
+# fetches — no build-essential, no poppler, no git, no browser libraries.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libnss3 \
-    libatk-bridge2.0-0 \
-    libgtk-3-0 \
-    libdrm2 \
-    libxcomposite1 \
-    libxdamage1 \
-    libxrandr2 \
-    libgbm1 \
-    libasound2 \
-    libxshmfence1 \
-    libnspr4 \
-    libcups2 \
-    libx11-xcb1 \
-    libx11-6 \
-    libxcb1 \
-    libxext6 \
-    libxfixes3 \
-    libxrender1 \
-    libxtst6 \
-    libglib2.0-0 \
-    libdbus-1-3 \
-    libatk1.0-0 \
-    libxss1 \
-    libpango-1.0-0 \
-    libpangocairo-1.0-0 \
-    fonts-liberation \
     ca-certificates \
-    wget \
     && rm -rf /var/lib/apt/lists/*
 
-# Bring over the installed Python environment (packages + entry points) and
-# the chromium browser from the builder stage.
+# Bring over the installed Python environment (packages + entry points)
+# from the builder stage.
 COPY --from=builder /usr/local/lib/python3.10/site-packages /usr/local/lib/python3.10/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
-COPY --from=builder /ms-playwright /ms-playwright
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # Copy the shared directory (the editable install in the builder references
 # /shared by path, so it must exist here too)

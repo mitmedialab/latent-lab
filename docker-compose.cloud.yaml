@@ -192,11 +192,11 @@ services:
       - telemetry_events_data:/var/lib/latentlab/telemetry-events
 
   processing-server:
-    # When Playwright launches chromium (the Generate worker's web fetch;
-    # TikTok captions come from oEmbed, not a browser) its helper processes
-    # get reparented to PID 1 when the browser exits, and a bare python
-    # PID 1 never reaps them — hundreds of zombies per Mirror build.
-    # tini as PID 1 reaps them and forwards signals.
+    # tini as PID 1: a bare python PID 1 has no SIGTERM handler, so `docker
+    # stop` would wait out its grace period, and it never reaps orphaned
+    # subprocesses (the processing server shells out to poppler and git).
+    # It was added for Playwright's chromium helper processes, which left
+    # hundreds of zombies per Mirror build; the browser is gone, tini stays.
     init: true
     logging: *default-logging
     build:
@@ -358,11 +358,11 @@ services:
   # object storage only — no shared volumes, no ports. Set
   # LATENTLAB_GENERATE_WORKERS=0 to disable.
   generate-worker:
-    # When Playwright launches chromium (the Generate worker's web fetch;
-    # TikTok captions come from oEmbed, not a browser) its helper processes
-    # get reparented to PID 1 when the browser exits, and a bare python
-    # PID 1 never reaps them — hundreds of zombies per Mirror build.
-    # tini as PID 1 reaps them and forwards signals.
+    # tini as PID 1: a bare python PID 1 has no SIGTERM handler, so `docker
+    # stop` would wait out its grace period, and it never reaps orphaned
+    # subprocesses (the processing server shells out to poppler and git).
+    # It was added for Playwright's chromium helper processes, which left
+    # hundreds of zombies per Mirror build; the browser is gone, tini stays.
     init: true
     logging: *default-logging
     build:

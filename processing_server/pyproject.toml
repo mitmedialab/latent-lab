@@ -116,7 +116,6 @@ dependencies = [
     "pillow==11.1.0",
     "pillow-heif==0.18.0",
     "pinecone-client==2.2.4",
-    "playwright",
     "portalocker==2.10.1",
     "proto-plus==1.24.0",
     "protobuf==4.23.2",
