@@ -61,7 +61,7 @@ dependencies = [
     "greenlet>=3.1.0",
     "grpcio==1.65.5",
     "grpcio-status==1.62.3",
-    "h11>=0.14.0",
+    "h11>=0.16.0",
     "httpx>=0.28.1,<1.0.0",
     "huggingface-hub>=0.21.3",
     "humanfriendly==10.0",
