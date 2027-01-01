@@ -79,7 +79,7 @@ dependencies = [
     "layoutparser==0.3.4",
     "llvmlite>=0.44.0",
     "loguru==0.7.2",
-    "lxml==5.1.0",
+    "lxml==6.1.0",
     "markdown==3.7",
     "markdown-it-py==3.0.0",
     "markupsafe==2.1.5",
