@@ -12,7 +12,7 @@ import { useSearchQAStore } from '@/stores/useSearchQAStore';
 import { useIsMobile } from '@/hooks/useIsMobile';
 import { emitTelemetryEvent } from '@/stores/useKioskTelemetryStore';
 import NearbyItems from './NearbyItems';
-import { isLocalFileLink, openExternalLink, safeHref } from '@/utils/safeHref';
+import { datasetLinkHref, isLocalFileLink, openExternalLink } from '@/utils/safeHref';
 import { ACTIVE_BRAND } from '@/lib/brand/registry';
 import TmdbAttribution from '@/components/brand/mirror/TmdbAttribution';
 
@@ -106,10 +106,11 @@ const SelectionPanel = ({
     // document.opened telemetry (kiosk mode only; no-op otherwise). Fired when
     // the visitor clicks the title in the map's selection box to open the
     // document. title is free text and is stripped under the `counts` tier.
-    // The title's href: only an http(s) link (or, on the desktop, a file:
-    // link the launcher validates) is rendered as a link; anything else is
-    // plain text.
-    const titleHref = sidebarObject ? safeHref(sidebarObject.link) : null;
+    // The title's href: a stored file's API path resolved against the app
+    // server (ADR-083), or an http(s) link (or, on the desktop, a file: link
+    // the launcher validates) is rendered as a link; anything else is plain
+    // text.
+    const titleHref = sidebarObject ? datasetLinkHref(sidebarObject.link) : null;
 
     const emitDocumentOpened = () => {
         if (!sidebarObject) return;

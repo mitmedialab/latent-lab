@@ -14,9 +14,10 @@ Accepted
 > `LATENTLAB_ENV=production` is set (the self-hosted production stacks set it);
 > the `dataset.api_key` column still exists but is deprecated — never read, no
 > longer written. MinIO was replaced by Versity Gateway (ADR-076): there is no
-> admin console or port 9001, and the bucket's anonymous `GetObject` policy
-> (`shared/storage/bootstrap.py`) is deliberate — browsers fetch thumbnails by
-> plain URL — so nothing access-controlled belongs in that bucket.
+> admin console or port 9001; the bucket's anonymous `GetObject` policy that
+> `shared/storage/bootstrap.py` used to apply is gone since ADR-083 — the
+> bucket is private and the app server serves every browser-visible object
+> under the dataset's access rules.
 > `processing-server` and `generate-worker` now carry `mem_limit` /
 > `memswap_limit` / `oom_score_adj`, and the compose files publish PostgreSQL,
 > the processing server's control port 8766 and Ollama on `127.0.0.1` only

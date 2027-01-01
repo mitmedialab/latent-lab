@@ -1013,7 +1013,7 @@ async def main():
     from shared.auth.crypto import assert_key_configured
     assert_key_configured()
 
-    # Self-hosted object store: bucket + public-read policy (no-op on GCS).
+    # Self-hosted object store: the (private) bucket, no-op on GCS (ADR-083).
     # Waits LATENTLAB_OBJECT_STORE_WAIT seconds for a store that is still
     # starting, and raises if it never answers.
     from shared.storage.bootstrap import ensure_bucket

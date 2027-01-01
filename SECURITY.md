@@ -57,12 +57,13 @@ safe deployment:
   address.
 - **Close self-registration when the deployment is not meant for the
   public:** `LATENTLAB_ALLOW_REGISTRATION=false`.
-- **Publish only what browsers need.** The compose files bind PostgreSQL and
-  the processing server's control API to `127.0.0.1`; the object store's
-  port stays published because browsers fetch thumbnails from it (every
-  object in the bucket is anonymously readable by design, so do not put
-  anything there that the dataset's access rules should protect without
-  reviewing `shared/storage/bootstrap.py` first).
+- **Publish only what browsers need.** The compose files bind PostgreSQL,
+  the processing server's control API and the object store's port to
+  `127.0.0.1`. Browsers never read the store: the bucket is private
+  (ADR-083, `shared/storage/bootstrap.py` removes the anonymous-read policy an
+  older release left) and the app server serves tiles, atlases and uploaded
+  files under each dataset's access rules. On GCS, keep `allUsers` off the
+  bucket.
 - **Keep `pull_request` CI off self-hosted runners.** The workflows route
   fork pull requests to GitHub-hosted runners; keep that gate when editing
   `runs-on`.

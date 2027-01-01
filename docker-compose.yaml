@@ -32,8 +32,10 @@ services:
   # Object storage: Versity Gateway, an S3-compatible store that keeps every
   # object as a plain file under the volume (<bucket>/<key>). The services
   # talk to it with the MinIO SDK (OBJECT_STORAGE_TYPE=minio) and create the
-  # bucket + its public-read policy themselves at start-up
-  # (shared/storage/bootstrap.py), so no helper container is needed.
+  # bucket themselves at start-up (shared/storage/bootstrap.py), so no helper
+  # container is needed. The bucket is private (ADR-083): browsers get tiles,
+  # atlases and uploaded files from the app server, so the S3 port is
+  # published on loopback only, for host-side tools.
   object-store:
     logging: *default-logging
     profiles: ["local-storage"]
@@ -47,7 +49,7 @@ services:
       - object_store_data:/data
     command: ["--port", ":9000", "--health", "/health", "--quiet", "posix", "/data"]
     ports:
-      - "9000:9000"  # S3 API
+      - "127.0.0.1:9000:9000"  # S3 API (host-side tools only; browsers never read the store)
     networks:
       latentlab_network:
         # `minio` kept as a hostname alias so older .env files and scripts

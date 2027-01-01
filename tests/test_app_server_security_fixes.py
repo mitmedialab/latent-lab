@@ -915,3 +915,141 @@ def test_no_handler_echoes_the_exception_text_in_a_500(world):
         if re.search(r'status_code=5\d\d.*detail=f".*\{(?:str\()?(?:e|exc)\)?\}', line)
     ]
     assert offenders == [], offenders
+
+
+# ===========================================================================
+# 3c. Stored content files (ADR-083): a folder dataset's uploaded files are
+# served by the app server under the dataset's access rules, never fetched
+# from the bucket by URL.
+# ===========================================================================
+
+PDF = b"%PDF-1.4 fake report bytes"
+STORED = {
+    "data/sec-private/content/report.pdf": PDF,
+    "data/sec-private/content/notes.txt": b"plain notes",
+    "data/sec-private/content/page.html": b"<script>alert(1)</script>",
+    "data/sec-private/content/a b.csv": b"a,b\n1,2\n",
+    "data/sec-private/content/blob.latentlab": b"\x00\x01",
+    "data/sec-public/content/report.pdf": PDF,
+}
+
+
+def _content_store(monkeypatch, world):
+    monkeypatch.setattr(world["main"], "get_file", lambda key: STORED.get(key))
+    monkeypatch.setattr(world["main"], "file_exists", lambda key: key in STORED)
+
+
+def test_public_dataset_files_open_for_anyone_inline_when_safe(world, monkeypatch):
+    _content_store(monkeypatch, world)
+    c = world["client"]
+    _as(world, None)
+    r = c.get("/dataset/sec-public/files/report.pdf")
+    assert r.status_code == 200 and r.content == PDF
+    assert r.headers["content-type"].startswith("application/pdf")
+    assert r.headers["content-disposition"].startswith('inline; filename="report.pdf"')
+    assert r.headers["cache-control"] == "public, max-age=3600"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert c.get("/dataset/sec-public/files/missing.pdf").status_code == 404
+    assert c.get("/dataset/no-such-dataset/files/report.pdf").status_code == 404
+
+
+def test_private_dataset_files_need_read_access_or_the_signed_capability(world, monkeypatch):
+    _content_store(monkeypatch, world)
+    main, c = world["main"], world["client"]
+    _as(world, None)
+    assert c.get("/dataset/sec-private/files/report.pdf").status_code == 401
+    _as(world, STRANGER)
+    assert c.get("/dataset/sec-private/files/report.pdf").status_code == 403
+    _as(world, OWNER)
+    r = c.get("/dataset/sec-private/files/report.pdf")
+    assert r.status_code == 200 and r.content == PDF
+    assert r.headers["cache-control"] == "private, max-age=3600"
+    _as(world, ADMIN, role="admin")
+    assert c.get("/dataset/sec-private/files/report.pdf").status_code == 200
+    # the capability the gated /atlas route hands out opens the files too …
+    _as(world, None)
+    sig = main._thumbnail_access_token(world["ids"]["priv"])
+    assert c.get(f"/dataset/sec-private/files/report.pdf?sig={sig}").status_code == 200
+    # … but only this dataset's
+    other = main._thumbnail_access_token(world["ids"]["pub"])
+    assert c.get(f"/dataset/sec-private/files/report.pdf?sig={other}").status_code == 401
+
+
+def test_file_names_are_one_flat_segment(world, monkeypatch):
+    _content_store(monkeypatch, world)
+    c = world["client"]
+    # (a literal ".." never reaches the route: the client collapses it away)
+    for bad in ("%2e%2e", "a%2Fb.pdf", "a%5Cb.pdf", "%00", "%0a"):
+        r = c.get(f"/dataset/sec-public/files/{bad}")
+        assert r.status_code == 404, bad
+    # a name with a space round-trips through its encoding
+    assert c.get("/dataset/sec-private/files/a%20b.csv").content == b"a,b\n1,2\n"
+
+
+def test_active_content_and_unknown_types_come_down_as_attachments(world, monkeypatch):
+    _content_store(monkeypatch, world)
+    c = world["client"]
+    html = c.get("/dataset/sec-private/files/page.html")
+    assert html.status_code == 200
+    assert html.headers["content-disposition"].startswith("attachment;")
+    assert html.headers["x-content-type-options"] == "nosniff"
+    unknown = c.get("/dataset/sec-private/files/blob.latentlab")
+    assert unknown.headers["content-disposition"].startswith("attachment;")
+    assert unknown.headers["content-type"].startswith("application/octet-stream")
+    text = c.get("/dataset/sec-private/files/notes.txt")
+    assert text.headers["content-disposition"].startswith("inline;")
+    assert text.headers["content-type"].startswith("text/plain")
+
+
+def _stored_objects(world):
+    """Objects of the private dataset whose links name stored files in the
+    two shapes, one external link, and one naming ANOTHER dataset's files."""
+    from shared.database import Object
+
+    with world["S"]() as s:
+        rows = [
+            Object(title="report", text="t", embedding=[0.0, 0.0], dataset_id=world["ids"]["priv"],
+                   link="/dataset/sec-private/files/report.pdf"),
+            Object(title="notes", text="t", embedding=[0.0, 0.0], dataset_id=world["ids"]["priv"],
+                   link="http://object-store:9000/test-bucket/data/sec-private/content/notes.txt"),
+            Object(title="elsewhere", text="t", embedding=[0.0, 0.0], dataset_id=world["ids"]["priv"],
+                   link="https://example.com/paper.pdf"),
+            Object(title="other", text="t", embedding=[0.0, 0.0], dataset_id=world["ids"]["priv"],
+                   link="http://object-store:9000/test-bucket/data/sec-public/content/report.pdf"),
+        ]
+        s.add_all(rows)
+        s.commit()
+        return {r.title: r.id for r in rows}
+
+
+def test_object_detail_hands_the_browser_the_api_path_not_the_bucket(world, monkeypatch):
+    _content_store(monkeypatch, world)
+    ids = _stored_objects(world)
+    c = world["client"]
+    _as(world, OWNER)
+    assert c.get(f"/object/{ids['report']}").json()["link"] == "/dataset/sec-private/files/report.pdf"
+    # a row ingested before ADR-083 still carries the bucket URL: rewritten on the way out
+    assert c.get(f"/object/{ids['notes']}").json()["link"] == "/dataset/sec-private/files/notes.txt"
+    # an external link is data and stays as it is
+    assert c.get(f"/object/{ids['elsewhere']}").json()["link"] == "https://example.com/paper.pdf"
+
+
+def test_content_route_serves_own_files_from_storage_and_redirects_only_external_links(world, monkeypatch):
+    _content_store(monkeypatch, world)
+    ids = _stored_objects(world)
+    c = world["client"]
+    priv = world["ids"]["priv"]
+    _as(world, OWNER)
+    r = c.get(f"/dataset/{priv}/content/{ids['report']}")
+    assert r.status_code == 200 and r.content == PDF
+    assert r.headers["cache-control"] == "private, max-age=3600"
+    # the legacy bucket URL is not redirected to (the bucket is private): the bytes come from storage
+    r = c.get(f"/dataset/{priv}/content/{ids['notes']}", follow_redirects=False)
+    assert r.status_code == 200 and r.content == b"plain notes"
+    r = c.get(f"/dataset/{priv}/content/{ids['elsewhere']}", follow_redirects=False)
+    assert r.status_code in (302, 307) and r.headers["location"] == "https://example.com/paper.pdf"
+    # a link naming another dataset's stored file is data, not a file this dataset may serve
+    r = c.get(f"/dataset/{priv}/content/{ids['other']}", follow_redirects=False)
+    assert r.status_code == 404
+    _as(world, STRANGER)
+    assert c.get(f"/dataset/{priv}/content/{ids['report']}").status_code == 403

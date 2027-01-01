@@ -39,5 +39,5 @@ services:
     extends:
       file: docker-compose.base.yaml
       service: object-store
-    ports: # Optionally expose the S3 port for direct access from the host
-       - "9000:9000"
+    ports: # The S3 port for host-side tools (transfer / migration scripts); browsers never read the store (ADR-083)
+       - "127.0.0.1:9000:9000"

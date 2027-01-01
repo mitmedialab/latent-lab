@@ -5,6 +5,13 @@
 **Builds on:** ADR-014 (object storage abstraction), ADR-024 (Electron
 desktop packaging)
 
+> **Note (2026-12-30):** the anonymous-read bucket policy this ADR describes
+> is gone. ADR-083 makes the bucket private — `bootstrap.py` now removes that
+> policy where a previous release applied it — and serves every
+> browser-visible object through the app server under the dataset's access
+> rules. The store choice, the key layout and the migration path are
+> unchanged.
+
 ## Context
 
 Every self-hosted stack — the Docker `dev`, `local-prod`, `prod` and `slim`

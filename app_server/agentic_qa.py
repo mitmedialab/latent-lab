@@ -20,6 +20,7 @@ from sklearn.metrics.pairwise import cosine_similarity
 from sqlalchemy import MetaData, Table, func
 from sqlalchemy.orm import Session
 
+from shared.storage.content_links import normalize_object_link
 from shared.ai_client import (
     get_chat_client,
     get_chat_model,
@@ -3724,7 +3725,9 @@ def run_agentic_qa(
                 .all()
             )
             id_to_title = {r[0]: r[1] for r in rows}
-            id_to_link = {r[0]: r[2] for r in rows}
+            # A legacy folder dataset's link into the (now private) bucket
+            # becomes the app-server path that serves the file (ADR-083).
+            id_to_link = {r[0]: normalize_object_link(r[2]) for r in rows}
         if v2_ids and v2_docs is not None:
             titles, links = v2_docs.titles_and_links(v2_ids)
             id_to_title.update(titles)

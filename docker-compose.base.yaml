@@ -42,7 +42,7 @@ services:
   # Object storage: Versity Gateway, an S3-compatible store that keeps every
   # object as a plain file under the volume (<bucket>/<key>). The services
   # talk to it with the MinIO SDK (OBJECT_STORAGE_TYPE=minio) and create the
-  # bucket + its public-read policy themselves at start-up
+  # bucket themselves at start-up (private since ADR-083: nothing in it is readable by URL)
   # (shared/storage/bootstrap.py), so no helper container is needed.
   object-store:
     logging: *default-logging

@@ -114,9 +114,11 @@ docker compose --profile local-storage ps
 **Stop / logs:** `make down dev` · `make logs dev`
 
 **Gotchas:** the object store's root keys default to `minioadmin`/`minioadmin`
-(`STORAGE_USER` / `STORAGE_PASSWORD`) and the servers make every object in the
-bucket anonymously readable — fine for local dev; change the keys on anything
-reachable from outside. The data volume is `object_store_data`; objects are
+(`STORAGE_USER` / `STORAGE_PASSWORD`) — change them on anything reachable from
+outside. The bucket is private (ADR-083): nothing in it is readable by plain
+URL, and the compose stacks publish its port 9000 on `127.0.0.1` only; a
+browser gets tiles, atlases and uploaded files from the app server. The data
+volume is `object_store_data`; objects are
 plain files under `/data/<bucket>/<key>`, so `docker cp` or a volume backup is
 a complete copy.
 
@@ -156,7 +158,8 @@ make run client-dev          # from repo root; Next.js dev server on :3000
 **Prerequisites:** Docker; a GCP project with a Cloud SQL (Postgres)
 instance and a GCS bucket; a service account with **Cloud SQL Client** and
 **Storage Object Admin** roles (plus Sheets API access if importing
-Google Sheets).
+Google Sheets). The bucket stays private: grant nothing to `allUsers` or
+`allAuthenticatedUsers` (ADR-083) — browsers never read it directly.
 
 **Environment:**
 
@@ -334,9 +337,10 @@ contract.
 <summary><strong>3.7 cloud — full GCP deployment (Cloud SQL + GCS)</strong></summary>
 
 **Prerequisites:** a GCP project with a Cloud SQL Postgres instance
-(pgvector-capable), a GCS bucket, and a service account with **Cloud SQL
-Client** + **Storage Object Admin** (+ Sheets API if needed); Docker on
-the deployment host.
+(pgvector-capable), a GCS bucket with no `allUsers` /
+`allAuthenticatedUsers` binding (ADR-083), and a service account with
+**Cloud SQL Client** + **Storage Object Admin** (+ Sheets API if needed);
+Docker on the deployment host.
 
 **Environment:**
 
@@ -585,7 +589,7 @@ deployment, and the env vars each account feeds.
 | GCP service account | dev-cloud / cloud | `GOOGLE_APPLICATION_CREDENTIALS_JSON` | Roles: Cloud SQL Client, Storage Object Admin, (optional) Sheets API |
 | Cloud SQL instance | dev-cloud / cloud | `DB_CONNECTION_NAME`, `DB_USER/PASSWORD/NAME`, `DB_IP_TYPE` | Postgres 15 + pgvector |
 | GCS bucket | dev-cloud / cloud | `STORAGE_NAME`, `OBJECT_STORAGE_TYPE=gcp` | |
-| Object-store root keys (Versity Gateway) | local-storage paths | `STORAGE_USER`, `STORAGE_PASSWORD` | Templates default to `minioadmin`/`minioadmin`; objects in the bucket are anonymously readable — **change the keys for any exposed deployment** |
+| Object-store root keys (Versity Gateway) | local-storage paths | `STORAGE_USER`, `STORAGE_PASSWORD` | Templates default to `minioadmin`/`minioadmin` — **change the keys for any exposed deployment**; the bucket itself is private (ADR-083) |
 | Google Drive OAuth client | Drive live sources | `GOOGLE_OAUTH_CLIENT_ID/SECRET/REDIRECT_URI` | Web-application OAuth client, Drive API enabled; unset → Drive sources return 503, rest of app unaffected |
 | Transactional email | password reset | `SENDGRID_API_KEY` **or** `SMTP_HOST/PORT/USER/PASSWORD/SECURITY`, `EMAIL_FROM` | Neither set → reset links are printed to the app-server log (fine for dev) |
 | TLS certificates | prod (proxy) | — (host NGINX) | certbot / Let's Encrypt renewal on the host |
@@ -954,12 +958,14 @@ Each item is an environment variable in the stack's `.env` unless noted;
   password hash or admin role to the target deployment unless
   `--copy-password` is passed explicitly.
 - **Change the object-store keys** (`STORAGE_USER` / `STORAGE_PASSWORD`) from
-  the `minioadmin` defaults and set `DB_PASSWORD`. Every object in the bucket
-  is anonymously readable by design — browsers fetch thumbnails by URL
-  (`shared/storage/bootstrap.py`) — so nothing access-controlled belongs in
-  it. Every stack that publishes PostgreSQL (`dev`, `local-prod`, `prod`,
-  `slim`) binds it to `127.0.0.1`, as `dev` does Ollama's 11434; the object
-  store's 9000 is the one backend port published on every interface.
+  the `minioadmin` defaults and set `DB_PASSWORD`. The bucket is private
+  (ADR-083): `shared/storage/bootstrap.py` creates it with no policy and
+  removes the anonymous-read policy an older release left, and the app
+  server serves tiles, atlases and uploaded files under each dataset's
+  access rules. On GCS, keep `allUsers` / `allAuthenticatedUsers` off the
+  bucket. Every stack that publishes a backend port — PostgreSQL, the object
+  store's 9000, and in `dev` the control API and Ollama — binds it to
+  `127.0.0.1`.
 - **What the application does on its own:** the client sets a CSP
   `frame-ancestors` header on every response (`EMBED_FRAME_ANCESTORS` for
   iframe SSO, ADR-053) plus `X-Content-Type-Options: nosniff` and a
@@ -984,9 +990,9 @@ Each item is an environment variable in the stack's `.env` unless noted;
    long cold starts are normal. `slim` does not.
 5. Port **8766** (processing control API) is only published in `dev` and
    `slim`, and there only on `127.0.0.1`.
-6. The object store's root keys default to `minioadmin`/`minioadmin` and the
-   bucket's objects are anonymously readable — change the keys on any
-   exposed deployment.
+6. The object store's root keys default to `minioadmin`/`minioadmin` — change
+   them on any exposed deployment. The bucket is private (ADR-083); a dataset's
+   files, tiles and atlases come from the app server, never from the store.
 7. `make run cloud` silently skips the in-cluster parser when
    `OCR_PARSING=false` or `OCR_PARSER_URL` points off-cluster.
 8. `LATENTLAB_JOB_WORKERS=0` strands v2 datasets in `processing`.
