@@ -35,7 +35,7 @@ dependencies = [
     "deepdiff==7.0.1",
     "deprecated==1.2.14",
     "distro==1.8.0",
-    "dnspython==2.4.2",
+    "dnspython==2.8.0",
     "effdet==0.4.1",
     "einops==0.8.1",
     "emoji==2.12.1",
