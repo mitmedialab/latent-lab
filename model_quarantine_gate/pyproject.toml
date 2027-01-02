@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "model-quarantine-gate"
+version = "0.1.0"
+description = "Week 1: sandboxed static scan + weight-statistics fingerprinting for untrusted local model checkpoints, plus a Latent Lab collection export for the RL environment weeks."
+requires-python = ">=3.10"
+dependencies = [
+    "picklescan==1.0.4",
+    "safetensors==0.8.0",
+    "numpy==2.2.6",
+    "sqlalchemy==2.1.4",
+    "pg8000==1.31.5",
+    "python-dotenv==1.2.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.1.1"]
+
+[tool.setuptools.packages.find]
+include = ["sandbox*", "scanner*", "fingerprint*", "data_export*", "fixtures*"]
+exclude = ["tests*"]

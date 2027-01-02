@@ -1,0 +1,15 @@
+# Matches processing_server's existing base image so the scanner behaves
+# the same way it eventually would if folded into that service.
+FROM python:3.10-slim-bookworm
+
+WORKDIR /scan
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Only the scanner/fingerprint code -- never the fixtures or tests -- so
+# the sandbox image can't accidentally ship test-only helpers.
+COPY scanner/ scanner/
+COPY fingerprint/ fingerprint/
+
+ENTRYPOINT ["python", "-m", "scanner.run_scan"]
