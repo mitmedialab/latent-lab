@@ -190,7 +190,7 @@ dependencies = [
     "tzdata==2023.3",
     "hdbscan>=0.8.33",
     "umap-learn>=0.5.7",
-    "unstructured>=0.16.0",
+    "unstructured>=0.18.32",
     "unstructured-client==0.25.5",
     "unstructured-inference==0.7.36",
     "unstructured-pytesseract==0.3.13",
