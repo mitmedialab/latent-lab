@@ -131,7 +131,7 @@ dependencies = [
     "pydantic-core>=2.27.0",
     "pydot==2.0.0",
     "pygments==2.19.1",
-    "pyjwt==2.10.1",
+    "pyjwt==2.15.0",
     "pynndescent>=0.5.13",
     "pypandoc==1.13",
     "pyparsing==3.1.2",
