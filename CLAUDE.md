@@ -122,7 +122,31 @@ behavior:
   `vector` extension. Electron/DMG: pgvector is compiled into the bundled
   PostgreSQL 16 by `electron-app/scripts/download-binaries.sh pgsql`, and
   `setup.js` preflights its presence before migrating; a dev machine using
-  Postgres.app/Homebrew instead needs `brew install pgvector`.
+  Postgres.app/Homebrew instead needs `brew install pgvector`. **The bundled
+  server is relocatable and touches nothing outside the app** (ADR-083,
+  `electron-app/native/pg-relocation.js`): the build rewrites the
+  directories compiled into the Homebrew programs — PGBINDIR, PGSHAREDIR,
+  PKGLIBDIR, LOCALEDIR — to one synthetic prefix (`/latentlab-pgsql/…`,
+  NUL-padded in place, whole C strings only), so PostgreSQL's own
+  `make_relative_path` resolves `share/postgresql@16` and `lib/postgresql`
+  beside the running binary. The earlier build pointed them at
+  `/tmp/.latentlab-pg-{share,lib}` symlinks that `postgres-manager.js`
+  created at start-up, and any local user could plant those first and have
+  their `vector.dylib` loaded by `CREATE EXTENSION vector`. The manager
+  fails closed: before `initdb` / `pg_ctl` run it refuses a bundle whose
+  `postgres` lacks the relocated strings (or still names the /tmp targets
+  or the Homebrew directories), and after `pg_ctl start` it asks the server
+  (`pg_config()`) for its resolved SHAREDIR / PKGLIBDIR and stops it unless
+  both are the bundle's own. `download-binaries.sh pgsql` starts the signed
+  bundle once (`selftest_pgsql_bundle`: initdb without `-L`, `pg_config()`
+  inside the bundle, `CREATE EXTENSION vector`; `PGSQL_BUNDLE_SELFTEST=0`
+  skips the start, never the patch), and both DMG workflows run `node
+  native/pg-relocation.js verify` on the packaged bundle. The
+  `disable-library-validation` entitlement stays: the Python venv's native
+  wheels and ad-hoc-signed dev builds need it; the fix is that the module
+  path can no longer be chosen by another user. Tests:
+  `electron-app/test/pg-relocation.test.js`, the relocation cases in
+  `electron-app/test/v2-electron-defaults.test.js`.
 - **Ingest engine (Phase 2)** in `shared/ingest/` (ADR-069): universal
   content-hash diff (`upsert_batch` — modified/rename/retract/unchanged legs),
   DAG steps parse→chunk→embed→item_embed, `ensure_primary_space` freezing the

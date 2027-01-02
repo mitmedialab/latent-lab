@@ -478,6 +478,20 @@ npm run build:mac
 ./scripts/build-client.sh                # Next.js standalone -> ../client-standalone
 ```
 
+The `pgsql` step also makes the bundle relocatable (ADR-083,
+`electron-app/native/pg-relocation.js`): the programs' compiled-in share, lib
+and bin directories are rewritten to a synthetic prefix that PostgreSQL
+resolves relative to the running binary, so the server reads its timezone
+data, extension control files and `vector.dylib` from inside the bundle and
+nothing is created under `/tmp` (an earlier build depended on symlinks there,
+which any local user could plant first). The script then starts the signed
+bundle once in a scratch directory to prove it — `initdb`, `pg_config()`
+answering with directories inside the bundle, `CREATE EXTENSION vector` — and
+fails the build otherwise; `PGSQL_BUNDLE_SELFTEST=0` skips that start (not the
+patch). A bundle left by an older checkout is refused by the app itself
+(`native/postgres-manager.js`) with the same `download-binaries.sh pgsql`
+advice.
+
 Everything those scripts put in the bundle is listed, with its license and
 source location, in `electron-app/THIRD-PARTY-NOTICES.md`. The file ships
 inside the app (`Contents/Resources/app/THIRD-PARTY-NOTICES.md`), and

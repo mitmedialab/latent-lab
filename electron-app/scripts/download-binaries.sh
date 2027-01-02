@@ -135,10 +135,82 @@ download_uv() {
   echo "  -> $BIN_DIR/uv"
 }
 
+# Start the assembled bundle ONCE, from bin/pgsql, and prove what the
+# relocation promises (native/pg-relocation.js, ADR-083): initdb finds its
+# share directory by itself (no -L), the server's pg_config() reports
+# SHAREDIR and PKGLIBDIR inside the bundle, and CREATE EXTENSION vector loads
+# the bundled module through $libdir. It runs on a unix socket in a scratch
+# directory (no TCP port) with the C locale, as the app does, and makes "a
+# fresh DMG build starts PostgreSQL with pgvector" a build-time fact.
+# PGSQL_BUNDLE_SELFTEST=0 skips it; PostgreSQL will not run as root, so a
+# root build skips it with a warning.
+selftest_pgsql_bundle() {
+  local pgsql_dir="$1" pg_version="$2"
+  if [ "${PGSQL_BUNDLE_SELFTEST:-1}" = "0" ]; then
+    echo "Skipping the PostgreSQL bundle self-test (PGSQL_BUNDLE_SELFTEST=0)"
+    return 0
+  fi
+  if [ "$(id -u)" = "0" ]; then
+    echo "WARNING: running as root; PostgreSQL will not start as root, skipping the bundle self-test" >&2
+    return 0
+  fi
+  echo "Self-test: starting the bundled PostgreSQL once (relocation + pgvector)..."
+  local scratch data log
+  local port=54329   # no TCP listener; the socket file is named after it
+  scratch="$(mktemp -d)"
+  data="$scratch/data"
+  log="$scratch/postgres.log"
+  local pg_ctl="$pgsql_dir/bin/pg_ctl" psql="$pgsql_dir/bin/psql"
+
+  selftest_fail() {
+    echo "ERROR: PostgreSQL bundle self-test failed: $1" >&2
+    if [ -f "$log" ]; then echo "--- $log (tail) ---" >&2; tail -n 40 "$log" >&2; fi
+    LC_ALL=C "$pg_ctl" stop -D "$data" -m immediate >/dev/null 2>&1 || true
+    rm -rf "$scratch"
+    exit 1
+  }
+
+  LC_ALL=C LANG=C "$pgsql_dir/bin/initdb" -D "$data" --auth=trust --username=latentlab \
+      --encoding=UTF8 --locale=C >"$scratch/initdb.log" 2>&1 \
+    || selftest_fail "initdb exited $? (it reads postgres.bki from the relocated share directory and loads \$libdir/plpgsql): $(tail -n 20 "$scratch/initdb.log")"
+
+  LC_ALL=C LANG=C "$pg_ctl" -w -t 60 start -D "$data" -l "$log" \
+      -o "-p $port -c listen_addresses='' -c unix_socket_directories='$scratch' -c lc_messages=C -c lc_monetary=C -c lc_numeric=C -c lc_time=C" \
+      >"$scratch/pg_ctl.log" 2>&1 \
+    || selftest_fail "pg_ctl start exited $?: $(tail -n 20 "$scratch/pg_ctl.log")"
+
+  local sql="SELECT name || '=' || setting FROM pg_catalog.pg_config() WHERE name IN ('SHAREDIR', 'PKGLIBDIR') ORDER BY name"
+  local resolved expected real_dir
+  resolved="$(LC_ALL=C "$psql" -X -h "$scratch" -p "$port" -U latentlab -d postgres -tAc "$sql" 2>&1)" \
+    || selftest_fail "pg_config() query failed: $resolved"
+  real_dir="$(cd "$pgsql_dir" && pwd -P)"
+  expected="PKGLIBDIR=$real_dir/lib/postgresql
+SHAREDIR=$real_dir/share/postgresql@${pg_version}"
+  if [ "$resolved" != "$expected" ]; then
+    selftest_fail "the server resolves its directories outside the bundle:
+$resolved
+expected:
+$expected"
+  fi
+
+  local vector_out
+  vector_out="$(LC_ALL=C "$psql" -X -h "$scratch" -p "$port" -U latentlab -d postgres -v ON_ERROR_STOP=1 -tA \
+      -c "CREATE EXTENSION vector" -c "SELECT '[1,2,3]'::vector <-> '[1,2,4]'::vector" 2>&1)" \
+    || selftest_fail "CREATE EXTENSION vector failed: $vector_out"
+
+  LC_ALL=C "$pg_ctl" stop -D "$data" -m fast >/dev/null 2>&1 || true
+  rm -rf "$scratch"
+  unset -f selftest_fail
+  echo "  self-test passed: SHAREDIR and PKGLIBDIR resolve inside the bundle; CREATE EXTENSION vector works"
+}
+
 download_pgsql() {
   # Downloads PostgreSQL 16 and all shared-library dependencies from Homebrew
-  # bottles, extracts only the needed files, and rewrites dylib paths to be
-  # relocatable using @loader_path so the bundle works on any Mac.
+  # bottles, extracts only the needed files, rewrites dylib paths to be
+  # relocatable using @loader_path, and rewrites the directories compiled
+  # into the programs so PostgreSQL resolves share/ and lib/postgresql/
+  # inside the bundle (native/pg-relocation.js, ADR-083): the bundle works
+  # from any path on any Mac and touches nothing outside itself.
   local PG_VERSION="16"
   local PGSQL_DIR="$BIN_DIR/pgsql"
   local TMP_BREW
@@ -414,45 +486,26 @@ EOF
     rewrite_paths "$ext" "@loader_path/.."
   done
 
-  # Patch hardcoded Homebrew share path in postgres binaries so they look at
-  # /tmp/.latentlab-pg-share (a symlink created at runtime by postgres-manager.js)
-  echo "Patching hardcoded share directory in binaries..."
+  # Relocate the compiled-in directories (native/pg-relocation.js, ADR-083).
+  # The bottle's programs carry Homebrew's PGBINDIR / PGSHAREDIR / PKGLIBDIR /
+  # LOCALEDIR as literal strings, and PostgreSQL resolves share and lib
+  # relative to the running binary only when they share a prefix with
+  # PGBINDIR (make_relative_path) — which Homebrew's Cellar-vs-opt layout
+  # defeats. The patch rewrites all four to one synthetic prefix
+  # (/latentlab-pgsql/...), NUL-padded in place, so the server resolves
+  # <bundle>/pgsql/share/postgresql@16 and <bundle>/pgsql/lib/postgresql by
+  # itself: no symlink anywhere (an earlier build pointed the programs at
+  # links in the world-writable temporary directory, which any local user
+  # could plant first), and nothing outside the bundle. The Cellar version
+  # is read off the extracted bottle because PGBINDIR embeds it; the patcher
+  # refuses a bottle whose strings it does not find and verifies the result.
+  echo "Relocating compiled-in directories in binaries..."
   chmod +w "$PGSQL_DIR"/bin/*
-  # Patch both the share path and the lib path (used for $libdir resolution)
-  local HARDCODED="/opt/homebrew/opt/postgresql@16/share/postgresql@16"
-  local PATCHED="/tmp/.latentlab-pg-share"
-  # Pad replacement with null bytes to match original length
-  local PAD=$(( ${#HARDCODED} - ${#PATCHED} ))
-  local NULLS
-  NULLS=$(python3 -c "import sys; sys.stdout.buffer.write(b'\x00' * $PAD)")
-
-  # Also patch the libdir path (for $libdir extension loading)
-  local HARDCODED_LIB="/opt/homebrew/opt/postgresql@16/lib/postgresql"
-  local PATCHED_LIB="/tmp/.latentlab-pg-lib"
-  local PAD_LIB=$(( ${#HARDCODED_LIB} - ${#PATCHED_LIB} ))
-
-  for bin in "$PGSQL_DIR"/bin/*; do
-    python3 -c "
-import sys
-with open(sys.argv[1], 'rb') as f: data = f.read()
-modified = False
-# Patch share path
-old_share = b'${HARDCODED}'
-new_share = b'${PATCHED}' + b'\x00' * ${PAD}
-if old_share in data:
-    data = data.replace(old_share, new_share)
-    modified = True
-# Patch libdir path
-old_lib = b'${HARDCODED_LIB}'
-new_lib = b'${PATCHED_LIB}' + b'\x00' * ${PAD_LIB}
-if old_lib in data:
-    data = data.replace(old_lib, new_lib)
-    modified = True
-if modified:
-    with open(sys.argv[1], 'wb') as f: f.write(data)
-    print(f'  Patched {sys.argv[1].split(\"/\")[-1]}')
-" "$bin"
-  done
+  local PG_CELLAR_VERSION
+  PG_CELLAR_VERSION="$(basename "$PG_VER_DIR")"
+  command -v node >/dev/null 2>&1 \
+    || { echo "ERROR: node is required to relocate the PostgreSQL binaries (native/pg-relocation.js)" >&2; exit 1; }
+  node "$SCRIPT_DIR/../native/pg-relocation.js" patch "$PGSQL_DIR" "$PG_CELLAR_VERSION"
 
   # Re-sign all binaries and dylibs (install_name_tool invalidates signatures)
   echo "Re-signing binaries and libraries..."
@@ -465,6 +518,10 @@ if modified:
   for ext in "$PGSQL_DIR"/lib/postgresql/*.dylib; do
     codesign --force -s - "$ext" 2>/dev/null || true
   done
+
+  # Prove the relocation and pgvector on the signed bundle before anything
+  # ships it (skip with PGSQL_BUNDLE_SELFTEST=0).
+  selftest_pgsql_bundle "$PGSQL_DIR" "$PG_VERSION"
 
   # Verify no @@HOMEBREW_PREFIX@@ references remain
   local remaining

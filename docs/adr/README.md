@@ -157,6 +157,7 @@ This document catalogues the key architectural decisions made in Latent Lab. Eac
 | [ADR-022](adr-022-uv-python-dependencies.md) | uv for Python Dependencies | Accepted |
 | [ADR-023](adr-023-pnpm-frontend-dependencies.md) | pnpm for Frontend Dependencies | Accepted |
 | [ADR-024](adr-024-electron-desktop-packaging.md) | Electron Desktop Packaging | Accepted |
+| [ADR-083](adr-083-relocatable-bundled-postgresql.md) | The Bundled PostgreSQL Resolves Its Directories Inside the App (no `/tmp` symlinks) | Accepted |
 
 **ADR-021: Template-based Environment Configuration** — One `.env` template per deployment target (`dev`, `dev-cloud`, `gcp`, `proxy`, `client-dev`), generated via `make env <type>`. Prevents accidental use of production credentials in development.
 
@@ -165,6 +166,8 @@ This document catalogues the key architectural decisions made in Latent Lab. Eac
 **ADR-023: pnpm for Frontend Dependencies** — Use pnpm for the Next.js client. Symlinked `node_modules` structure is more disk-efficient and faster than npm for large dependency trees.
 
 **ADR-024: Electron Desktop Packaging** — Package the entire stack as a macOS desktop application using Electron, running services **natively** (no Docker). Per-service managers in `electron-app/native/` orchestrate PostgreSQL, the object store (a bundled Versity Gateway binary since ADR-076; MinIO at the time of writing), Ollama, the Python venv (uv), the Next.js standalone server, and the OCR parser. A dynamic port registry lets users keep other apps on the default ports, and an orphan-cleanup pass at startup and shutdown identifies leftover services from a crashed run via the inherited `LATENTLAB_INSTANCE` tag plus path fingerprints.
+
+**ADR-083: The Bundled PostgreSQL Resolves Its Directories Inside the App** — The Homebrew-built PostgreSQL 16 in the DMG compiled its share and `$libdir` directories in as literal paths, and the build used to byte-patch them to `/tmp/.latentlab-pg-{share,lib}` symlinks that `postgres-manager.js` created at start-up — links any local user could plant first to have their `vector.dylib` loaded. The build now rewrites PGBINDIR, PGSHAREDIR, PKGLIBDIR and LOCALEDIR to one synthetic prefix (`native/pg-relocation.js`), so PostgreSQL's own `make_relative_path` resolves them beside the running binary: no symlink, nothing outside the bundle. The manager fails closed (it refuses a bundle without the relocated strings and stops a started server whose `pg_config()` reports directories outside the bundle), the download script starts the signed bundle once to prove `initdb`, `pg_config()` and `CREATE EXTENSION vector`, and both DMG workflows verify the packaged bundle.
 
 ---
 

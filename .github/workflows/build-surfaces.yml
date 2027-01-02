@@ -490,6 +490,10 @@ jobs:
             "$res/latentlab/LICENSE" "$res/latentlab/NOTICE"; do
             test -e "$f" || { echo "::error::$f missing from the bundle"; exit 1; }
           done
+          # The bundled server must relocate its share and lib directories
+          # into the bundle (native/pg-relocation.js, ADR-083); a bundle that
+          # still names the old /tmp symlink targets fails here.
+          node native/pg-relocation.js verify "$res/bin/pgsql"
           # Whatever signed it, the seal must be valid: a broken one is the
           # '"…app" is damaged' dialog (electron-app/scripts/ensure-signed.js).
           codesign --verify --deep --strict --verbose=2 "$app"
