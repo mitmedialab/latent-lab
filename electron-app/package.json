@@ -6,6 +6,9 @@
   "description": "Latent Lab desktop app — runs all services natively on macOS without Docker",
   "author": "Latent Lab",
   "main": "main.js",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "start": "electron .",
     "test": "node --test 'test/**/*.test.js'",
@@ -15,10 +18,22 @@
     "build:mac:filescape": "electron-builder --mac dmg -c.appId=com.filescape.app -c.productName=filescape -c.mac.icon=build/icons/filescape.icns -c.extraMetadata.brand=filescape",
     "prebuild:mac:filescape": "bash scripts/download-binaries.sh object-store && bash scripts/download-binaries.sh ollama && bash scripts/download-binaries.sh uv && bash scripts/download-binaries.sh pgsql && LATENTLAB_APP=filescape bash scripts/build-client.sh && node scripts/build-icons.js --brand filescape"
   },
-  "dependencies": {},
   "devDependencies": {
-    "electron": "^33.2.0",
-    "electron-builder": "^25.1.8"
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.1"
+  },
+  "overrides": {
+    "app-builder-lib": {
+      "tar": "^8.2.3",
+      "minimatch": "^11.0.8",
+      "semver": "^7.8.6"
+    },
+    "node-gyp": {
+      "tar": "^8.2.3"
+    },
+    "@electron/universal": {
+      "minimatch": "^11.0.8"
+    }
   },
   "build": {
     "appId": "com.latentlab.app",

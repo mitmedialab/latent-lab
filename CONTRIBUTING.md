@@ -79,8 +79,10 @@ APIs and are skipped unless the matching key is exported.
 ### Desktop app
 
 ```bash
-cd electron-app
-npm test                    # needs Node 22+ (the test glob); on Node 20: npx -y node@22 --test 'test/**/*.test.js'
+cd electron-app             # Node 22.12+ (what the `electron` package declares; the test glob needs 22 too)
+npm ci
+npm test
+npm start                   # dev run; the first one downloads the Electron binary (~100 MB)
 ```
 
 ## Workflows you cannot discover from the code

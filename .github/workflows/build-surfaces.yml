@@ -443,9 +443,13 @@ jobs:
         shell: bash
         run: echo "npm_config_store_dir=$HOME/.local/share/pnpm/store" >> "$GITHUB_ENV"
 
+      # Node 22 here, not the client's 20: electron-app's `electron` package
+      # (45+) declares `node >= 22.12`, as does the tar 8 its lockfile pins.
+      # The client built in this job is served by Electron's own Node 24
+      # at run time, so its build Node need not match client/Dockerfile.
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
+          node-version: 22
           # Hosted runners start empty, so restore pnpm's store from the
           # Actions cache. A self-hosted runner keeps the store on disk, and
           # there the restore is harmful: it untars over the store the other

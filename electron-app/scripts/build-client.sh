@@ -53,10 +53,13 @@ echo "Copying standalone build to $OUTPUT_DIR..."
 rm -rf "$OUTPUT_DIR"
 cp -R ".next/standalone/" "$OUTPUT_DIR/"
 
-# Copy static assets (not included in standalone by default)
+# Copy static assets (not included in standalone by default). `src/.` copies
+# the directory's CONTENTS on BSD and GNU cp alike; a trailing slash alone
+# does so only on macOS, and GNU cp nested a second `static/` (every chunk
+# then 404s) when the script was run on Linux.
 if [ -d ".next/static" ]; then
   mkdir -p "$OUTPUT_DIR/.next/static"
-  cp -R ".next/static/" "$OUTPUT_DIR/.next/static/"
+  cp -R ".next/static/." "$OUTPUT_DIR/.next/static/"
 fi
 
 # Copy public assets

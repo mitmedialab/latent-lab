@@ -35,7 +35,11 @@ function setLogger(logger) {
  * was every Mac without a Homebrew Node — the launcher used to prefer
  * `/opt/homebrew/bin/node` / `/usr/local/bin/node` and only then fall back to
  * `process.execPath`, bare. One runtime for everyone now: the Node the app
- * ships (Electron 33 → Node 20), not whichever version a machine has.
+ * ships (Electron 45 → Node 24), not whichever version a machine has. A new
+ * Electron major brings a new Node: check what it is with
+ * `ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron -p process.versions.node`
+ * and that the standalone server and `sharp` (Node ≥ 20.9) still run on it
+ * before bumping `electron` in package.json.
  */
 function clientRuntime(execPath = process.execPath) {
   return { bin: execPath, env: { ELECTRON_RUN_AS_NODE: '1' } };

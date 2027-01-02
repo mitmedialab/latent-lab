@@ -2182,6 +2182,59 @@ Instead of Docker Compose, Electron manages native processes:
 
 **Key principle**: `OBJECT_STORAGE_TYPE=minio` and `DB_LOCAL=true` are used in both Docker and Electron deployments. No separate storage or database code paths exist.
 
+### Electron and Node versions
+
+`electron-app/package.json` pins `electron` ^45 (Chromium 156, **Node 24**)
+and `electron-builder` ^26, the current supported majors. What a bump of
+either touches:
+
+- **The client runs on Electron's Node.** `client-manager.js` serves the
+  Next.js standalone build with the app's own executable in Node mode, so
+  the Node the client sees is whatever the Electron major bundles — not the
+  Node 20 of `client/Dockerfile` / `.nvmrc`, which only builds it. Before
+  bumping `electron`, print the bundled Node
+  (`ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron -p process.versions.node`),
+  check Next 14 (`node >= 18.17`) and `sharp` (`node >= 20.9`) still allow
+  it, and run the built client on it
+  (`bash scripts/build-client.sh`, then from `client-standalone/`
+  `PORT=3012 HOSTNAME=127.0.0.1 ELECTRON_RUN_AS_NODE=1 <electron> server.js`
+  and fetch `/app` and a `/_next/static/...` chunk). Electron's
+  `docs/breaking-changes.md` is the list to read for the launcher's own API
+  surface (`main.js` + `preload.js`: BrowserWindow options, `will-navigate`
+  — the URL is read off the event since 45 deprecated the separate
+  argument — `setWindowOpenHandler`, the dialog / shell / ipc calls,
+  `webUtils.getPathForFile`; the sandboxed preload may `require` only
+  `electron` since 45, which is all this one does).
+- **The DMG needs macOS 13 (Ventura) or later** since Electron 44 dropped
+  macOS 12; the CI runner is `macos-15`.
+- **electron-app needs Node 22.12+** (`engines` in its package.json — the
+  `electron` package's own floor; the `node --test` glob needs 22 as well).
+  The `dmg` and release workflow jobs set up Node 22 for that reason, while
+  the client's own CI jobs stay on 20 with the Dockerfile. The `electron`
+  package no longer downloads its binary at install time: the first
+  `electron .` (or `require('electron')`) fetches it into
+  `node_modules/electron/dist`; electron-builder downloads its own copy for
+  packaging and never needs that one.
+- **Dev-only advisories are pinned away with scoped `overrides`** in
+  `electron-app/package.json` (`tar` ^8, `minimatch` ^11, `semver` ^7.8.6
+  under `app-builder-lib`, `node-gyp`, `@electron/universal`): the only
+  places electron-builder 26 still declared vulnerable ranges. They are
+  reached only on the build machine (tar: Linux tarball targets and
+  node-gyp's header download — neither on the mac DMG path), so an
+  electron-builder bump that raises those ranges itself can drop the
+  overrides. `npm audit` is clean with them; keep it so.
+- **Checking a bump without a Mac**: `npm test`, `npm audit`, the client
+  probe above, and `npx electron-builder --linux dir --publish never` from
+  `electron-app/` (with an empty `bin/` and a built `client-standalone/`),
+  which exercises the `build` config, the `files` / `extraResources`
+  filters and the `afterPack` hook wiring — `scripts/ensure-signed.js`
+  answers `skip` off macOS. electron-builder 26 resolves a bare relative
+  hook path against the directory it runs in, so run it from `electron-app/`.
+  `mac.notarize: true` still means "notarize when the `APPLE_*`
+  credentials are in the environment, else warn and skip", and `afterSign`
+  is still skipped when nothing was signed (why the seal check is an
+  `afterPack` hook).
+
 ### Key Files
 
 - `/electron-app/main.js` - Electron main process, orchestrates native services
@@ -2190,7 +2243,7 @@ Instead of Docker Compose, Electron manages native processes:
   - `postgres-manager.js` - PostgreSQL pg_ctl wrapper
   - `object-store-manager.js` - Versity Gateway binary lifecycle (the bucket itself is prepared by `shared/storage/bootstrap.py`)
   - `python-manager.js` - Venv creation, app-server and processing-server spawning
-  - `client-manager.js` - Next.js standalone server, run by the app's OWN executable in Node mode (`clientRuntime`: `process.execPath` + `ELECTRON_RUN_AS_NODE=1`; Electron 33 = Node 20). It used to prefer a Homebrew Node and fall back to the bare executable — which, without that variable, IS the app: on a Mac with no Node installed every launch opened a second filescape, which opened a third, until the machine gave up. Never spawn `process.execPath` without the variable. `main.js` also holds `app.requestSingleInstanceLock()` (taken after `applyDataRoot`, so each brand has its own; a refused copy leaves through `app.exit`, not `quit`, whose shutdown sweep would stop the first copy's services). Tests: `test/client-runtime.test.js`.
+  - `client-manager.js` - Next.js standalone server, run by the app's OWN executable in Node mode (`clientRuntime`: `process.execPath` + `ELECTRON_RUN_AS_NODE=1`; Electron 45 = Node 24 — a new Electron major ships a new Node, so an `electron` bump in `electron-app/package.json` must confirm the Next 14 standalone server and `sharp` (Node ≥ 20.9) still run on it: `ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron -p process.versions.node`, then `ELECTRON_RUN_AS_NODE=1 node_modules/.bin/electron ../client-standalone/server.js`). It used to prefer a Homebrew Node and fall back to the bare executable — which, without that variable, IS the app: on a Mac with no Node installed every launch opened a second filescape, which opened a third, until the machine gave up. Never spawn `process.execPath` without the variable. `main.js` also holds `app.requestSingleInstanceLock()` (taken after `applyDataRoot`, so each brand has its own; a refused copy leaves through `app.exit`, not `quit`, whose shutdown sweep would stop the first copy's services). Tests: `test/client-runtime.test.js`.
   - `port-registry.js` - Dynamic port allocation (scans upward from preferred defaults if a port is busy)
   - `runtime-urls.js` - The service URLs for the ports that were actually resolved (ADR-074 addendum 2026-11). `next build` inlines `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WEBSOCKET_URL` into the browser bundle AND the server code, so the DMG's client always carries 8000 / 8765 and setting those names at spawn time changes nothing; with a shifted port the window used to call whichever program held the default one. `clientUrlEnv(ports)` (used by `client-manager.js`) passes the resolved URLs as `LATENTLAB_RUNTIME_API_URL` / `LATENTLAB_RUNTIME_WEBSOCKET_URL` (served to the page) and `INTERNAL_API_URL` (the client's server-side fetches); `applyClientCorsOrigin` (used by `python-manager.js`) adds a shifted client origin to `CORS_ORIGINS`. Client half: `client/src/lib/runtimeConfig.ts` — on the electron surface only, the root layout loads `/api/runtime-config` as a blocking script that sets `window.__LATENTLAB_RUNTIME__`, and `constants/index.ts` (`BASE_URL`, `WEBSOCKET_PROCESSING_SERVER_URL`) reads it before the baked value. A web build renders no script, ignores the global and gets an empty script from the route. Tests: `electron-app/test/runtime-urls.test.js`, `client/src/lib/__tests__/runtimeConfig.test.ts`.
   - `orphan-cleanup.js` - Pre-startup + post-shutdown sweep that identifies leftover Latent Lab services from a crashed run (via the inherited `LATENTLAB_INSTANCE=<dataRoot>` tag, with path fingerprint fallback) and kills them. Conservative — third-party processes on the same default ports are left alone. See ADR-024.
